@@ -171,6 +171,7 @@ const NOT_WRITES = [
   "firstRowNames",
   "launchedWithFiles",
   "sessionKeepLast",
+  "clipboardSeq",
   "columnNamesLine",
   "folderList",
   "folderOpen",
