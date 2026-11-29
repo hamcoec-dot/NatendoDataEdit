@@ -132,6 +132,9 @@ fn a_command_that_writes_a_file_finishes_it_when_nobody_reads_its_output() {
     assert!(temps.is_empty(), "{temps:?}");
 }
 
+/// The panic hook in the CLI exists in test (debug) builds only, so this runs only there (the release
+/// workflow runs the tests with --release).
+#[cfg(debug_assertions)]
 #[test]
 fn output_up_to_a_real_panic_is_not_lost() {
     let o = Command::new(env!("CARGO_BIN_EXE_natendo-cli"))
