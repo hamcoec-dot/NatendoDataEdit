@@ -87,6 +87,9 @@ pub struct SessionPlace {
 pub struct Session {
     file: Mutex<Option<PathBuf>>,
     entries: Mutex<Vec<Entry>>,
+    /// Last time's tabs, kept on when this run was started to open a file and nothing was asked: each save
+    /// adds the ones not open (after the open tabs, none active), so a later plain start still offers them.
+    carried: Mutex<Vec<Entry>>,
 }
 
 fn stamp(path: &Path) -> Option<(u64, u64)> {
@@ -155,6 +158,23 @@ impl Session {
             });
         }
         let n = entries.len();
+        // Last time's tabs not open now, when kept on (`keep_last`).
+        for e in self
+            .carried
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+        {
+            if entries.len() >= MAX_SESSION_TABS {
+                break;
+            }
+            if !entries.iter().any(|x| x.path == e.path) {
+                entries.push(Entry {
+                    active: false,
+                    ..e.clone()
+                });
+            }
+        }
         let file = self.file.lock().unwrap_or_else(|p| p.into_inner()).clone();
         if let Some(file) = file {
             if let Ok(bytes) = serde_json::to_vec(&entries) {
@@ -233,8 +253,23 @@ impl Session {
         ))
     }
 
+    /// Keep last time's tabs on the list (this run was started to open a file, so they were not offered): later
+    /// saves add the ones not open.
+    pub fn keep_last(&self) {
+        let last = self
+            .entries
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        *self.carried.lock().unwrap_or_else(|p| p.into_inner()) = last;
+    }
+
     /// Forget every remembered tab.
     pub fn clear(&self) {
+        self.carried
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
         let _ = self.save(Vec::new(), |_| None);
     }
 }
@@ -373,6 +408,61 @@ mod tests {
         assert!(!text.contains("1,2"));
         s2.clear();
         assert!(s2.items(|_| false, |ps| vec![false; ps.len()]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_to_open_a_file_keeps_last_times_files_for_the_next_plain_start() {
+        // Review F1: last time a.csv and b.csv; this run started for c.csv and asked nothing.
+        let dir = crate::testdir::path("nde-session-keep");
+        let _ = std::fs::create_dir_all(&dir);
+        let f = |n: &str| {
+            let p = dir.join(n);
+            std::fs::write(&p, "x\n1\n").unwrap();
+            p
+        };
+        let (a, b, c) = (f("a.csv"), f("b.csv"), f("c.csv"));
+        let tab = |doc, active| SessionTab {
+            doc,
+            view: None,
+            row: 0,
+            col: 0,
+            active,
+        };
+        let s = Session::default();
+        s.load(&dir);
+        let path = |d: u32| match d {
+            1 => Some(a.clone()),
+            2 => Some(b.clone()),
+            3 => Some(c.clone()),
+            _ => None,
+        };
+        s.save(vec![tab(1, true), tab(2, false)], path).unwrap();
+        let s2 = Session::default();
+        s2.load(&dir);
+        s2.keep_last();
+        // The run's own saves: c.csv open (and a.csv opened too, later).
+        s2.save(vec![tab(3, true)], path).unwrap();
+        s2.save(vec![tab(3, false), tab(1, true)], path).unwrap();
+        let s3 = Session::default();
+        s3.load(&dir);
+        let names: Vec<(String, bool)> = s3
+            .items(|_| false, |ps| vec![false; ps.len()])
+            .into_iter()
+            .map(|i| (i.name, i.active))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("c.csv".to_string(), false),
+                ("a.csv".to_string(), true),
+                ("b.csv".to_string(), false)
+            ],
+            "the open tabs first, then last time's others, not active, none twice"
+        );
+        // Without keep_last a save is the open tabs only, as before.
+        s3.save(vec![tab(3, true)], path).unwrap();
+        assert_eq!(s3.items(|_| false, |ps| vec![false; ps.len()]).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

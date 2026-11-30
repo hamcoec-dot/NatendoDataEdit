@@ -170,6 +170,7 @@ const NOT_WRITES = [
   "firstRowCell",
   "firstRowNames",
   "launchedWithFiles",
+  "sessionKeepLast",
   "columnNamesLine",
   "folderList",
   "folderOpen",

@@ -257,8 +257,11 @@ everything is also in command search.
   (the default), reopen without asking, or never remember. The question
   comes only when you start the app on its own: when it starts to open a
   file (a double-click in File Explorer, Open with, a path on the command
-  line), it just opens that file and asks nothing. With reopen without
-  asking, last time's other files open too and that file stays in front.
+  line), it just opens that file and asks nothing; last time's other files
+  stay remembered, so the next time you start the app on its own it still
+  offers them (a path that is not there counts as a plain start). With
+  reopen without asking, last time's other files open too and that file
+  stays in front.
 
 ### The grid
 

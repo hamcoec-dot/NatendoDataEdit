@@ -1952,12 +1952,17 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         await backend().sessionClear();
         return;
       }
-      // Started to open a file (double-click, Open with): no question about last time's files.
-      const what = reopenAtStart(prefs.data.reopenLast, await backend().launchedWithFiles().catch(() => false));
-      if (what === "skip") return;
+      // Started to open a file (double-click, Open with): no question about last time's files, and they stay
+      // remembered, so a later plain start still offers them.
+      const [launched, list] = await Promise.all([backend().launchedWithFiles().catch(() => false), backend().sessionList()]);
+      const what = reopenAtStart(prefs.data.reopenLast, launched);
+      if (what === "skip") {
+        await backend().sessionKeepLast().catch(() => {});
+        return;
+      }
       // Files open already (one opened from Windows, which started the
       // app) are not offered back: only the others are.
-      const items = sessionToOffer(await backend().sessionList());
+      const items = sessionToOffer(list);
       if (!items.length) return;
       if (what === "ask") {
         const names = items.slice(0, 6).map((i) => i.name).join(", ") + (items.length > 6 ? `, and ${items.length - 6} more` : "");

@@ -53,6 +53,13 @@ const url = process.argv[3] || "http://localhost:5208";
   await wait(1000);
   ok((await p.locator(".dialog[role=alertdialog]").count()) === 0, "started to open a file: no question about last time");
   ok(JSON.stringify(await paths()) === JSON.stringify([V]), "only the double-clicked file is open");
+  // ...and last time's other files stay remembered (review F1): the next save keeps them, after the open tab.
+  const kept = await p.evaluate(async () => {
+    const n = window.__nde;
+    await n.backend.sessionSave(n.tabs.map((t) => ({ doc: t.id, view: null, row: 0, col: 0, active: true })));
+    return (await n.backend.sessionList()).map((i) => `${i.name}${i.active ? "*" : ""}`);
+  });
+  ok(JSON.stringify(kept) === JSON.stringify(["voters.csv*", "precincts.csv", "towns.csv"]), `last time's files are still remembered (${kept})`);
 
   // 0b. A plain start (no file): the question is asked.
   await fresh(false);

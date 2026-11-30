@@ -285,6 +285,27 @@ const tabNames = (m) =>
       path: path.join(evidence, "file-start-no-question.png"),
     });
     await killApp();
+    // ...and alpha and beta stay remembered (review F1): wait for the 10 s save there, then a plain start offers them.
+    m = await startRaw([c]);
+    await sleep(12500);
+    await killApp();
+    m = await startRaw([]);
+    const q3 = await question(m);
+    ok(
+      /Reopen 3 files from last time\?/.test(q3) &&
+        ["gamma.csv", "alpha.csv", "beta.csv"].every((n) => q3.includes(n)),
+      `after a start for gamma.csv, a plain start still offers alpha and beta: "${q3.slice(0, 100)}"`,
+    );
+    await killApp();
+
+    // A path that is not there (review F2): it opens nothing, so the question is still asked.
+    m = await startRaw([path.join(WORK, "not-there.csv")]);
+    const q4 = await question(m);
+    ok(
+      /from last time\?/.test(q4),
+      `started with a missing file: still asked (${q4.slice(0, 60)})`,
+    );
+    await killApp();
   } catch (e) {
     ok(false, String(e && e.stack ? e.stack : e));
   } finally {

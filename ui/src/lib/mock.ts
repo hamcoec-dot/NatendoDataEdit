@@ -3503,12 +3503,18 @@ export class MockBackend implements Backend {
       const p = this.docs.get(t.doc)?.info.path;
       return p ? [{ path: p, view: t.view, row: t.row, col: t.col, active: t.active }] : [];
     });
-    return this.lastTabs.length;
+    const n = this.lastTabs.length;
+    for (const c of this.carried) if (!this.lastTabs.some((t) => t.path === c.path)) this.lastTabs.push({ ...c, active: false });
+    return n;
   }
   /** Tests: as if Windows started the app to open a file. */
   launched = false;
   async launchedWithFiles(): Promise<boolean> {
     return this.launched;
+  }
+  private carried: { path: string; view: unknown; row: number; col: number; active: boolean }[] = [];
+  async sessionKeepLast(): Promise<void> {
+    this.carried = this.lastTabs.map((t) => ({ ...t }));
   }
   async sessionList(): Promise<SessionItem[]> {
     this.calls.push("sessionList");

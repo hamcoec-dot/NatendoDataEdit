@@ -591,6 +591,18 @@ fn launched_with_files(launched: State<'_, LaunchedWithFiles>) -> bool {
     launched.0.load(Ordering::SeqCst)
 }
 
+/// A start counts as "to open a file" only when a path given is a file that is there (a missing or offline one
+/// opens nothing, so last time's files are still offered).
+fn launch_opens_a_file(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| p.is_file())
+}
+
+/// Keep last time's files on the remembered list (this run was started to open a file and asked nothing).
+#[tauri::command]
+fn session_keep_last(session: SessionState<'_>) {
+    session.keep_last();
+}
+
 /// A remembered tab reopened, and where it was.
 #[derive(Serialize)]
 struct SessionOpened {
@@ -5900,10 +5912,12 @@ pub fn run() {
             let args: Vec<String> = std::env::args().skip(1).collect();
             let cwd = std::env::current_dir().ok();
             let paths = arg_paths(&args, cwd.as_deref());
-            if !paths.is_empty() {
+            if launch_opens_a_file(&paths) {
                 app.state::<LaunchedWithFiles>()
                     .0
                     .store(true, Ordering::SeqCst);
+            }
+            if !paths.is_empty() {
                 *app.state::<LaunchPaths>()
                     .0
                     .lock()
@@ -6100,6 +6114,7 @@ pub fn run() {
             session_save,
             session_list,
             launched_with_files,
+            session_keep_last,
             session_open,
             session_clear,
             open_recent,
@@ -6568,6 +6583,32 @@ mod drop_bench {
         println!("100,000 cells, same window (text to the window and back): {:.1} ms; {} bytes of text each way", median(same.clone()), bytes);
         println!("100,000 cells, the other window (shell reads and pastes): {:.1} ms; event sent: {} bytes", median(cross.clone()), notice.len());
         println!("ratio {:.2}", median(cross) / median(same));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_file_that_is_there_counts_as_starting_to_open_one() {
+        // Review F2: a missing or offline path opens nothing, so last time's files are still offered.
+        let dir = crate::testdir::path("nde-launch");
+        let _ = std::fs::create_dir_all(&dir);
+        let there = dir.join("there.csv");
+        std::fs::write(&there, "a\n1\n").unwrap();
+        let gone = dir.join("gone.csv");
+        assert!(!launch_opens_a_file(&[]));
+        assert!(!launch_opens_a_file(std::slice::from_ref(&gone)));
+        assert!(
+            !launch_opens_a_file(std::slice::from_ref(&dir)),
+            "a folder is not a file"
+        );
+        assert!(!launch_opens_a_file(&[PathBuf::from(
+            r"\offline-server\share\x.csv"
+        )]));
+        assert!(launch_opens_a_file(&[gone, there]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
