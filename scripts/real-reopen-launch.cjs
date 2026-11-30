@@ -306,6 +306,27 @@ const tabNames = (m) =>
       `started with a missing file: still asked (${q4.slice(0, 60)})`,
     );
     await killApp();
+
+    // An unreachable network path (review F3): the window must not wait for the network's time-out.
+    const t0 = Date.now();
+    const UNREACHABLE = String.raw`\\10.255.255.1\x\y.csv`;
+    m = await startRaw([UNREACHABLE]);
+    const windowMs = Date.now() - t0;
+    const q5 = await m
+      .locator(".dialog[role=alertdialog]")
+      .waitFor({ timeout: 90000 })
+      .then(
+        () => Date.now() - t0,
+        () => null,
+      );
+    info(
+      `unreachable ${UNREACHABLE}: window up in ${windowMs} ms; question after ${q5 === null ? "never" : `${q5} ms`}`,
+    );
+    ok(
+      windowMs < 8000,
+      `the window comes up without waiting for the network (${windowMs} ms)`,
+    );
+    await killApp();
   } catch (e) {
     ok(false, String(e && e.stack ? e.stack : e));
   } finally {

@@ -580,15 +580,32 @@ async fn session_list(
 #[derive(Default)]
 struct LaunchPaths(Mutex<Vec<PathBuf>>);
 
-/// This run was started to open files (a double-click in Explorer, Open with, a command line with a path): then
-/// last time's files are not asked about (they are still reopened when the setting is to always reopen).
+/// The paths this run was started with (a double-click in Explorer, Open with, a command line with a path), kept
+/// apart from `LaunchPaths` (which the session list takes). Set in setup without looking at the disk: whether one
+/// is a file is asked only when the window asks, off the main thread (an offline network path can take the
+/// network's time-out to answer, and the window must not wait for it to appear).
 #[derive(Default)]
-struct LaunchedWithFiles(std::sync::atomic::AtomicBool);
+struct LaunchedWithFiles(Mutex<Vec<PathBuf>>);
 
-/// Whether this run was started to open files.
+impl LaunchedWithFiles {
+    fn set(&self, paths: &[PathBuf]) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) =
+            paths.iter().take(MAX_OS_OPENS).cloned().collect();
+    }
+
+    /// Whether this run was started to open a file that is there (the disk is asked: call off the main thread).
+    fn answer(&self) -> bool {
+        let paths = self.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        launch_opens_a_file(&paths)
+    }
+}
+
+/// Whether this run was started to open files: last time's files are then not asked about (they are still
+/// reopened when the setting is to always reopen).
 #[tauri::command]
-fn launched_with_files(launched: State<'_, LaunchedWithFiles>) -> bool {
-    launched.0.load(Ordering::SeqCst)
+async fn launched_with_files(launched: State<'_, Arc<LaunchedWithFiles>>) -> CmdResult<bool> {
+    let launched = launched.inner().clone();
+    blocking(move || Ok(launched.answer())).await
 }
 
 /// A start counts as "to open a file" only when a path given is a file that is there (a missing or offline one
@@ -5858,7 +5875,7 @@ pub fn run() {
         .manage(Arc::new(Agent::default()))
         .manage(Pending::default())
         .manage(LaunchPaths::default())
-        .manage(LaunchedWithFiles::default())
+        .manage(Arc::new(LaunchedWithFiles::default()))
         .manage(Arc::new(Imports::default()))
         .manage(Arc::new(Recent::default()))
         .manage(Arc::new(session::Session::default()))
@@ -5912,11 +5929,8 @@ pub fn run() {
             let args: Vec<String> = std::env::args().skip(1).collect();
             let cwd = std::env::current_dir().ok();
             let paths = arg_paths(&args, cwd.as_deref());
-            if launch_opens_a_file(&paths) {
-                app.state::<LaunchedWithFiles>()
-                    .0
-                    .store(true, Ordering::SeqCst);
-            }
+            // (No look at the disk here: see `LaunchedWithFiles`.)
+            app.state::<Arc<LaunchedWithFiles>>().set(&paths);
             if !paths.is_empty() {
                 *app.state::<LaunchPaths>()
                     .0
@@ -6608,7 +6622,15 @@ mod launch_tests {
         assert!(!launch_opens_a_file(&[PathBuf::from(
             r"\offline-server\share\x.csv"
         )]));
-        assert!(launch_opens_a_file(&[gone, there]));
+        assert!(launch_opens_a_file(&[gone.clone(), there.clone()]));
+        // What the command answers comes from the paths the start was given (set without a look at the disk).
+        let none = LaunchedWithFiles::default();
+        assert!(!none.answer(), "a plain start");
+        let l = LaunchedWithFiles::default();
+        l.set(std::slice::from_ref(&gone));
+        assert!(!l.answer(), "only a path that is not there");
+        l.set(&[gone, there]);
+        assert!(l.answer(), "a file that is there");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
