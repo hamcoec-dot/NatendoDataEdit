@@ -776,6 +776,8 @@ impl Document {
             .map(|c| -> Result<S, Error> {
                 let s = from + (c * CHUNK) as u64;
                 let e = (s + CHUNK as u64).min(to);
+                // A cancel stops a chunk before it does any work (so it is never taken for another error).
+                progress.step(0)?;
                 let mut st = init();
                 let mut buf = Vec::new();
                 for r in s..e {
