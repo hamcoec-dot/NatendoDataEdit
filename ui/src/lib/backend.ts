@@ -2331,6 +2331,8 @@ export interface Backend {
   sessionSave(tabs: SessionTab[]): Promise<number>;
   /** The tabs open when the app last closed. */
   sessionList(): Promise<SessionItem[]>;
+  /** This run was started to open files (double-click in Explorer, Open with, a path on the command line). */
+  launchedWithFiles(): Promise<boolean>;
   /** Reopen a remembered tab, with where it was. */
   sessionOpen(index: number): Promise<{ opened: Opened; place: SessionPlace }>;
   sessionClear(): Promise<void>;
@@ -3181,6 +3183,9 @@ class TauriBackend implements Backend {
   }
   sessionList() {
     return call<SessionItem[]>("session_list");
+  }
+  launchedWithFiles() {
+    return call<boolean>("launched_with_files");
   }
   sessionOpen(index: number) {
     return call<{ opened: Opened; place: SessionPlace }>("session_open", { index });

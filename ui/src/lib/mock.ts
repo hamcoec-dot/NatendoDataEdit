@@ -3505,6 +3505,11 @@ export class MockBackend implements Backend {
     });
     return this.lastTabs.length;
   }
+  /** Tests: as if Windows started the app to open a file. */
+  launched = false;
+  async launchedWithFiles(): Promise<boolean> {
+    return this.launched;
+  }
   async sessionList(): Promise<SessionItem[]> {
     this.calls.push("sessionList");
     return this.lastTabs.map((s, index) => ({ index, name: s.path.split("/").at(-1)!, folder: "C:", changed: false, missing: false, open: this.openAt(s.path) !== null, active: s.active }));

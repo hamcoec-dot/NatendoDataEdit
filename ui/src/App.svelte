@@ -4,7 +4,7 @@
   import { forgetHeaders, recallColumnTypes, recallHeader, recallJsonBlanks, rememberColumnTypes, rememberedHeaders, rememberHeader, rememberJsonBlanks, type TypeMemory } from "./lib/headerMemory";
   import JsonSaveDialog from "./lib/JsonSaveDialog.svelte";
 import { readDateFor, readNumberFor, textCols, typeOf as typeAt, typeName, type ColumnType } from "./lib/readers";
-  import { sessionToOffer } from "./lib/sessionOffer";
+  import { reopenAtStart, sessionToOffer } from "./lib/sessionOffer";
   import { namesFromText } from "./lib/columnNames";
   import { onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
@@ -1952,11 +1952,14 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         await backend().sessionClear();
         return;
       }
+      // Started to open a file (double-click, Open with): no question about last time's files.
+      const what = reopenAtStart(prefs.data.reopenLast, await backend().launchedWithFiles().catch(() => false));
+      if (what === "skip") return;
       // Files open already (one opened from Windows, which started the
       // app) are not offered back: only the others are.
       const items = sessionToOffer(await backend().sessionList());
       if (!items.length) return;
-      if (prefs.data.reopenLast === "ask") {
+      if (what === "ask") {
         const names = items.slice(0, 6).map((i) => i.name).join(", ") + (items.length > 6 ? `, and ${items.length - 6} more` : "");
         const a = await ask(
           `Reopen ${items.length === 1 ? "the file" : `${items.length} files`} from last time?`,
@@ -8906,6 +8909,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       /** Tests: run the start-up offer. */
       startSession() {
         return startSession();
+      },
+      /** Tests: the "files open last time" setting (not saved). */
+      setReopen(v: "ask" | "always" | "never") {
+        prefs.data.reopenLast = v;
       },
     };
   }

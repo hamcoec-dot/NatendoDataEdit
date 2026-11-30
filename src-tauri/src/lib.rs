@@ -580,6 +580,17 @@ async fn session_list(
 #[derive(Default)]
 struct LaunchPaths(Mutex<Vec<PathBuf>>);
 
+/// This run was started to open files (a double-click in Explorer, Open with, a command line with a path): then
+/// last time's files are not asked about (they are still reopened when the setting is to always reopen).
+#[derive(Default)]
+struct LaunchedWithFiles(std::sync::atomic::AtomicBool);
+
+/// Whether this run was started to open files.
+#[tauri::command]
+fn launched_with_files(launched: State<'_, LaunchedWithFiles>) -> bool {
+    launched.0.load(Ordering::SeqCst)
+}
+
 /// A remembered tab reopened, and where it was.
 #[derive(Serialize)]
 struct SessionOpened {
@@ -5835,6 +5846,7 @@ pub fn run() {
         .manage(Arc::new(Agent::default()))
         .manage(Pending::default())
         .manage(LaunchPaths::default())
+        .manage(LaunchedWithFiles::default())
         .manage(Arc::new(Imports::default()))
         .manage(Arc::new(Recent::default()))
         .manage(Arc::new(session::Session::default()))
@@ -5889,6 +5901,9 @@ pub fn run() {
             let cwd = std::env::current_dir().ok();
             let paths = arg_paths(&args, cwd.as_deref());
             if !paths.is_empty() {
+                app.state::<LaunchedWithFiles>()
+                    .0
+                    .store(true, Ordering::SeqCst);
                 *app.state::<LaunchPaths>()
                     .0
                     .lock()
@@ -6084,6 +6099,7 @@ pub fn run() {
             tidy_titles,
             session_save,
             session_list,
+            launched_with_files,
             session_open,
             session_clear,
             open_recent,

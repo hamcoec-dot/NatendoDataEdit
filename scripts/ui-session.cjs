@@ -1,6 +1,9 @@
 // UI test of the start-up offer (0.4.7): files open already, such as one
 // double-clicked in Windows, are not offered back, and after Reopen that
-// file stays in front, even when its open finishes mid-reopen.
+// file stays in front, even when its open finishes mid-reopen. Since 0.7.1
+// (Nate): when Windows started the app to open a file, nothing is asked
+// ("Reopen ... from last time?" only on a plain start); with the setting to
+// always reopen, last time's files still come back, that file in front.
 // Run: (cd ui && npx vite --port 5208) then
 // NODE_PATH=<folder with playwright> node scripts/ui-session.cjs [screenshot folder] [url]
 const { chromium } = require("playwright");
@@ -22,10 +25,14 @@ const url = process.argv[3] || "http://localhost:5208";
   const T = "C:/Data/towns.csv";
   const front = () => p.evaluate(() => window.__nde.tab?.info.path ?? null);
   const paths = () => p.evaluate(() => window.__nde.tabs.map((t) => t.info.path));
-  const fresh = async () => {
+  const fresh = async (launched = false, setting = "ask") => {
     await p.goto(url);
     await wait(600);
-    await p.evaluate(() => window.__nde.resetStart());
+    await p.evaluate(([l, s]) => {
+      window.__nde.resetStart();
+      window.__nde.backend.launched = l;
+      window.__nde.setReopen(s);
+    }, [launched, setting]);
   };
   const offer = async () => {
     await p.evaluate(() => void window.__nde.startSession());
@@ -34,8 +41,29 @@ const url = process.argv[3] || "http://localhost:5208";
     return box;
   };
 
-  // 1. Double-clicked file open first: only the others are offered.
-  await fresh();
+  // 0. Started by a double-click on a file (setting: ask): no question, only that file.
+  await fresh(true);
+  await p.evaluate(([v, pp, t]) => {
+    const be = window.__nde.backend;
+    be.seedSession([v, pp, t], 1);
+    be.osOpen(v);
+  }, [V, P, T]);
+  await wait(400);
+  await p.evaluate(() => void window.__nde.startSession());
+  await wait(1000);
+  ok((await p.locator(".dialog[role=alertdialog]").count()) === 0, "started to open a file: no question about last time");
+  ok(JSON.stringify(await paths()) === JSON.stringify([V]), "only the double-clicked file is open");
+
+  // 0b. A plain start (no file): the question is asked.
+  await fresh(false);
+  await p.evaluate(([pp, t]) => window.__nde.backend.seedSession([pp, t], 1), [P, T]);
+  let box0 = await offer();
+  ok((await box0.count()) === 1 && /Reopen 2 files from last time\?/.test((await box0.textContent()) ?? ""), "a plain start asks");
+  await box0.getByRole("button", { name: "Not now" }).click();
+  await wait(300);
+
+  // 1. Started by a double-click, setting "always reopen": the others come back, no question.
+  await fresh(true, "always");
   await p.evaluate(([v, pp, t]) => {
     const be = window.__nde.backend;
     be.seedSession([v, pp, t], 1);
@@ -43,17 +71,16 @@ const url = process.argv[3] || "http://localhost:5208";
   }, [V, P, T]);
   await wait(400);
   ok((await front()) === V, "the double-clicked file is open");
-  let box = await offer();
-  const text = (await box.textContent()) ?? "";
-  ok(/2 files/.test(text) && text.includes("precincts.csv") && text.includes("towns.csv"), "the offer lists the two others");
-  ok(!text.includes("voters.csv"), "not the file already open");
-  await box.getByRole("button", { name: "Reopen" }).click();
+  await p.evaluate(() => void window.__nde.startSession());
   await wait(1500);
+  ok((await p.locator(".dialog[role=alertdialog]").count()) === 0, "always reopen: nothing asked");
+  let box;
   const all = await paths();
   ok(all.length === 3 && new Set(all).size === 3, `three tabs, no copy (${all.length})`);
   ok((await front()) === V, "after Reopen the double-clicked file is in front");
 
-  // 2. The double-clicked file finishes opening in the middle of the reopen.
+  // 2. A file opened from Windows (app already starting, not started for it) that finishes opening in the
+  //    middle of the reopen: asked, and it stays in front.
   await fresh();
   await p.evaluate(([v, pp, t]) => window.__nde.backend.seedSession([pp, t], 0, { n: 1, path: v }), [V, P, T]);
   box = await offer();
