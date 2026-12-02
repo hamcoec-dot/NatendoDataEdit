@@ -32,7 +32,11 @@ mod tests {
         let a = super::sequence();
         let b = super::sequence();
         if cfg!(windows) {
-            assert!(a.is_some());
+            // A session with no clipboard (a service, such as a build runner) has no count: None, never a guess.
+            if a.is_none() {
+                assert_eq!(b, None);
+                return;
+            }
             // Another program may write in between; two reads in a row almost never differ.
             assert!(b >= a);
         } else {
