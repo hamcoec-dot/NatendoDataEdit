@@ -85,4 +85,19 @@ describe("display formats as the grid shows them (review note 8)", () => {
     for (const [v, f] of cases) expect(htmlCell(v, f, false).shown).toBe(formatCell(v, f));
     expect(htmlCell("1234.5", defaultFormat("currency"), false).number).toBe(true);
   });
+  it("time, date and time and custom formats show as the grid shows them, always as text", () => {
+    const cases: [string, DisplayFormat][] = [
+      ["13:05", defaultFormat("time")],
+      ["2026-03-14 13:05", defaultFormat("datetime")],
+      ["1234", { ...defaultFormat("custom"), code: "00000" }],
+      ["6155551234", { ...defaultFormat("custom"), code: "000-000-0000" }],
+      ["-1234.5", { ...defaultFormat("custom"), code: "#,##0.00;[Red]-#,##0.00" }],
+    ];
+    for (const [v, f] of cases) {
+      const c = htmlCell(v, f, false);
+      expect(c.shown).toBe(formatCell(v, f));
+      expect(c.number).toBe(false);
+    }
+    expect(htmlCell("1234", { ...defaultFormat("custom"), code: "00000" }, false).shown).toBe("01234");
+  });
 });
