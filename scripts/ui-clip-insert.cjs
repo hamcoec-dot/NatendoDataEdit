@@ -227,6 +227,34 @@ const url = process.argv[3] || "http://localhost:5321";
   );
   await key("Control+z");
 
+  // German, Nordic, Swiss keyboards: "+" has its own key, so Excel's Ctrl++ there has no Shift (review F2).
+  await select({ row: 2, col: 0 }, { row: 2, col: 0 });
+  await p.evaluate(() =>
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "+", code: "BracketRight", ctrlKey: true, bubbles: true, cancelable: true }),
+    ),
+  );
+  await settle();
+  r = await rows("people");
+  ok(
+    r.length === 6 && r[2] === "1,Ames <b>&,01234,1234.5",
+    "German Ctrl++ (key +, no Shift) puts the copied row in",
+  );
+  await key("Control+z");
+
+  // Another program changes the clipboard without changing its text (the stand-in's test hook, review N1): no offer.
+  await select({ row: 1, col: 0 }, { row: 1, col: 3 });
+  await key("Control+c");
+  await p.evaluate(() => window.__ndeClipFromOutside());
+  await select({ row: 2, col: 0 }, { row: 2, col: 3 });
+  await key("Control+NumpadAdd");
+  r = await rows("people");
+  ok(
+    r.length === 6 && r[2] === ",,,",
+    "after another program's clipboard change, Ctrl+NumpadAdd inserts a blank row, not the copy",
+  );
+  await key("Control+z");
+
   // Another program puts something on the clipboard: no offer, and the menu says why.
   await p.evaluate(() => navigator.clipboard.writeText("from another program"));
   await select({ row: 3, col: 1 }, { row: 3, col: 1 });

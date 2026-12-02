@@ -2590,6 +2590,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       await navigator.clipboard.writeText(toTsv(rows));
       copiedFrom = t.id;
       copyRec = null;
+      noteOurClip();
     } catch (e) {
       say(errorText(e));
       return;
@@ -2634,16 +2635,21 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const inside = kind === "cols" || kind === "rows" ? cellCount(r) >= LARGE_COPY : false;
     let clip: string;
     let clipNote = "";
+    let gen = 0;
+    // A copy of whole rows or columns (for Insert copied) also needs to know whether the tab is private: asked
+    // alongside the copy, never holding its message.
+    const shape = kind ? "cells" : sendShape(t, r);
+    const shut = shape !== "cells" ? sensitive(t).catch(() => true) : null;
     if (inside) {
       clip = `Natendo Data Edit: ${what} marked to move. Paste them inside the app with Ctrl+V.`;
       await navigator.clipboard.writeText(clip).catch(() => {});
-      await noteOurClip();
+      noteOurClip();
     } else {
       try {
         if (cellCount(r) >= LARGE_COPY && !(await privacyGate("The copy goes to the clipboard, where other programs can read it.", [r.col, r.cols]))) return;
         clip = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hiddenColsOf(t));
         clipNote = await writeClip(t, r, clip);
-        await noteOurClip();
+        gen = noteOurClip();
         copiedFrom = t.id;
       } catch (e) {
         say(errorText(e));
@@ -2654,8 +2660,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       if (epoch === cutEpoch && t.info.history_pos === pos) {
         t.copied = { ...r };
         t.bump();
-        const shape = sendShape(t, r);
-        if (shape !== "cells") copyRec = { from: t.id, kind: shape, rect: { ...r }, clip, pos, header: t.header, shut: await sensitive(t) };
+        if (shut && shape !== "cells") {
+          const rec = { from: t.id, kind: shape, rect: { ...r }, clip, pos, header: t.header };
+          // Stored when the answer comes, unless another copy or cut came first.
+          void shut.then((s) => {
+            if (gen === clipGen && epoch === cutEpoch) copyRec = { ...rec, shut: s };
+          });
+        }
       }
       say(`Copied ${what}.${clipNote} Esc takes the outline away.`);
       return;
@@ -3836,9 +3847,21 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     clipNow = n === null || ourSeq === null ? null : n === ourSeq;
     return clipNow;
   }
-  /** Note the clipboard's change count after this app wrote to it. */
-  async function noteOurClip(): Promise<void> {
-    ourSeq = await backend().clipboardSeq().catch(() => null);
+  /** Each write this app makes to the clipboard: a late answer about an older write is dropped. */
+  let clipGen = 0;
+  /** Note the clipboard's change count after this app wrote to it. Not awaited by any copy: "Copied" is said at
+   *  once, and until the count comes back `ourSeq` is null, which readClipNow treats as "not known" (safe).
+   *  Returns this write's number, for work that finishes after it. */
+  function noteOurClip(): number {
+    const gen = ++clipGen;
+    ourSeq = null;
+    void backend()
+      .clipboardSeq()
+      .catch(() => null)
+      .then((n) => {
+        if (gen === clipGen) ourSeq = n;
+      });
+    return gen;
   }
 
   /** Ctrl+Shift++ (and Ctrl+NumpadAdd): with whole rows or columns copied (or cut here) and still on the clipboard,
@@ -4806,21 +4829,23 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** The HTML table for a copied block, or null (option off, a private or encrypted tab, too big, a cell too long).
    *  `note` is said with the copy's message when there is no table because it was too big. Counted before anything
    *  is read: over the cap no table work happens at all. */
-  async function clipHtml(t: Tab, r: Rect, names: string[] | null): Promise<{ html: string | null; note: string }> {
+  async function clipHtml(t: Tab, r: Rect, names: (() => Promise<string[]>) | null): Promise<{ html: string | null; note: string }> {
     const none = { html: null, note: "" };
+    // The option and the cap come first, with no await: a copy too big for a table costs nothing more than in 0.7.1.
     if (!prefs.data.copyTable) return none;
+    const shown = shownColsIn(t, r);
+    if (!shown) return none;
+    if (r.rows * shown > MAX_HTML_CELLS) return { html: null, note: ` (Too many cells for an e-mail table: only the text is on the clipboard.)` };
     if (await sensitive(t)) return none;
     const hidden = new Set(hiddenColsOf(t));
     const cols: number[] = [];
     for (let c = r.col; c < r.col + r.cols; c++) if (!hidden.has(c)) cols.push(c);
-    if (!cols.length) return none;
-    if (r.rows * cols.length > MAX_HTML_CELLS) return { html: null, note: ` (Too many cells for an e-mail table: only the text is on the clipboard.)` };
     const v = await backend().viewport(t.id, r.row, r.rows, r.col, r.cols, HTML_CELL_CHARS);
     if (v.truncated.some((x) => x)) return none;
     let rows: string[][] = [];
     for (let i = 0; i < v.rows; i++) rows.push(cols.map((c) => v.cells[i * v.cols + (c - r.col)] ?? ""));
     // The title row inside the selection is the table's header row.
-    let titles = names;
+    let titles = names ? await names() : null;
     if (!titles && t.header && r.row === 0 && rows.length) {
       titles = rows[0]!;
       rows = rows.slice(1);
@@ -4832,7 +4857,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
   /** Put the copy on the clipboard: the text always, and the table when there is one. Returns what to add to the
    *  copy's message. */
-  async function writeClip(t: Tab, r: Rect, text: string, names: string[] | null = null): Promise<string> {
+  async function writeClip(t: Tab, r: Rect, text: string, names: (() => Promise<string[]>) | null = null): Promise<string> {
     const { html, note } = await clipHtml(t, r, names).catch(() => ({ html: null, note: "" }));
     if (html) {
       try {
@@ -5739,10 +5764,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     try {
       const names = await backend().columnNamesLine(t.id, cols, "\t");
       const body = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hiddenColsOf(t));
-      const first = await backend().firstRowNames(t.id).catch(() => [] as string[]);
-      clipNote = await writeClip(t, r, `${names}\r\n${body}`, cols.map((c) => first[c] ?? ""));
+      // The source's titles are read only when a table will really be built.
+      const titles = async () => {
+        const first = await backend().firstRowNames(t.id).catch(() => [] as string[]);
+        return cols.map((c) => first[c] ?? "");
+      };
+      clipNote = await writeClip(t, r, `${names}\r\n${body}`, titles);
       copiedFrom = t.id;
       copyRec = null;
+      noteOurClip();
     } catch (e) {
       say(errorText(e));
       return;
@@ -9030,7 +9060,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     // Ctrl+V, and Ctrl+Shift+V (paste values, as in Excel and Google Sheets: a paste here is always values): let the
     // browser deliver a paste event (handled below). In a text box it is that box's own paste.
     if (key === "Ctrl+V" || key === "Ctrl+Shift+V") return;
-    // Ctrl+Shift++ (by key code, never AltGr): insert what was copied, else the Insert box.
+    // Ctrl++ (any key that types "+", on any layout, or the number pad; never AltGr): insert what was copied, else
+    // the Insert box.
     if (!field && isInsertCopiedKey(e)) {
       e.preventDefault();
       void insertCopiedOrSmart();

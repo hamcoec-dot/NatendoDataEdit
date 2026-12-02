@@ -18,12 +18,23 @@ describe("the insert-copied key (review note 4)", () => {
     expect(isInsertCopiedKey(key({ ctrlKey: true, shiftKey: true, key: "+", code: "NumpadAdd" }))).toBe(true);
     expect(isInsertCopiedKey(key({ ctrlKey: true, key: "+", code: "NumpadAdd" }))).toBe(true);
   });
-  it("is never AltGr, Alt, Ctrl+= or a + typed from another key", () => {
+  it("is Ctrl++ with no Shift where + has its own key (German, Nordic, Swiss)", () => {
+    // German, Swedish, Danish, Norwegian, Finnish: "+" is the key right of P / right of 0, code BracketRight or Minus.
+    expect(isInsertCopiedKey(key({ ctrlKey: true, key: "+", code: "BracketRight" }))).toBe(true);
+    expect(isInsertCopiedKey(key({ ctrlKey: true, key: "+", code: "Minus" }))).toBe(true);
+    // Swiss: Shift+1 types "+".
+    expect(isInsertCopiedKey(key({ ctrlKey: true, shiftKey: true, key: "+", code: "Digit1" }))).toBe(true);
+  });
+  it("is never AltGr on any layout", () => {
+    expect(isInsertCopiedKey(key({ ctrlKey: true, key: "+", code: "BracketRight", altGr: true }))).toBe(false);
+    expect(isInsertCopiedKey(key({ ctrlKey: true, altKey: true, key: "+", code: "BracketRight" }))).toBe(false);
+  });
+  it("is never AltGr, Alt, Ctrl+= or Ctrl without +", () => {
     expect(isInsertCopiedKey(key({ ctrlKey: true, altKey: true, shiftKey: true, key: "+", code: "Equal" }))).toBe(false);
     expect(isInsertCopiedKey(key({ ctrlKey: true, shiftKey: true, key: "+", code: "Equal", altGr: true }))).toBe(false);
     expect(isInsertCopiedKey(key({ ctrlKey: true, altKey: true, key: "+", code: "NumpadAdd" }))).toBe(false);
     expect(isInsertCopiedKey(key({ ctrlKey: true, key: "=", code: "Equal" }))).toBe(false);
-    expect(isInsertCopiedKey(key({ ctrlKey: true, key: "+", code: "BracketRight" }))).toBe(false);
+    expect(isInsertCopiedKey(key({ ctrlKey: true, key: "*", code: "BracketRight" }))).toBe(false);
     expect(isInsertCopiedKey(key({ shiftKey: true, key: "+", code: "Equal" }))).toBe(false);
   });
 });

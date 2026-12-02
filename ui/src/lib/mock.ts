@@ -544,7 +544,36 @@ export function explodeRead(v: string, s: Explode): XRead {
   return { pairs };
 }
 
+/** The stand-in's clipboard change count (see clipboardSeq). */
+const clipWrites = { n: 1, on: false };
+/** Count every clipboard write the page makes from now on (installed once, on the backend's creation). */
+function countClipWrites(): boolean {
+  if (clipWrites.on) return true;
+  const g = globalThis as { navigator?: Navigator; __ndeClipFromOutside?: () => void };
+  const c = g.navigator?.clipboard;
+  if (!c) return false;
+  const writeText = c.writeText.bind(c);
+  const write = c.write.bind(c);
+  c.writeText = (s: string) => {
+    clipWrites.n++;
+    return writeText(s);
+  };
+  c.write = (items: ClipboardItems) => {
+    clipWrites.n++;
+    return write(items);
+  };
+  // Another program changed the clipboard (a test hook).
+  g.__ndeClipFromOutside = () => {
+    clipWrites.n++;
+  };
+  clipWrites.on = true;
+  return true;
+}
+
 export class MockBackend implements Backend {
+  constructor() {
+    countClipWrites();
+  }
   private docs = new Map<number, MockDoc>();
   private next = 1;
   private imports = new Map<number, { name: string; text: string; format: ImportFormat }>();
@@ -1403,13 +1432,11 @@ export class MockBackend implements Backend {
     if (mv) done.src = await this.change(src, { op: "delete_rows", at, count });
     return done;
   }
-  /** The browser stand-in: the clipboard text itself, as a number (it changes when the text does). */
+  /** The browser stand-in: a count of clipboard writes, as Windows keeps one (it never reads the clipboard, so a
+   *  timing of Copy here costs what the real app's does). Writes from the page are counted as they happen; a test
+   *  stands in for another program with `__ndeClipFromOutside()`. */
   async clipboardSeq(): Promise<number | null> {
-    const s = await navigator.clipboard.readText().catch(() => null);
-    if (s === null) return null;
-    let h = 7;
-    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) >>> 0;
-    return h || 1;
+    return countClipWrites() ? clipWrites.n : null;
   }
   private insertGuard(dst: number, src: number | null): void {
     const t = this.get(dst).info;

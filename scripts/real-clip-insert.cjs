@@ -461,14 +461,36 @@ const PEOPLE =
       await waitFor(async () => /^Copied 1 cell/.test(await msg(m)), 5000, 20);
       await m.keyboard.press("Control+Shift+End");
       await sleep(400);
-      const t0 = Date.now();
+      // Timed in the page (review F1): from the Ctrl+C keydown to the "Copied" message, by a MutationObserver, so
+      // no polling interval is in the figure.
+      await m.evaluate(() => {
+        const t = { start: 0, end: 0 };
+        window.__copyTime = t;
+        window.addEventListener(
+          "keydown",
+          (e) => {
+            if (e.ctrlKey && e.key.toLowerCase() === "c") t.start = performance.now();
+          },
+          { capture: true, once: true },
+        );
+        const el = document.querySelector("footer.status") ?? document.body;
+        const mo = new MutationObserver(() => {
+          if (/Copied (20,000|1,000,000) cells/.test(el.textContent ?? "")) {
+            t.end = performance.now();
+            mo.disconnect();
+          }
+        });
+        mo.observe(el, { subtree: true, childList: true, characterData: true });
+      });
       await m.keyboard.press("Control+c");
       const done = await waitFor(
-        async () => /^Copied (20,000|1,000,000) cells/.test(await msg(m)),
+        async () => m.evaluate(() => window.__copyTime.end > 0),
         60000,
         20,
       );
-      const ms = Date.now() - t0;
+      const ms = Math.round(
+        await m.evaluate(() => window.__copyTime.end - window.__copyTime.start),
+      );
       const q = await m
         .locator(".dialog[role=alertdialog]")
         .isVisible()
@@ -491,7 +513,7 @@ const PEOPLE =
         "20,000 cells: the table is there",
       );
     const bigs = [];
-    for (let k = 0; k < 3; k++)
+    for (let k = 0; k < 5; k++)
       bigs.push(await timeCopy(3, "Copy 1,000,000 cells (text only)"));
     const c4 = readClip();
     if (!TIMES_ONLY)
