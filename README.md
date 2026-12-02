@@ -255,6 +255,10 @@ everything is also in command search.
   not yet mark private copies to be kept out of them. Until it does, when
   copying private data (voter lists, say), turn off Settings > System >
   Clipboard > Clipboard history, or clear it there afterwards.
+
+  ![Two copied rows pasted into an e-mail as a ruled table: leading zeros and dollar amounts kept as shown](docs/screenshots/copy-as-table.png)
+
+  ![Two whole rows copied (dashed outline) and the right-click menu offering Insert 2 copied rows above](docs/screenshots/insert-copied.png)
 - **Save As options** with a live preview: separator, quoting (as is, only
   where needed, every value, text but not numbers), quote character, encoding
   and line breaks.
