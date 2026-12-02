@@ -552,16 +552,20 @@ function countClipWrites(): boolean {
   const g = globalThis as { navigator?: Navigator; __ndeClipFromOutside?: () => void };
   const c = g.navigator?.clipboard;
   if (!c) return false;
-  const writeText = c.writeText.bind(c);
-  const write = c.write.bind(c);
-  c.writeText = (s: string) => {
-    clipWrites.n++;
-    return writeText(s);
-  };
-  c.write = (items: ClipboardItems) => {
-    clipWrites.n++;
-    return write(items);
-  };
+  if (typeof c.writeText === "function") {
+    const writeText = c.writeText.bind(c);
+    c.writeText = (s: string) => {
+      clipWrites.n++;
+      return writeText(s);
+    };
+  }
+  if (typeof c.write === "function") {
+    const write = c.write.bind(c);
+    c.write = (items: ClipboardItems) => {
+      clipWrites.n++;
+      return write(items);
+    };
+  }
   // Another program changed the clipboard (a test hook).
   g.__ndeClipFromOutside = () => {
     clipWrites.n++;

@@ -254,7 +254,8 @@ everything is also in command search.
   turned on, synced to your other devices by cloud clipboard. The app does
   not yet mark private copies to be kept out of them. Until it does, when
   copying private data (voter lists, say), turn off Settings > System >
-  Clipboard > Clipboard history, or clear it there afterwards. with a live preview: separator, quoting (as is, only
+  Clipboard > Clipboard history, or clear it there afterwards.
+- **Save As options** with a live preview: separator, quoting (as is, only
   where needed, every value, text but not numbers), quote character, encoding
   and line breaks.
 - **Never lose work:** automatic recovery copies after a crash, a list of
