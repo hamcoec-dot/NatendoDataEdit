@@ -466,13 +466,14 @@ const PEOPLE =
       await m.evaluate(() => {
         const t = { start: 0, end: 0 };
         window.__copyTime = t;
-        window.addEventListener(
-          "keydown",
-          (e) => {
-            if (e.ctrlKey && e.key.toLowerCase() === "c") t.start = performance.now();
-          },
-          { capture: true, once: true },
-        );
+        // (Not `once`: the Control key's own keydown comes first.)
+        const down = (e) => {
+          if (e.ctrlKey && e.key.toLowerCase() === "c") {
+            t.start = performance.now();
+            window.removeEventListener("keydown", down, true);
+          }
+        };
+        window.addEventListener("keydown", down, true);
         const el = document.querySelector("footer.status") ?? document.body;
         const mo = new MutationObserver(() => {
           if (/Copied (20,000|1,000,000) cells/.test(el.textContent ?? "")) {
