@@ -229,8 +229,10 @@ everything is also in command search.
   cell longer than 32,767 characters, and any private or encrypted tab;
   untick Options > Editing > Copy also puts a table on the clipboard to
   turn it off. After copying
-  whole rows or whole columns, Ctrl+Shift++ (or Ctrl and the number pad's
-  +, or Insert > Copied rows or columns, also on the right-click menus)
+  whole rows or whole columns, Ctrl+Shift++ (Ctrl++ on keyboards with a
+  "+" key of its own, such as German, Nordic and Swiss ones; or Ctrl and
+  the number pad's +, or Insert > Copied rows or columns, also on the
+  right-click menus)
   puts them in above the selected row, or before the selected column, as
   one Ctrl+Z step, instead of pasting over the cells there. Copied columns
   bring their title (into the title row, only when this file has one; the
@@ -247,7 +249,12 @@ everything is also in command search.
   (drag it onto this tab, or Edit > Move selection to another file, to
   move it). Cells from a private or encrypted file go only into another
   private or encrypted one.
-- **Save As options** with a live preview: separator, quoting (as is, only
+  **Note on Windows clipboard history:** any text you copy, from a private
+  tab too, can be kept by Windows clipboard history (Win+V) and, if it is
+  turned on, synced to your other devices by cloud clipboard. The app does
+  not yet mark private copies to be kept out of them. Until it does, when
+  copying private data (voter lists, say), turn off Settings > System >
+  Clipboard > Clipboard history, or clear it there afterwards. with a live preview: separator, quoting (as is, only
   where needed, every value, text but not numbers), quote character, encoding
   and line breaks.
 - **Never lose work:** automatic recovery copies after a crash, a list of

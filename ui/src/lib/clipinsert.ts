@@ -23,12 +23,12 @@ export interface CopyRec {
  *  null not known (it is checked again when the insert runs). */
 export type ClipNow = boolean | null;
 
-/** The insert-copied key: Ctrl+Shift++ on the main keyboard (code Equal with Shift, key "+") or on the number pad,
- *  and Ctrl+NumpadAdd. Never with Alt or AltGr (Ctrl+Alt is AltGr on Windows, which types characters). */
+/** The insert-copied key: Ctrl with any key that types "+" (Ctrl+Shift+= on a US keyboard; the "+" key of its own,
+ *  with no Shift, on German, Nordic, Swiss and other layouts), and Ctrl+NumpadAdd. Never with Alt or AltGr (Ctrl+Alt
+ *  is AltGr on Windows, which types characters). */
 export function isInsertCopiedKey(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & { getModifierState?: (k: string) => boolean }): boolean {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.getModifierState?.("AltGraph")) return false;
-  if (e.code === "NumpadAdd") return true;
-  return e.shiftKey && e.key === "+" && e.code === "Equal";
+  return e.code === "NumpadAdd" || e.key === "+";
 }
 
 export type Offer = { ok: true; kind: "rows" | "cols"; count: number } | { ok: false; why: string };
