@@ -559,8 +559,8 @@ proptest! {
         seed in any::<u64>(),
     ) {
         let mut c = contract((0..n).map(|k| col(&format!("c{k}"))).collect());
-        for k in 0..n {
-            c.columns[k].aliases.push(format!("other{k}"));
+        for (k, column) in c.columns.iter_mut().enumerate().take(n) {
+            column.aliases.push(format!("other{k}"));
         }
         let kept: Vec<usize> = (0..n).filter(|&k| !drop[k]).collect();
         let order = shuffled(kept.len(), seed);
@@ -570,9 +570,9 @@ proptest! {
             .map(|&k| if alias[k] { format!("Other{k}") } else { format!("C{k}") })
             .collect();
         let p = pair(&c, &t);
-        for k in 0..n {
+        for (k, &got) in p.map.iter().enumerate().take(n) {
             let want = file.iter().position(|&f| f == k).map(|j| j as u32);
-            prop_assert_eq!(p.map[k], want);
+            prop_assert_eq!(got, want);
         }
         let missing: Vec<u32> = (0..n as u32).filter(|&k| drop[k as usize]).collect();
         prop_assert_eq!(&p.missing, &missing);
