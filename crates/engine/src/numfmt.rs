@@ -513,12 +513,18 @@ impl Code {
             if hit(c1) {
                 return Some((&secs[0], !below_zero(c1)));
             }
-            let c2 = secs[1].cond.or(if nums == 3 { Some((Op::Lt, 0.0)) } else { None });
+            let c2 = secs[1]
+                .cond
+                .or(if nums == 3 { Some((Op::Lt, 0.0)) } else { None });
             if let Some(c2) = c2 {
                 if hit(c2) {
                     return Some((&secs[1], !below_zero(c2)));
                 }
-                return if nums == 3 { Some((&secs[2], true)) } else { None };
+                return if nums == 3 {
+                    Some((&secs[2], true))
+                } else {
+                    None
+                };
             }
             // Two parts, a condition on the first only: the second takes the
             // rest, with no minus when the first holds every number above zero
@@ -570,7 +576,10 @@ fn finish(sec: &mut Section, p: &[usize], k: usize, n: usize) -> Result<(), Code
         }
     }
     if k == 2 && sec.cond.is_some() {
-        return err(None, "a condition in the third part (only the first two can have one)");
+        return err(
+            None,
+            "a condition in the third part (only the first two can have one)",
+        );
     }
     if has_num && has_date {
         let at = first(&Tok::is_date).unwrap_or(0);
@@ -1564,11 +1573,20 @@ mod tests {
         // characters are collected); 200 four-byte characters still count as 200.
         let long = format!("\"{}\"", "\u{1F600}".repeat(1_000_000));
         let e = Code::compile(&long).err().map(|e| e.to_string());
-        assert_eq!(e.as_deref(), Some("Not supported: the code is longer than 200 characters."));
+        assert_eq!(
+            e.as_deref(),
+            Some("Not supported: the code is longer than 200 characters.")
+        );
         let wide = format!("\"{}\"", "\u{1F600}".repeat(198));
-        assert!(Code::compile(&wide).is_ok(), "200 characters of 4 bytes each");
+        assert!(
+            Code::compile(&wide).is_ok(),
+            "200 characters of 4 bytes each"
+        );
         let e = Code::compile(&" ".repeat(201)).err().map(|e| e.to_string());
-        assert_eq!(e.as_deref(), Some("Not supported: the code is longer than 200 characters."));
+        assert_eq!(
+            e.as_deref(),
+            Some("Not supported: the code is longer than 200 characters.")
+        );
         for code in &codes {
             if let Ok(c) = Code::compile(code) {
                 for cell in cells {
