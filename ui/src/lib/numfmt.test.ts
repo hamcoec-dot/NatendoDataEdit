@@ -80,6 +80,10 @@ describe("display format codes", () => {
       codes.push(t.repeat(200), t.repeat(201), `0${t.repeat(199)}`);
     }
     codes.push('"abc', "0[Red", "x".repeat(10_000));
+    // A huge code is refused by its length straight away; 200 characters outside the BMP still count as 200.
+    expect(() => Code.compile(`"${"\u{1F600}".repeat(1_000_000)}"`)).toThrow("the code is longer than 200 characters");
+    expect(() => Code.compile(`"${"\u{1F600}".repeat(198)}"`)).not.toThrow();
+    expect(() => Code.compile(" ".repeat(201))).toThrow("the code is longer than 200 characters");
     for (const code of codes) {
       let k: Code | null = null;
       try {

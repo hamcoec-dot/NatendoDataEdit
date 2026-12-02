@@ -296,12 +296,17 @@ fn new_section() -> Section {
 impl Code {
     /// Compile a code, or say what part of it is not supported.
     pub fn compile(code: &str) -> Result<Code, CodeError> {
-        let s: Vec<char> = code.chars().collect();
-        if js_trim(code).is_empty() {
-            return err(None, "the code is empty");
+        // A code from a view file may be huge: refuse it by its bytes before
+        // collecting its characters (a character is at most 4 bytes).
+        if code.len() > 4 * MAX_CODE {
+            return err(None, "the code is longer than 200 characters");
         }
+        let s: Vec<char> = code.chars().collect();
         if s.len() > MAX_CODE {
             return err(None, "the code is longer than 200 characters");
+        }
+        if js_trim(code).is_empty() {
+            return err(None, "the code is empty");
         }
         let mut sections = vec![new_section()];
         // Positions (1-based) of each section's tokens, for errors found later.
@@ -477,26 +482,54 @@ impl Code {
         let secs = &self.sections;
         let nums = if secs.len() == 4 { 3 } else { secs.len() };
         if self.conds {
+            // Excel's rules, checked against Excel itself (the shared cases):
+            // a first part with no condition stands for [>0]; a second part with
+            // none is [<0] when a third part follows, else the part for every
+            // other number; the third part takes the rest (one part alone: only
+            // the numbers it holds for). A part whose
+            // condition holds only below zero shows no minus; any other part
+            // adds one to a negative number (so `[>100]0;-0` shows -5 as --5,
+            // as Excel does). No part for the number: it shows as it is.
             let v = d.value();
-            for s in &secs[..nums] {
-                if let Some((op, c)) = s.cond {
-                    let hit = match op {
-                        Op::Lt => v < c,
-                        Op::Le => v <= c,
-                        Op::Gt => v > c,
-                        Op::Ge => v >= c,
-                        Op::Eq => v == c,
-                        Op::Ne => v != c,
-                    };
-                    if hit {
-                        return Some((s, true));
-                    }
-                }
+            let hit = |(op, c): (Op, f64)| match op {
+                Op::Lt => v < c,
+                Op::Le => v <= c,
+                Op::Gt => v > c,
+                Op::Ge => v >= c,
+                Op::Eq => v == c,
+                Op::Ne => v != c,
+            };
+            let below_zero = |(op, c): (Op, f64)| match op {
+                Op::Lt => c <= 0.0,
+                Op::Le | Op::Eq => c < 0.0,
+                _ => false,
+            };
+            if nums == 1 {
+                // One part: only for the numbers its condition holds for.
+                let c = secs[0].cond?;
+                return hit(c).then_some((&secs[0], !below_zero(c)));
             }
-            return secs[..nums]
-                .iter()
-                .find(|s| s.cond.is_none())
-                .map(|s| (s, true));
+            let c1 = secs[0].cond.unwrap_or((Op::Gt, 0.0));
+            if hit(c1) {
+                return Some((&secs[0], !below_zero(c1)));
+            }
+            let c2 = secs[1].cond.or(if nums == 3 { Some((Op::Lt, 0.0)) } else { None });
+            if let Some(c2) = c2 {
+                if hit(c2) {
+                    return Some((&secs[1], !below_zero(c2)));
+                }
+                return if nums == 3 { Some((&secs[2], true)) } else { None };
+            }
+            // Two parts, a condition on the first only: the second takes the
+            // rest, with no minus when the first holds every number above zero
+            // or only numbers below it.
+            let (op, c) = c1;
+            let no_minus = match op {
+                Op::Gt | Op::Ge => c <= 0.0,
+                Op::Eq | Op::Ne => false,
+                _ => below_zero(c1),
+            };
+            return Some((&secs[1], !no_minus));
         }
         let zero = d.digits.is_empty();
         Some(match nums {
@@ -535,6 +568,9 @@ fn finish(sec: &mut Section, p: &[usize], k: usize, n: usize) -> Result<(), Code
         if sec.cond.is_some() {
             return err(None, "a condition in the text section");
         }
+    }
+    if k == 2 && sec.cond.is_some() {
+        return err(None, "a condition in the third part (only the first two can have one)");
     }
     if has_num && has_date {
         let at = first(&Tok::is_date).unwrap_or(0);
@@ -953,6 +989,9 @@ pub fn round_digits(d: &Dec, shift: i32, frac: usize) -> Option<(String, String)
 fn number_section(sec: &Section, d: &Dec, minus: bool) -> Option<String> {
     if sec.kind == Kind::Plain {
         let mut out = String::new();
+        if minus && d.neg && !d.digits.is_empty() {
+            out.push('-');
+        }
         for t in &sec.toks {
             if let Tok::Lit(l) = t {
                 out.push_str(l);
@@ -1521,6 +1560,15 @@ mod tests {
         codes.push("\"abc".into());
         codes.push("0[Red".into());
         codes.push("x".repeat(10_000));
+        // A huge code is refused by its length straight away (before its
+        // characters are collected); 200 four-byte characters still count as 200.
+        let long = format!("\"{}\"", "\u{1F600}".repeat(1_000_000));
+        let e = Code::compile(&long).err().map(|e| e.to_string());
+        assert_eq!(e.as_deref(), Some("Not supported: the code is longer than 200 characters."));
+        let wide = format!("\"{}\"", "\u{1F600}".repeat(198));
+        assert!(Code::compile(&wide).is_ok(), "200 characters of 4 bytes each");
+        let e = Code::compile(&" ".repeat(201)).err().map(|e| e.to_string());
+        assert_eq!(e.as_deref(), Some("Not supported: the code is longer than 200 characters."));
         for code in &codes {
             if let Ok(c) = Code::compile(code) {
                 for cell in cells {

@@ -457,8 +457,10 @@ everything is also in command search.
     `000-000-0000` and `(000) 000-0000` show phone numbers; up to four parts
     split by `;` for positive, negative, zero and text (`@` stands for the
     text); `[Red]`, `[Blue]`, `[Green]`, `[Black]`, `[White]`, `[Yellow]`,
-    `[Magenta]` and `[Cyan]` colours; up to two conditions like `[>100]`
-    (the first that holds, else the first part with none); and `y m d h s
+    `[Magenta]` and `[Cyan]` colours; up to two conditions like `[>100]`,
+    in the first two parts, read as Excel reads them (checked against Excel:
+    a part whose condition holds only below zero shows no minus, the others
+    add one, and a number no part takes shows as it is); and `y m d h s
     AM/PM` for dates and times (`m` after `h` or before `s` is minutes).
     Rounding is half away from zero, on the digits as written (0.125 with two
     decimals shows 0.13). A number of more than 15 digits shows as it is. A

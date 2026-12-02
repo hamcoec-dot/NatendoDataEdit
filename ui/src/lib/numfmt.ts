@@ -26,6 +26,7 @@ export class CodeError extends Error {
 }
 
 type Op = "<" | "<=" | ">" | ">=" | "=" | "<>";
+type Cond = [Op, number];
 type Tok =
   | { t: "lit"; s: string }
   | { t: "slot"; c: "0" | "#" | "?" }
@@ -52,7 +53,7 @@ type Kind = "number" | "date" | "text" | "plain";
 interface Section {
   toks: Tok[];
   color: CodeColor | null;
-  cond: [Op, number] | null;
+  cond: Cond | null;
   kind: Kind;
   point: number | null;
   grouping: boolean;
@@ -129,9 +130,12 @@ export class Code {
 
   /** Compile a code, or throw a CodeError saying what is not supported. */
   static compile(code: string): Code {
+    // A code from a view file may be huge: refuse it by its length before collecting its characters
+    // (a character is at most 2 UTF-16 units).
+    if (code.length > 2 * MAX_CODE) throw new CodeError(null, "the code is longer than 200 characters");
     const s = Array.from(code);
-    if (!code.trim()) throw new CodeError(null, "the code is empty");
     if (s.length > MAX_CODE) throw new CodeError(null, "the code is longer than 200 characters");
+    if (!code.trim()) throw new CodeError(null, "the code is empty");
     const sections: Section[] = [newSection()];
     const pos: number[][] = [[]];
     const conds = { n: 0 };
@@ -264,15 +268,23 @@ export class Code {
     const secs = this.sections;
     const nums = secs.length === 4 ? 3 : secs.length;
     if (this.conds) {
+      // Excel's rules, as in numfmt.rs (checked against Excel itself).
       const v = decValue(d);
-      for (const s of secs.slice(0, nums)) {
-        if (!s.cond) continue;
-        const [op, c] = s.cond;
-        const hit = op === "<" ? v < c : op === "<=" ? v <= c : op === ">" ? v > c : op === ">=" ? v >= c : op === "=" ? v === c : v !== c;
-        if (hit) return [s, true];
+      const hit = ([op, c]: Cond): boolean => (op === "<" ? v < c : op === "<=" ? v <= c : op === ">" ? v > c : op === ">=" ? v >= c : op === "=" ? v === c : v !== c);
+      const belowZero = ([op, c]: Cond): boolean => (op === "<" ? c <= 0 : op === "<=" || op === "=" ? c < 0 : false);
+      if (nums === 1) {
+        const c = secs[0]!.cond;
+        return c && hit(c) ? [secs[0]!, !belowZero(c)] : null;
       }
-      const other = secs.slice(0, nums).find((s) => !s.cond);
-      return other ? [other, true] : null;
+      const c1: Cond = secs[0]!.cond ?? [">", 0];
+      if (hit(c1)) return [secs[0]!, !belowZero(c1)];
+      const c2: Cond | null = secs[1]!.cond ?? (nums === 3 ? ["<", 0] : null);
+      if (c2) {
+        if (hit(c2)) return [secs[1]!, !belowZero(c2)];
+        return nums === 3 ? [secs[2]!, true] : null;
+      }
+      const noMinus = c1[0] === ">" || c1[0] === ">=" ? c1[1] <= 0 : c1[0] === "=" || c1[0] === "<>" ? false : belowZero(c1);
+      return [secs[1]!, !noMinus];
     }
     const zero = d.digits.length === 0;
     if (nums === 1) return [secs[0]!, true];
@@ -302,6 +314,7 @@ function finish(sec: Section, p: number[], k: number, n: number): void {
     if (bad !== null) throw new CodeError(bad, "number or date parts in the text section");
     if (sec.cond) throw new CodeError(null, "a condition in the text section");
   }
+  if (k === 2 && sec.cond) throw new CodeError(null, "a condition in the third part (only the first two can have one)");
   if (hasNum && hasDate) throw new CodeError(first(isDate) ?? 0, "number and date parts in one section");
   if (textAt !== null) {
     sec.kind = "text";
@@ -607,7 +620,7 @@ export function roundDigits(d: Dec, shift: number, frac: number): [string, strin
 
 function numberSection(sec: Section, d: Dec, minus: boolean): string | null {
   if (sec.kind === "plain") {
-    let out = "";
+    let out = minus && d.neg && d.digits.length ? "-" : "";
     for (const t of sec.toks) if (t.t === "lit") out += t.s;
     return out;
   }

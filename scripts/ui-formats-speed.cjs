@@ -9,6 +9,7 @@
 // Run: (cd ui && npx vite --port 5390) then
 // NODE_PATH=<folder with playwright> node scripts/ui-formats-speed.cjs [url]
 // (NDE_BROWSER=chromium and NDE_CHROMIUM as in the other suites.) Prints one JSON line.
+// NDE_CASES=none,number,custom measures only those cases (a full run is about 12 minutes).
 const { chromium } = require("playwright");
 const url = process.argv[2] || "http://localhost:5390";
 (async () => {
@@ -100,7 +101,11 @@ const url = process.argv[2] || "http://localhost:5390";
   };
   const cv = await (await p.$("canvas")).boundingBox();
   const res = {};
+  const only = (process.env.NDE_CASES || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const unknown = only.filter((n) => !(n in cases));
+  if (unknown.length) throw new Error(`NDE_CASES: no case ${unknown.join(", ")} (cases: ${Object.keys(cases).join(", ")})`);
   for (const [name, make] of Object.entries(cases)) {
+    if (only.length && !only.includes(name)) continue;
     await p.evaluate((name) => {
       const t = window.__nde.tab;
       t.columns.formats.clear();

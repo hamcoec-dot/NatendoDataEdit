@@ -97,6 +97,30 @@ const shots = process.argv[3];
   await p.waitForTimeout(250);
   ok(await brushOn(), "the brush is on after a click");
   if (shots) await p.screenshot({ path: path.join(shots, "format-brush.png") });
+  // Row numbers, the corner and the scrollbars pick no column: nothing changes and the brush stays on.
+  const looks = async () => JSON.stringify(await Promise.all([0, 1, 2, 3, 4].map(look)));
+  const l0 = await looks();
+  const s1 = await steps();
+  const cv = await (await p.$(".grid canvas")).boundingBox();
+  const r2 = await p.evaluate(() => window.__nde.grid.cellPoint({ row: 2, col: 1 }));
+  await p.mouse.click(cv.x + 12, r2.y);
+  await p.waitForTimeout(350);
+  ok((await looks()) === l0 && (await steps()) === s1, "a row-number click with the brush on gives no column the look");
+  ok(await brushOn(), `and the brush stays on (${(await status()).slice(0, 70)})`);
+  ok(/Pick column headings or cells/.test(await status()), "the status line says what to pick");
+  await p.mouse.click(cv.x + 12, cv.y + 8);
+  await p.waitForTimeout(350);
+  ok((await looks()) === l0 && (await brushOn()), "a corner click changes nothing and keeps the brush on");
+  // A scrollbar drag: press on the thumb, let go over the grid.
+  await p.evaluate(() => {
+    const t = document.querySelector(".grid .hbar .thumb") || document.querySelector(".grid .vbar .thumb");
+    const r = t.getBoundingClientRect();
+    const o = { bubbles: true, button: 0, pointerId: 1, clientX: r.x + 1, clientY: r.y + 1 };
+    t.dispatchEvent(new PointerEvent("pointerdown", o));
+    t.dispatchEvent(new PointerEvent("pointerup", o));
+  });
+  await p.waitForTimeout(350);
+  ok((await looks()) === l0 && (await brushOn()), "a scrollbar drag does not use up the brush");
   const h4 = await heading(4);
   await p.mouse.click(h4.x - 20, h4.y - 8);
   await p.waitForTimeout(350);

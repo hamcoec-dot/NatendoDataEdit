@@ -1591,6 +1591,9 @@
       const cw = tab.columns.width(c);
       if (cw === 0) continue;
       const fmt = tab.columns.formats.get(c);
+      // Time, date and time and custom codes: the compiled display, looked up once for the column.
+      const codedCol = !!fmt && (fmt.kind === "custom" || fmt.kind === "time" || fmt.kind === "datetime");
+      const display = codedCol ? displayFor(fmt) : null;
       const scale = tab.scales.length ? tab.scales.find((s) => s.col === c) : undefined;
       const range = scale ? tab.ranges.get(c) : undefined;
       const wrapCol = tab.columns.wraps.has(c);
@@ -1691,8 +1694,8 @@
           const header = tab.header && r === 0;
           const invisible = (prefs.data.showInvisible || xray) && !header;
           // Time, date and time and custom codes: shown when the code reads the cell (the same text counts too).
-          const coded = !!fmt && !header && (fmt.kind === "custom" || fmt.kind === "time" || fmt.kind === "datetime");
-          const painted = coded && !invisible ? (displayFor(fmt!)?.render(t) ?? null) : null;
+          const coded = codedCol && !header;
+          const painted = coded && !invisible ? (display?.render(t) ?? null) : null;
           const shown = painted ? painted.text : invisible ? t : fmt && !header && !coded ? formatCell(t, fmt) : t;
           const formatted = coded ? painted !== null : !!fmt && shown !== t;
           const codeColor = painted ? codeColorCss(painted.color, darkGrid, forcedColors) : null;
@@ -2381,6 +2384,13 @@
     return [e.clientX - r.left, e.clientY - r.top];
   }
 
+  /** What the last left press in the grid picked: cells, column headings, or something else (row
+   *  numbers, the corner, the totals row, a column edge, the scrollbars). The format brush uses it. */
+  let lastPick: "cells" | "cols" | "other" = "other";
+  export function pickKind(): "cells" | "cols" | "other" {
+    return lastPick;
+  }
+
   async function onMouseDown(e: MouseEvent): Promise<void> {
     // The canvas cannot take focus, so the browser's own mousedown handling
     // would move focus to the page body after we focus the text sink, and
@@ -2390,6 +2400,10 @@
     // The totals row covers the cells under it: a click there is its own. It opens a menu, so the
     // window's "pressed outside the menu" rule must not see this press (and nothing may wait first).
     const [tx, ty] = local(e);
+    if (e.button === 0) {
+      const h = inTotals(ty) ? null : hit(tx, ty);
+      lastPick = h?.area === "cell" ? "cells" : h?.area === "col" && h.edge === null ? "cols" : "other";
+    }
     if (inTotals(ty)) {
       e.stopPropagation();
       const at = { x: e.clientX, y: e.clientY };
@@ -3000,6 +3014,7 @@
   });
 
   function thumbDrag(axis: "x" | "y", e: PointerEvent): void {
+    lastPick = "other";
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
@@ -3024,6 +3039,7 @@
   }
 
   function trackClick(axis: "x" | "y", e: MouseEvent): void {
+    lastPick = "other";
     if (e.target !== e.currentTarget) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const t = axis === "y" ? vThumb : hThumb;

@@ -6489,6 +6489,12 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (brush === "off" || e.button !== 0) return;
     const el = e.target as HTMLElement | null;
     if (!el?.closest?.(".grid")) return;
+    // Only a pick of column headings or cells takes the look: row numbers would pick every column,
+    // and the corner, the totals row, column edges and the scrollbars pick no column at all.
+    if (el.tagName !== "CANVAS" || grid?.pickKind() === "other") {
+      say("Pick column headings or cells to give the look to.");
+      return;
+    }
     void tick().then(() => {
       if (brush === "off") return;
       pasteColumnLook();
