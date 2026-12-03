@@ -142,7 +142,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import ToolsDialog, { type ToolsRun } from "./lib/ToolsDialog.svelte";
   import { fillOrders, orderFromCells, unchangedTabs, type FromCells, type ScaleKind, type ToolKind } from "./lib/m10";
   import { buildHtml, HTML_CELL_CHARS, MAX_HTML_CELLS } from "./lib/cliphtml";
-  import { copiedCols, insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
+  import { copiedCols, heldCols, leftOutCols, widenRows, insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
   import { autosaveDue, type RecoveryItem, type Suggestion, type Suggestions, type VersionItem } from "./lib/m9";
   import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, formatSteps, keyGroups, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
   import { canvasMeasure, defaultPage, FIT_SAMPLE_ROWS, measureWidths, newCheck, printBlock, printFit, printHtml, PRINT_MAX_CELLS, PRINT_MAX_ROWS, type PrintView } from "./lib/m8";
@@ -2636,7 +2636,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     let clip: string;
     let clipNote = "";
     let gen = 0;
-    let held: number[] = [];
+    let held: number[] | null = null;
     // A copy of whole rows or columns (for Insert copied) also needs to know whether the tab is private: asked
     // alongside the copy, never holding its message.
     const shape = kind ? "cells" : sendShape(t, r);
@@ -2650,7 +2650,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         if (cellCount(r) >= LARGE_COPY && !(await privacyGate("The copy goes to the clipboard, where other programs can read it.", [r.col, r.cols]))) return;
         // The columns in the text, kept for Insert copied (columns may be hidden or shown before it runs).
         const hidden = hiddenColsOf(t);
-        held = copiedCols(r, hidden);
+        if (shape !== "cells") held = copiedCols(r, hidden);
         clip = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hidden);
         clipNote = await writeClip(t, r, clip);
         gen = noteOurClip();
@@ -2768,6 +2768,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       return;
     }
     if (await pasteCut(text)) return;
+    // This app's own copy of whole rows made with columns hidden, still on the clipboard and pasted from its
+    // first column: those columns are passed over, so every value lands in the column it came from.
+    const rec = copyRec;
+    const own = rec?.kind === "rows" && rec.cols && sameClip(text) === sameClip(rec.clip) && (await readClipNow()) === true ? rec : null;
     // Cut in another file: paste a copy here and leave those cells where
     // they are (a move between two files would be two undo steps).
     const other = tabs.find((x) => x !== t && x.cut && sameClip(x.cut.clip) === sameClip(text));
@@ -2814,7 +2818,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       return;
     }
     const rowsBefore = t.info.rows;
-    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop" }, text }, "Pasting");
+    const skip_cols = own && r.col === own.rect.col ? leftOutCols(own) : undefined;
+    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols }, text }, "Pasting");
     if (done) {
       const shown = Math.min(rows.length, rowsBefore - r.row);
       const added = fit === "add" ? rows.length - shown : 0;
@@ -3049,7 +3054,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (writeBlocked(t)) return null;
     // What can't be seen isn't touched: hidden columns are passed over.
     const hide = hiddenColsOf(t);
-    if (hide.length && (op.op === "paste" || op.op === "fill" || op.op === "fill_rect")) op.spec.skip_cols = hide;
+    if (hide.length && (op.op === "paste" || op.op === "fill" || op.op === "fill_rect")) op.spec.skip_cols = [...new Set([...(op.spec.skip_cols ?? []), ...hide])];
     // An automatic fill may follow the user's custom orders (the app sent them).
     if (op.op === "fill" && op.spec.mode.kind === "auto") op.spec.saved_orders = true;
     // Counted before the run: what is said afterwards is what the dialog said.
@@ -3909,8 +3914,19 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (rec.shut && !(await sensitive(t))) return say(`These come from a private or encrypted file, and ${t.info.name} is not private: make it private first.`);
     const asCopied = same ? "" : " (As copied: the file they came from has changed or closed since.)";
     if (rec.kind === "rows") {
-      const grid0 = parseTsv(text);
+      let grid0 = parseTsv(text);
       if (!grid0.length) return;
+      // Columns hidden at the copy are not in the text: their places are put back, empty.
+      let body = text;
+      let cameEmpty = "";
+      if (rec.cols) {
+        grid0 = widenRows(grid0, rec.rect, rec.cols);
+        body = toTsv(grid0);
+        const out = leftOutCols(rec);
+        const first = same && src?.header ? await backend().firstRowNames(src.id).catch(() => [] as string[]) : [];
+        const names = out.slice(0, 5).map((c) => first[c] || `${c + 1}`);
+        cameEmpty = ` Hidden ${out.length === 1 ? "column" : "columns"} ${names.join(", ")}${out.length > 5 ? ` and ${out.length - 5} more` : ""} came in empty.`;
+      }
       let wider: Wider = "add_columns";
       const width = widest(grid0);
       if (width > t.info.cols) {
@@ -3930,7 +3946,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       // Never above the title row.
       const before = t.header && r.row < 1 ? 1 : r.row;
       const filtered = rowsHidden(t) || t.info.filtered;
-      const done = await runJob("Inserting copied rows", () => backend().insertCopiedRows(t.id, before, text, src && src !== t ? src.id : null, wider), t.id).catch((e: unknown) => {
+      const done = await runJob("Inserting copied rows", () => backend().insertCopiedRows(t.id, before, body, src && src !== t ? src.id : null, wider), t.id).catch((e: unknown) => {
         say(errorText(e));
         return null;
       });
@@ -3940,7 +3956,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       grid?.select({ row: before, col: 0 }, { row: before + n - 1, col: Math.max(0, t.info.cols - 1) });
       const added = done.report.added_cols ? `, adding ${plural(done.report.added_cols, "column")}` : "";
       const shown = filtered ? " The new rows are shown even if the filter would hide them." : "";
-      say(`Inserted ${plural(n, "copied row")} above row ${(before + 1).toLocaleString()}${added}.${asCopied}${shown} Undo (Ctrl+Z) takes ${n === 1 ? "it" : "them"} out.`);
+      say(`Inserted ${plural(n, "copied row")} above row ${(before + 1).toLocaleString()}${added}.${cameEmpty}${asCopied}${shown} Undo (Ctrl+Z) takes ${n === 1 ? "it" : "them"} out.`);
       return;
     }
     if (rowsHidden(t) || t.info.filtered) return say(`${t.info.name} has a filter on or rows hidden: show every row first, so you can see where the values go.`);
@@ -3955,15 +3971,17 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       body = toTsv(grid0);
     } else if (same && src?.header) {
       const first = await backend().firstRowNames(src.id).catch(() => [] as string[]);
-      titles = rec.cols.map((c) => first[c] ?? "");
+      titles = heldCols(rec).map((c) => first[c] ?? "");
     }
     if (!grid0.length) return say("The copy holds only the title row: copy the columns with their values.");
     const at = r.col;
     const count = Math.max(widest(grid0), titles.length);
     // Widths and display formats go with them while the source is unchanged (read before anything shifts).
-    const widths = same && src ? rec.cols.map((c) => src.columns.customWidth(c)) : [];
-    const formats = same && src ? rec.cols.map((c) => src.columns.formats.get(c)) : [];
-    const inRange = (c: number | null) => c !== null && rec.cols.includes(c);
+    const from = same && src ? heldCols(rec) : [];
+    const widths = same && src ? from.map((c) => src.columns.customWidth(c)) : [];
+    const formats = same && src ? from.map((c) => src.columns.formats.get(c)) : [];
+    const copied = new Set(from);
+    const inRange = (c: number | null) => c !== null && copied.has(c);
     const behind = same && src ? src.highlights.some((h) => inRange(h.col)) || src.scales.some((s) => inRange(s.col)) || src.checks.some((c) => inRange(c.col)) : false;
     const done = await runJob("Inserting copied columns", () => backend().insertCopiedCols(t.id, at, body, titles, t.header, src && src !== t ? src.id : null), t.id).catch((e: unknown) => {
       say(errorText(e));

@@ -341,6 +341,39 @@ const url = process.argv[3] || "http://localhost:5321";
   if (out) await p.screenshot({ path: path.join(out, "hidden-insert.png") });
   await key("Control+z");
 
+  // ---- whole rows copied with a hidden column (Reviewer R1) ----
+  await p.evaluate(() => {
+    const n = window.__nde;
+    n.addTab(n.backend.mockRowsTab("rowsrc", [["id", "name", "secret", "city"], ["1", "Ann", "s1", "Ames"], ["2", "Bo", "s2", "Cody"], ["3", "Cy", "s3", "Fry"]]));
+    n.addTab(n.backend.mockRowsTab("rowdst", [["id", "name", "secret", "city"], ["9", "Zed", "keep", "Dell"], ["8", "Yu", "keep2", "Elk"]]));
+  });
+  await settle();
+  await show("rowsrc");
+  await p.evaluate(() => {
+    window.__nde.tab.columns.setRange(2, 1, 0);
+    window.__nde.tab.bump();
+  });
+  await select({ row: 1, col: 0 }, { row: 2, col: 3 });
+  await key("Control+c");
+  await show("rowdst");
+  await select({ row: 1, col: 0 }, { row: 1, col: 0 });
+  await key("Control+Shift+Equal");
+  r = await rows("rowdst");
+  ok(r[1] === "1,Ann,,Ames" && r[2] === "2,Bo,,Cody", `inserted rows: city under city, secret empty (${r.join(" | ")})`);
+  ok((await status()).includes("Hidden column secret came in empty."), `and it says so (${await status()})`);
+  await key("Control+z");
+  await select({ row: 1, col: 0 }, { row: 1, col: 0 });
+  await key("Control+v");
+  r = await rows("rowdst");
+  ok(r[1] === "1,Ann,keep,Ames" && r[2] === "2,Bo,keep2,Cody", `pasted rows: city under city, secret untouched (${r.join(" | ")})`);
+  await key("Control+z");
+  // The same copy pasted from another column is plain text, as before.
+  await select({ row: 1, col: 1 }, { row: 1, col: 1 });
+  await key("Control+v");
+  r = await rows("rowdst");
+  ok(r[1].startsWith("9,1,Ann,Ames"), `pasted elsewhere: as the text is (${r[1]})`);
+  await key("Control+z");
+
   // ---- cuts ----
   await show("people");
   const p0 = await rows("people");
