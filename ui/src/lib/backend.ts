@@ -1818,6 +1818,7 @@ export interface OpReport {
   left?: number;
   /** Cleaners: dates read the other way round from the chosen day order. */
   other_order?: number;
+  other_example?: string | null;
   /** Fill by example: the pattern used, in words. */
   pattern?: string | null;
   examples?: number;

@@ -22,7 +22,7 @@ describe("ASAP clean-up check (M12)", () => {
     expect(run(formatSteps({ ...f, decimals: 1 }), "0.125")).toBe("12.5%");
     const c = { ...defaultFormat("currency"), symbol: "$", decimals: 2, thousands: true };
     expect(run(formatSteps(c), "-5")).toBe("-$5.00");
-    expect(formatSteps({ ...defaultFormat("date"), date: "mdy" })).toEqual([{ tool: "dates", format: "mm/dd/yyyy" }]);
+    expect(formatSteps({ ...defaultFormat("date"), date: "mdy" })).toEqual([{ tool: "format", code: "mm/dd/yyyy" }]);
     expect(formatSteps(defaultFormat("checkbox"))).toEqual([]);
   });
 

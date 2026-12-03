@@ -3,6 +3,7 @@
 // the desktop shell and by tests. It is not the engine; it only has to
 // behave the same at the command level.
 
+import { readStamp } from "./numfmt";
 import type { GapReport, GapsSpec } from "./gaps";
 import type { RelationsReport, RelationsSpec } from "./relations";
 import { countsText, sliceName, type SetsRun, type SetsSpec } from "./sets";
@@ -3427,6 +3428,9 @@ export class MockBackend implements Backend {
     const step = spec.cleaner.steps[0];
     const review = step?.tool === "dates" && step.review ? step : null;
     let left = 0;
+    let other = 0;
+    let example: string | null = null;
+    const dayFirst = spec.read.date_order === "dmy";
     const { r0, r1, cols } = this.area(d, { pattern: { text: "", kind: "plain", match_case: false, whole_cell: false }, scope: spec.scope, skip_first: spec.skip_first });
     const changes: [number, number, string][] = [];
     const preview: CleanPreview["changes"] = [];
@@ -3439,12 +3443,18 @@ export class MockBackend implements Backend {
           const date = this.reviewedDate(v, review.ambiguous ?? "leave");
           if (date === null) left++;
           out = date ?? v;
-        } else out = runCleaner(spec.cleaner, v, r - r0);
+        } else out = runCleaner(spec.cleaner, v, r - r0, dayFirst);
+        // A date that reads only in the other day order stays as typed, counted (as the engine does).
+        if (step?.tool === "format" && out === v && !readStamp(v, dayFirst) && readStamp(v, !dayFirst)) {
+          other++;
+          left++;
+          example ??= v;
+        }
         if (out === v) continue;
         changes.push([r, c, out]);
         if (preview.length < 50) preview.push({ row: r, number: this.pos(d, r), col: c, before: v, after: out });
       }
-    return { changes, preview, rows: end - r0, more: end < r1, left };
+    return { changes, preview, rows: end - r0, more: end < r1, left, other, example };
   }
 
   async cleanPreview(doc: number, spec: CleanSpec, now: number): Promise<CleanPreview> {
@@ -4216,7 +4226,7 @@ export class MockBackend implements Backend {
         if (p.more) throw err("too_large", "the browser preview cleans at most 100,000 rows");
         const changes = [...p.changes.filter(([r, c]) => !op.typed?.some((t) => t[0] === r && t[1] === c)), ...(op.typed ?? [])];
         const info = changes.length ? await this.setCells(doc, changes) : this.refresh(d);
-        return this.report(info, { cells: changes.length, left: p.left });
+        return this.report(info, { cells: changes.length, left: p.left, other_order: p.other, other_example: p.example });
       }
       case "fill_example": {
         const s = op.spec;

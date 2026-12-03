@@ -421,7 +421,7 @@ function titleCase(t: string): string {
 
 /** One step on one cell, roughly as the engine does it (the browser
  *  stand-in uses this; the desktop app runs the engine). */
-export function runStep(s: Step, t: string, index: number): string {
+export function runStep(s: Step, t: string, index: number, dayFirst = false): string {
   switch (s.tool) {
     case "replace":
       return s.find.text ? t.split(s.find.text).join(s.with) : t;
@@ -459,7 +459,7 @@ export function runStep(s: Step, t: string, index: number): string {
     case "reverse":
       return [...t].reverse().join("");
     case "format":
-      return displayOf(s.code ?? "", s.date ?? "", s.time ?? "")?.render(t)?.text ?? t;
+      return displayOf(s.code ?? "", s.date ?? "", s.time ?? "")?.render(t, dayFirst)?.text ?? t;
     case "fix_mojibake":
       return fixMojibake(t) ?? t;
     case "sanitize":
@@ -588,8 +588,8 @@ export function runStep(s: Step, t: string, index: number): string {
 }
 
 /** Every step of a cleaner on one cell. */
-export function runCleaner(c: Cleaner, t: string, index: number): string {
-  return c.steps.reduce((v, s) => runStep(s, v, index), t);
+export function runCleaner(c: Cleaner, t: string, index: number, dayFirst = false): string {
+  return c.steps.reduce((v, s) => runStep(s, v, index, dayFirst), t);
 }
 
 /** Browser stand-in for the tidy steps (the app's engine has the full word

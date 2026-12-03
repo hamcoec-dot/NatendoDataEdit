@@ -46,6 +46,8 @@ export interface HtmlTable {
   formats: (DisplayFormat | undefined)[];
   /** Columns set as Text or Id: always text, never numbers. */
   text: boolean[];
+  /** Date (day first) columns, for their display formats. */
+  dayFirst?: boolean[];
 }
 
 const BORDER = "border:1px solid #999;padding:2px 6px";
@@ -53,8 +55,8 @@ const AS_TEXT = "mso-number-format:'\\@'";
 
 /** One cell: its shown value, and whether Excel may read it as a number (only a plain number in the file, shown
  *  plain or under a number, percent or currency format: nothing typed can become a formula or a date). */
-export function htmlCell(value: string, f: DisplayFormat | undefined, textCol: boolean): { shown: string; number: boolean } {
-  const shown = f ? formatCell(value, f) : value;
+export function htmlCell(value: string, f: DisplayFormat | undefined, textCol: boolean, dayFirst = false): { shown: string; number: boolean } {
+  const shown = f ? formatCell(value, f, dayFirst) : value;
   const number = !textCol && excelKeepsAsNumber(value) && (!f || f.kind === "number" || f.kind === "percent" || f.kind === "currency");
   return { shown, number };
 }
@@ -70,7 +72,7 @@ export function buildHtml(t: HtmlTable): string {
   for (const row of t.rows) {
     parts.push("<tr>");
     row.forEach((v, k) => {
-      const { shown, number } = htmlCell(v, t.formats[k], t.text[k] ?? false);
+      const { shown, number } = htmlCell(v, t.formats[k], t.text[k] ?? false, t.dayFirst?.[k] ?? false);
       parts.push(number ? `<td style="${BORDER};text-align:right">${escapeHtml(shown)}</td>` : `<td style="${BORDER};${AS_TEXT}">${escapeHtml(shown)}</td>`);
     });
     parts.push("</tr>");

@@ -1010,6 +1010,8 @@ impl Compiled {
             };
             let guessing = match s {
                 CStep::Dates(_, None, _) => Some(self.read.date_order),
+                // A format step leaves such a date as typed; it is counted all the same.
+                CStep::Format(_) => Some(self.read.date_order),
                 CStep::Ambiguous(_, Ambiguous::Mdy) => Some(crate::value::DateOrder::Mdy),
                 CStep::Ambiguous(_, Ambiguous::Dmy) => Some(crate::value::DateOrder::Dmy),
                 _ => None,
@@ -1168,7 +1170,7 @@ impl Compiled {
                 if t.trim().is_empty() {
                     return Ok(None);
                 }
-                match d.render(t) {
+                match d.render_as(t, self.read.date_order == crate::value::DateOrder::Dmy) {
                     Some(s) if s.text == t => None,
                     Some(s) => {
                         if s.text.len() > MAX_RESULT_CELL_BYTES {
@@ -3123,6 +3125,8 @@ pub struct CleanPlan {
     /// Dates that could only be read the other way round from the chosen
     /// day order: the column mixes day-first and month-first dates.
     pub other_order: u64,
+    /// The first such cell, as typed (for the message).
+    pub other_example: Option<String>,
     /// Dates both day orders can read, left as typed because a step said so.
     pub ambiguous_left: u64,
     /// The first changes, for showing before applying.
@@ -3276,6 +3280,8 @@ struct CellRun {
     changes: Vec<(u32, Vec<(u32, String)>)>,
     examples: Vec<Change>,
     columns: Vec<Tally>,
+    /// The first cell counted in `other_order`.
+    other_example: Option<String>,
 }
 
 impl CellRun {
@@ -3392,6 +3398,7 @@ impl Document {
             changed: total.changed,
             left: total.left,
             other_order: total.other_order,
+            other_example: run.other_example,
             ambiguous_left: total.ambiguous_left,
             preview: run.examples,
         })
@@ -3418,6 +3425,7 @@ impl Document {
                     changes: Vec::new(),
                     examples: Vec::new(),
                     columns: vec![Tally::default(); width],
+                    other_example: None,
                 };
                 let mut buf = Vec::new();
                 let seed = how.seed;
@@ -3437,6 +3445,9 @@ impl Document {
                                 let tally = &mut part.columns[k];
                                 tally.left += u64::from(out.left);
                                 tally.other_order += u64::from(out.other_order);
+                                if out.other_order && part.other_example.is_none() {
+                                    part.other_example = Some(short(t));
+                                }
                                 tally.ambiguous_left += u64::from(out.ambiguous_left);
                                 let new = out.text?;
                                 if how.keep && !crate::find::charge(&created, new.len()) {
@@ -3491,11 +3502,13 @@ impl Document {
             changes: Vec::new(),
             examples: Vec::new(),
             columns: vec![Tally::default(); width],
+            other_example: None,
         };
         // Examples wanted so far, per column or in all.
         let mut had = vec![0usize; width];
         for p in parts {
             out.changes.extend(p.changes);
+            out.other_example = out.other_example.or(p.other_example);
             for x in p.examples {
                 let k = area.cols.binary_search(&x.col).unwrap_or(0);
                 let room = if how.per_column {
@@ -3541,6 +3554,7 @@ impl Document {
                 changed,
                 left: sum(|c| c.left),
                 other_order: sum(|c| c.other_order),
+                other_example: run.other_example.clone(),
                 ambiguous_left: run.columns.iter().map(|t| t.ambiguous_left).sum(),
                 preview: Vec::new(),
             },
@@ -5728,5 +5742,47 @@ mod date_review_tests {
             col,
             ["Mar 14, 2026 2:30 PM", "Mar 14, 2026", "9:05 AM", "soon"]
         );
+    }
+}
+
+#[cfg(test)]
+mod day_first_format_tests {
+    use super::*;
+
+    /// Bug hunt 0.8.0 #2: a format step reads dates in the run's day order, and leaves (and counts) a date
+    /// that reads only the other way round.
+    #[test]
+    fn a_format_step_reads_day_first() {
+        for (code, date, time) in [("yyyy-mm-dd", "", ""), ("", "yyyy-mm-dd", "hh:mm")] {
+            let c = Cleaner {
+                version: 1,
+                name: String::new(),
+                steps: vec![Step::Format {
+                    code: code.into(),
+                    date: date.into(),
+                    time: time.into(),
+                }],
+            };
+            let run = |order, cell: &str| {
+                let read = ReadOptions {
+                    date_order: order,
+                    ..Default::default()
+                };
+                let c = Compiled::new(&c, read, 0.0).unwrap();
+                let ctx = Ctx {
+                    index: 0,
+                    seed: 0,
+                    run: 0,
+                };
+                let o = c.run(cell, ctx).unwrap();
+                (o.text.unwrap_or_else(|| cell.into()), o.other_order)
+            };
+            use crate::value::DateOrder::{Dmy, Mdy};
+            assert_eq!(run(Dmy, "03/12/2026"), ("2026-12-03".into(), false));
+            assert_eq!(run(Dmy, "13/12/2026"), ("2026-12-13".into(), false));
+            assert_eq!(run(Dmy, "12/31/2026"), ("12/31/2026".into(), true));
+            assert_eq!(run(Mdy, "03/12/2026"), ("2026-03-12".into(), false));
+            assert_eq!(run(Mdy, "13/12/2026"), ("13/12/2026".into(), true));
+        }
     }
 }

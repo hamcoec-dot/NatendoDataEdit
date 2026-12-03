@@ -1795,6 +1795,8 @@ pub struct OpReport {
     pub left: u64,
     /// Cleaners: dates read the other way round from the chosen day order.
     pub other_order: u64,
+    /// Cleaners: the first of those cells, as typed.
+    pub other_example: Option<String>,
     /// Cleaners: dates both day orders can read, left as typed.
     pub ambiguous_left: u64,
     /// Fill by example: the pattern used, in words.
@@ -7389,6 +7391,7 @@ impl Docs {
         let groups = std::cell::Cell::new(0u64);
         let other_order = std::cell::Cell::new(0u64);
         let ambiguous = std::cell::Cell::new(0u64);
+        let other_example = std::cell::RefCell::new(None::<String>);
         let report = std::cell::RefCell::new(OpReport::default());
         let plan = |d: &Document, p: &Progress| -> Result<Planned, Error> {
             let planned = match &op {
@@ -7447,6 +7450,7 @@ impl Docs {
                     plan.set_typed(d, typed)?;
                     *extra.borrow_mut() = (plan.left, None, 0);
                     other_order.set(plan.other_order);
+                    other_example.replace(plan.other_example.clone());
                     ambiguous.set(plan.ambiguous_left);
                     Planned::Clean(plan)
                 }
@@ -7705,6 +7709,7 @@ impl Docs {
         let (left, pattern, examples) = extra.into_inner();
         r.left = r.left.max(left);
         r.other_order = other_order.get();
+        r.other_example = other_example.into_inner();
         r.ambiguous_left = ambiguous.get();
         r.pattern = pattern;
         r.examples = examples;

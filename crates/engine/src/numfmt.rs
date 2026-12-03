@@ -445,6 +445,11 @@ impl Code {
 
     /// How `text` shows under this code: `None` when it shows as it is.
     pub fn render(&self, text: &str) -> Option<Shown> {
+        self.render_as(text, false)
+    }
+
+    /// [`Code::render`] in a column's day order: `day_first` reads `03/12/2026` as 3 December.
+    pub fn render_as(&self, text: &str, day_first: bool) -> Option<Shown> {
         if js_trim(text).is_empty() {
             return None;
         }
@@ -464,7 +469,7 @@ impl Code {
             };
         }
         if secs[0].kind == Kind::Date {
-            if let Some(st) = read_stamp(text) {
+            if let Some(st) = read_stamp_as(text, day_first) {
                 return Some(Shown {
                     text: date_section(&secs[0], &st)?,
                     color: secs[0].color,
@@ -1116,7 +1121,7 @@ fn digits_at(b: &[u8], i: usize, min: usize, max: usize) -> Option<(u32, usize)>
 }
 
 /// The date at the start: `yyyy-mm-dd` (or `/` `.`) or `m/d/yyyy` (or `.` `-`).
-fn date_part(b: &[u8]) -> Option<((i32, u32, u32), usize)> {
+fn date_part(b: &[u8], day_first: bool) -> Option<((i32, u32, u32), usize)> {
     let sep = |i: usize| b.get(i).is_some_and(|c| matches!(c, b'-' | b'/' | b'.'));
     let four = b.len() >= 4
         && b[..4].iter().all(u8::is_ascii_digit)
@@ -1149,6 +1154,7 @@ fn date_part(b: &[u8]) -> Option<((i32, u32, u32), usize)> {
             return None;
         }
         let y: u32 = std::str::from_utf8(&b[j + 1..j + 5]).ok()?.parse().ok()?;
+        let (m, d) = if day_first { (d, m) } else { (m, d) };
         (y as i32, m, d, j + 5)
     };
     if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
@@ -1236,6 +1242,11 @@ fn strip_zone(t: &str) -> &str {
 
 /// A cell's date, time, or date and time; `None` for anything else.
 pub fn read_stamp(text: &str) -> Option<Stamp> {
+    read_stamp_as(text, false)
+}
+
+/// [`read_stamp`] with the day order of `d/m/yyyy` dates given.
+pub fn read_stamp_as(text: &str, day_first: bool) -> Option<Stamp> {
     let t = js_trim(text);
     if t.is_empty() || t.len() > 64 {
         return None;
@@ -1246,7 +1257,7 @@ pub fn read_stamp(text: &str) -> Option<Stamp> {
             time: Some(tm),
         });
     }
-    let (date, end) = date_part(t.as_bytes())?;
+    let (date, end) = date_part(t.as_bytes(), day_first)?;
     let rest = &t[end..];
     if rest.is_empty() {
         return Some(Stamp {
@@ -1427,10 +1438,15 @@ impl Display {
 
     /// How `text` shows: `None` when it shows as it is.
     pub fn render(&self, text: &str) -> Option<Shown> {
+        self.render_as(text, false)
+    }
+
+    /// [`Display::render`] in a column's day order.
+    pub fn render_as(&self, text: &str, day_first: bool) -> Option<Shown> {
         match self {
-            Display::Custom(c) => c.render(text),
+            Display::Custom(c) => c.render_as(text, day_first),
             Display::Time { date, time } => {
-                let st = read_stamp(text)?;
+                let st = read_stamp_as(text, day_first)?;
                 let t = &time.sections[0];
                 let text = match (date, st.date, st.time) {
                     (None, _, Some(_)) => date_section(t, &st)?,
