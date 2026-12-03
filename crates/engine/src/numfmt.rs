@@ -1408,6 +1408,16 @@ pub enum Display {
 }
 
 impl Display {
+    /// A custom code of one date section with no time part: what the Date display format writes.
+    pub fn is_date_without_time(&self) -> bool {
+        match self {
+            Display::Custom(c) => {
+                c.is_date_only() && c.sections[0].needs_date && !c.sections[0].needs_time
+            }
+            Display::Time { .. } => false,
+        }
+    }
+
     /// From a step's fields: `code` for a custom code, else `time` (and `date`).
     pub fn new(code: &str, date: &str, time: &str) -> Result<Display, CodeError> {
         if !code.is_empty() {

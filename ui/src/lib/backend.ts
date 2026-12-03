@@ -1819,6 +1819,11 @@ export interface OpReport {
   /** Cleaners: dates read the other way round from the chosen day order. */
   other_order?: number;
   other_example?: string | null;
+  /** Cleaners: dates a date format left because it does not read their form, and the first of them. */
+  other_form?: number;
+  form_example?: string | null;
+  /** Cleaners: cells whose time a date format did not write. */
+  time_dropped?: number;
   /** Fill by example: the pattern used, in words. */
   pattern?: string | null;
   examples?: number;

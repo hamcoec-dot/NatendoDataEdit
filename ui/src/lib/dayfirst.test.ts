@@ -43,6 +43,10 @@ describe("date display formats in a day-first column", () => {
     expect(leftNote({ left: 3, other_order: 1, other_example: "13/12/2026" }, false)).toBe(" 1 cell looks day-first (e.g. 13/12/2026) and was left as typed. 2 cells were left as they were (not a number or date).");
     expect(leftNote({ left: 0 }, false)).toBe("");
   });
+  it("names unread date forms and dropped times", () => {
+    expect(leftNote({ left: 2, other_form: 2, form_example: "Mar 3, 2026" }, false)).toBe(" 2 cells were left as typed (a date form this format doesn't read, e.g. Mar 3, 2026). Clean \u203a Dates converts those.");
+    expect(leftNote({ left: 0, time_dropped: 1 }, false)).toBe(" 1 cell had a time, which was not written (use Date and time to keep it).");
+  });
   it("sends the day order when writing, and the grid looks it up per column, not per cell", () => {
     expect(appSource).toContain('read: dayFirst ? { ...READ, date_order: "dmy" as const } : READ');
     expect(gridSource).toContain("const dayFirst = !!fmt && dayFirstCol(tab.info.typed, c);");

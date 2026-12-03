@@ -1797,6 +1797,11 @@ pub struct OpReport {
     pub other_order: u64,
     /// Cleaners: the first of those cells, as typed.
     pub other_example: Option<String>,
+    /// Cleaners: dates a date format left because it does not read their form, and the first of them.
+    pub other_form: u64,
+    pub form_example: Option<String>,
+    /// Cleaners: cells whose time a date format did not write.
+    pub time_dropped: u64,
     /// Cleaners: dates both day orders can read, left as typed.
     pub ambiguous_left: u64,
     /// Fill by example: the pattern used, in words.
@@ -7392,6 +7397,7 @@ impl Docs {
         let other_order = std::cell::Cell::new(0u64);
         let ambiguous = std::cell::Cell::new(0u64);
         let other_example = std::cell::RefCell::new(None::<String>);
+        let date_notes = std::cell::RefCell::new((0u64, None::<String>, 0u64));
         let report = std::cell::RefCell::new(OpReport::default());
         let plan = |d: &Document, p: &Progress| -> Result<Planned, Error> {
             let planned = match &op {
@@ -7451,6 +7457,11 @@ impl Docs {
                     *extra.borrow_mut() = (plan.left, None, 0);
                     other_order.set(plan.other_order);
                     other_example.replace(plan.other_example.clone());
+                    date_notes.replace((
+                        plan.other_form,
+                        plan.form_example.clone(),
+                        plan.time_dropped,
+                    ));
                     ambiguous.set(plan.ambiguous_left);
                     Planned::Clean(plan)
                 }
@@ -7710,6 +7721,7 @@ impl Docs {
         r.left = r.left.max(left);
         r.other_order = other_order.get();
         r.other_example = other_example.into_inner();
+        (r.other_form, r.form_example, r.time_dropped) = date_notes.into_inner();
         r.ambiguous_left = ambiguous.get();
         r.pattern = pattern;
         r.examples = examples;

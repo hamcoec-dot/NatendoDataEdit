@@ -3430,6 +3430,11 @@ export class MockBackend implements Backend {
     let left = 0;
     let other = 0;
     let example: string | null = null;
+    let otherForm = 0;
+    let formExample: string | null = null;
+    let timeDropped = 0;
+    // A date-only code, as the Date display format writes.
+    const dateOnly = step?.tool === "format" && !!step.code && /^[ymd ,./-]+$/i.test(step.code);
     const dayFirst = spec.read.date_order === "dmy";
     const { r0, r1, cols } = this.area(d, { pattern: { text: "", kind: "plain", match_case: false, whole_cell: false }, scope: spec.scope, skip_first: spec.skip_first });
     const changes: [number, number, string][] = [];
@@ -3449,12 +3454,16 @@ export class MockBackend implements Backend {
           other++;
           left++;
           example ??= v;
-        }
+        } else if (dateOnly && out === v && !readStamp(v, dayFirst) && /[a-z]{3}.*\d|^\d{1,2}[/.-]\d{1,2}[/.-]\d{2}$/i.test(v)) {
+          otherForm++;
+          left++;
+          formExample ??= v;
+        } else if (dateOnly && out !== v && readStamp(v, dayFirst)?.time) timeDropped++;
         if (out === v) continue;
         changes.push([r, c, out]);
         if (preview.length < 50) preview.push({ row: r, number: this.pos(d, r), col: c, before: v, after: out });
       }
-    return { changes, preview, rows: end - r0, more: end < r1, left, other, example };
+    return { changes, preview, rows: end - r0, more: end < r1, left, other, example, otherForm, formExample, timeDropped };
   }
 
   async cleanPreview(doc: number, spec: CleanSpec, now: number): Promise<CleanPreview> {
@@ -4226,7 +4235,7 @@ export class MockBackend implements Backend {
         if (p.more) throw err("too_large", "the browser preview cleans at most 100,000 rows");
         const changes = [...p.changes.filter(([r, c]) => !op.typed?.some((t) => t[0] === r && t[1] === c)), ...(op.typed ?? [])];
         const info = changes.length ? await this.setCells(doc, changes) : this.refresh(d);
-        return this.report(info, { cells: changes.length, left: p.left, other_order: p.other, other_example: p.example });
+        return this.report(info, { cells: changes.length, left: p.left, other_order: p.other, other_example: p.example, other_form: p.otherForm, form_example: p.formExample, time_dropped: p.timeDropped });
       }
       case "fill_example": {
         const s = op.spec;
