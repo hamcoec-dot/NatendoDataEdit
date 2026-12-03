@@ -1406,7 +1406,8 @@ everything is also in command search.
   log files (by a line pattern with presets; stack traces join the line
   above). From a file or from the clipboard, with a preview.
   A converted table has every column on every row (short rows are filled out
-  with empty cells); a delimited file you open and save keeps its rows as they are.
+  with empty cells); a delimited file you open and save keeps its rows as they are. All-empty rows at the
+  end of a spreadsheet are not kept; all-empty records in JSON and XML are.
 - **Numbers stay exactly as written:** a whole number of more than 15 digits
   in an Excel or LibreOffice sheet (an account or ID number) is kept in full
   instead of being rounded to the 15 digits a spreadsheet shows; JSON numbers
