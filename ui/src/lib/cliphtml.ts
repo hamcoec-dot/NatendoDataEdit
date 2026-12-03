@@ -51,12 +51,26 @@ export interface HtmlTable {
 const BORDER = "border:1px solid #999;padding:2px 6px";
 const AS_TEXT = "mso-number-format:'\\@'";
 
+/** An unformatted number Excel would show with a character less: zeros ending the decimals ("12.50"), or "-0". */
+function losesZeros(s: string): boolean {
+  return s === "-0" || /\.\d*0$/.test(s);
+}
+
+/** A number, percent or currency format as Excel's own, so the pasted number shows as the grid shows it. */
+function excelFormat(f: DisplayFormat): string {
+  const body = (f.thousands ? "#,##0" : "0") + (f.decimals ? "." + "0".repeat(f.decimals) : "");
+  if (f.kind === "percent") return `${body}%`;
+  // The symbol is a quoted literal inside a CSS string: quotes and backslashes cannot be in it.
+  const symbol = f.kind === "currency" ? f.symbol.replace(/["'\\]/g, "") : "";
+  return symbol ? `"${symbol}"${body}` : body;
+}
+
 /** One cell: its shown value, and whether Excel may read it as a number (only a plain number in the file, shown
  *  plain or under a number, percent or currency format: nothing typed can become a formula or a date). */
-export function htmlCell(value: string, f: DisplayFormat | undefined, textCol: boolean): { shown: string; number: boolean } {
+export function htmlCell(value: string, f: DisplayFormat | undefined, textCol: boolean): { shown: string; number: boolean; format?: string } {
   const shown = f ? formatCell(value, f) : value;
-  const number = !textCol && excelKeepsAsNumber(value) && (!f || f.kind === "number" || f.kind === "percent" || f.kind === "currency");
-  return { shown, number };
+  const number = !textCol && excelKeepsAsNumber(value) && (f ? f.kind === "number" || f.kind === "percent" || f.kind === "currency" : !losesZeros(value));
+  return number && f ? { shown, number, format: excelFormat(f) } : { shown, number };
 }
 
 /** The whole document Windows puts on the clipboard as HTML. */
@@ -70,8 +84,9 @@ export function buildHtml(t: HtmlTable): string {
   for (const row of t.rows) {
     parts.push("<tr>");
     row.forEach((v, k) => {
-      const { shown, number } = htmlCell(v, t.formats[k], t.text[k] ?? false);
-      parts.push(number ? `<td style="${BORDER};text-align:right">${escapeHtml(shown)}</td>` : `<td style="${BORDER};${AS_TEXT}">${escapeHtml(shown)}</td>`);
+      const { shown, number, format } = htmlCell(v, t.formats[k], t.text[k] ?? false);
+      const as = format ? `;mso-number-format:'${escapeHtml(format)}'` : "";
+      parts.push(number ? `<td style="${BORDER};text-align:right${as}">${escapeHtml(shown)}</td>` : `<td style="${BORDER};${AS_TEXT}">${escapeHtml(shown)}</td>`);
     });
     parts.push("</tr>");
   }

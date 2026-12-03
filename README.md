@@ -222,7 +222,8 @@ everything is also in command search.
   text with tabs. Values show as the grid shows them (dates, numbers and
   currency in their display formats; highlights and colour scales don't
   travel). Excel and Google Sheets keep what they get: only plain numbers
-  stay numbers, and every other cell is marked as text, so leading zeros,
+  stay numbers (a number such as 12.50 with no display format is text, so
+  its zero stays), and every other cell is marked as text, so leading zeros,
   long IDs, 1-2 and values starting with = + - @ arrive as they are (the
   same as pasting the text). The table is left out, and only the text goes
   on the clipboard, for more than 20,000 cells (the message says so), a

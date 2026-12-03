@@ -101,3 +101,30 @@ describe("display formats as the grid shows them (review note 8)", () => {
     expect(htmlCell("1234", { ...defaultFormat("custom"), code: "00000" }, false).shown).toBe("01234");
   });
 });
+
+/** Bug hunt 0.8.0 #5: Excel pasting the table must not drop zeros. */
+describe("zeros survive a paste into Excel", () => {
+  const cell = (v: string, f?: DisplayFormat) => buildHtml({ rows: [[v]], formats: [f], text: [false] }).match(/<td style="([^"]*)">([^<]*)<\/td>/)!;
+  it("an unformatted number with zeros Excel would drop is text", () => {
+    for (const v of ["12.50", "10.0", "-0", "-0.0", "0.000"]) expect(cell(v)[1]).toContain("mso-number-format:'\\@'");
+    for (const v of ["12.5", "100", "0", "-5", "0.05"]) expect(cell(v)[1]).not.toContain("mso-number-format");
+  });
+  it("a formatted number stays a number and carries its format", () => {
+    const cases: [string, DisplayFormat, string, string][] = [
+      ["12.5", defaultFormat("number"), "#,##0.00", "12.50"],
+      ["12.5", { ...defaultFormat("number"), thousands: false, decimals: 0 }, "0", "13"],
+      ["0.5", { ...defaultFormat("percent"), thousands: false }, "0%", "50%"],
+      ["1234.5", defaultFormat("currency"), "&quot;$&quot;#,##0.00", "$1,234.50"],
+      ["12.50", { ...defaultFormat("currency"), symbol: "€" }, "&quot;€&quot;#,##0.00", "€12.50"],
+      ["1", { ...defaultFormat("currency"), symbol: "a'\"\\" }, "&quot;a&quot;#,##0.00", "a&#39;&quot;\\1.00"],
+    ];
+    for (const [v, f, format, shown] of cases) {
+      const m = cell(v, f);
+      expect(m[1]).toContain(`mso-number-format:'${format}'`);
+      expect(m[2]).toBe(shown);
+    }
+  });
+  it("words under a number format get no number format", () => {
+    expect(cell("n/a", defaultFormat("number"))[1]).toContain("mso-number-format:'\\@'");
+  });
+});
