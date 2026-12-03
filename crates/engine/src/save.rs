@@ -1921,6 +1921,36 @@ mod tests {
     // ---- Regression tests for the independent review's findings ----
 
     /// Finding 1: an edit below an unclosed quote must not scramble rows.
+    /// Bug hunt 0.8.0 #4 pads converted tables only: a CSV opened with short rows is saved with them still short.
+    #[test]
+    fn save_keeps_ragged_rows_ragged() {
+        let dir = tmpdir("ragged");
+        let p = dir.join("t.csv");
+        fs::write(
+            &p,
+            b"a,b,c
+1
+
+4,5,6
+7,8
+",
+        )
+        .unwrap();
+        let mut d = Document::open_indexed(&p, OpenOptions::default(), None).unwrap();
+        d.set_cell(3, 1, "x".into()).unwrap();
+        d.save(SaveOptions::default()).unwrap();
+        assert_eq!(
+            fs::read(&p).unwrap(),
+            b"a,b,c
+1
+
+4,x,6
+7,8
+"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn save_after_unclosed_quote_keeps_rows() {
         let dir = tmpdir("unclosed");

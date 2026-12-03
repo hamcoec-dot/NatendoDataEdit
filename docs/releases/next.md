@@ -7,3 +7,4 @@
 
 - Changed: **Write the display format into the cells** now asks first when a custom code would hide or replace values (such as a code that drops the minus sign).
 - Changed: **Write the display format into the cells** with a Date format now changes only what the grid shows formatted. Dates such as "Mar 3, 2026" or with 2-digit years are left as typed (**Clean > Dates** converts them), and the message says so, as it does when a time was not written.
+- Fixed: converting or importing JSON, XML, HTML or spreadsheets could write rows shorter than the title row, and other programs could skip an all-empty row. Every row now has every column.
