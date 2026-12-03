@@ -324,7 +324,7 @@ pub fn import_report(
                 warnings,
                 ..Default::default()
             };
-            return Ok((sink.finish(), stats));
+            return Ok((sink.finish_padded(), stats));
         }
         ImportFormat::Delimited => {
             // A preview reads only the start of the text.
@@ -347,7 +347,7 @@ pub fn import_report(
             }
         }
     }
-    Ok((sink.finish(), SheetStats::default()))
+    Ok((sink.finish_padded(), SheetStats::default()))
 }
 
 /// Delimited text as a document (layout detected as on open).
@@ -897,11 +897,11 @@ fn json(
             }
             if let Some(b) = shape.as_deref_mut() {
                 b.note(&kinds);
-                // An empty record is a record: written as a row of its own, never held back.
-                if line.iter().all(String::is_empty) {
-                    sink.blank_row()?;
-                    return Ok(!sink.full());
-                }
+            }
+            // An empty record is a record: written as a row of its own, never held back.
+            if line.iter().all(String::is_empty) {
+                sink.blank_row()?;
+                return Ok(!sink.full());
             }
             sink.row(&line)?;
             Ok(!sink.full())
@@ -941,7 +941,7 @@ pub fn import_json_shaped(
     }
     let lines = json(&text, None, &mut sink, Some(&mut b))?;
     let layout = crate::jsonshape::layout_of(data, &text, lines);
-    Ok((sink.finish(), b.finish(layout)))
+    Ok((sink.finish_padded(), b.finish(layout)))
 }
 
 // ---- XML ----
@@ -1222,7 +1222,12 @@ fn xml(text: &str, record: &str, limit: Option<u64>, sink: &mut Sink) -> Result<
                 }
             }
         }
-        sink.row(&line)?;
+        // An empty record is still a record.
+        if line.iter().all(String::is_empty) {
+            sink.blank_row()?;
+        } else {
+            sink.row(&line)?;
+        }
         Ok(!sink.full())
     })?;
     Ok(())
@@ -1799,7 +1804,7 @@ mod tests {
             ),
             vec![
                 vec!["a", "b", "c"],
-                vec!["1", "x"],
+                vec!["1", "x", ""],
                 vec!["2.5", "", "[1,2]"],
             ]
         );
@@ -1840,9 +1845,9 @@ mod tests {
             imp(x, "xml", ImportOptions::default()),
             vec![
                 vec!["id", "name", "tag", "addr/city", "note"],
-                vec!["1", "Ann & Co", "a; b", "X"],
+                vec!["1", "Ann & Co", "a; b", "X", ""],
                 vec!["2", "<Bob>", "", "", "&e;"],
-                vec!["3"],
+                vec!["3", "", "", "", ""],
             ]
         );
     }
@@ -1856,7 +1861,7 @@ mod tests {
         assert_eq!(info.parts.len(), 2);
         assert_eq!(
             imp(h, "html", ImportOptions::default()),
-            vec![vec!["A", "B"], vec!["x & y", "1\n2", "A"]]
+            vec![vec!["A", "B", ""], vec!["x & y", "1\n2", "A"]]
         );
         // Tags in any case, scripts closed in any case.
         let u = "<HTML><SCRIPT>x='<table>'</Script><TABLE><TR><TD COLSPAN=\"2\">a</TD><Td>b</tD></TR></TABLE>";
@@ -1879,7 +1884,7 @@ mod tests {
         assert_eq!(guess(None, m.as_bytes()), ImportFormat::Markdown);
         assert_eq!(
             imp(m, "md", ImportOptions::default()),
-            vec![vec!["Name", "Note"], vec!["a | b", "1"], vec!["c"]]
+            vec![vec!["Name", "Note"], vec!["a | b", "1"], vec!["c", ""]]
         );
     }
 
@@ -2034,7 +2039,7 @@ mod tests {
                 "xml",
                 ImportOptions::default()
             )[1],
-            vec!["  padded "]
+            vec!["  padded ", ""]
         );
         // A delimited preview reads only the start of the text.
         let big = "a,b\n".repeat(3_000_000);

@@ -307,7 +307,7 @@ impl<'a> Book<'a> {
             st.heights = heights;
             st.heights_over = over;
         }
-        Ok(sink.finish())
+        Ok(sink.finish_padded())
     }
 
     // ---- XLSX ----
@@ -1489,9 +1489,9 @@ pub(crate) mod tests {
         assert_eq!(
             rows(&t),
             vec![
-                vec!["name", "rich", " a,\"b\" "],
-                vec!["1.5", "", "2024-01-15 12:00:00", "TRUE", "#DIV/0!"],
-                vec![""],
+                vec!["name", "rich", " a,\"b\" ", "", "", "", ""],
+                vec!["1.5", "", "2024-01-15 12:00:00", "TRUE", "#DIV/0!", "", ""],
+                vec![""; 7],
                 vec!["calc", "in & line", "", "", "", "0.3", "18:00:00"],
             ]
         );
@@ -2032,12 +2032,12 @@ pub(crate) mod tests {
         assert_eq!(
             rows(&t),
             vec![
-                vec!["Name", "Two  words\nline"],
+                vec!["Name", "Two  words\nline", ""],
                 vec!["1.25", "TRUE", "TRUE"],
                 vec!["1.25", "TRUE", "TRUE"],
-                vec![""],
-                vec![""],
-                vec![""],
+                vec![""; 3],
+                vec![""; 3],
+                vec![""; 3],
                 vec!["2024-01-05 13:00:00", "01:05:30", "a & b"],
             ]
         );

@@ -1405,6 +1405,8 @@ everything is also in command search.
   tables, Markdown tables, fixed-width files (with a ruler you can drag), and
   log files (by a line pattern with presets; stack traces join the line
   above). From a file or from the clipboard, with a preview.
+  A converted table has every column on every row (short rows are filled out
+  with empty cells); a delimited file you open and save keeps its rows as they are.
 - **Numbers stay exactly as written:** a whole number of more than 15 digits
   in an Excel or LibreOffice sheet (an account or ID number) is kept in full
   instead of being rounded to the 15 digits a spreadsheet shows; JSON numbers

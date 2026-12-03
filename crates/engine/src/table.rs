@@ -23,6 +23,8 @@ pub struct Sink {
     rows: u64,
     cells: u64,
     cols: u32,
+    /// The fewest values on any row written: below `cols`, `finish` pads.
+    least: u32,
     pending: u64,
     limit: Option<u64>,
     /// Row heights the source gives (spreadsheets): (first row, rows, points),
@@ -43,6 +45,7 @@ impl Sink {
             rows: 0,
             cells: 0,
             cols: 0,
+            least: u32::MAX,
             pending: 0,
             limit,
             heights: Vec::new(),
@@ -158,6 +161,7 @@ impl Sink {
             return Err(too_big());
         }
         let n = self.take(n);
+        self.least = 0;
         for _ in 0..n {
             self.out.extend_from_slice(b"\r\n");
         }
@@ -197,6 +201,7 @@ impl Sink {
             self.rows += p;
             self.cells += p;
             self.pending = 0;
+            self.least = 0;
             if self.full() {
                 return Ok(());
             }
@@ -211,6 +216,7 @@ impl Sink {
         self.rows += 1;
         self.cells += n as u64;
         self.cols = self.cols.max(n as u32);
+        self.least = self.least.min(n as u32);
         Ok(())
     }
 
@@ -232,6 +238,7 @@ impl Sink {
             self.out.extend_from_slice(b"\r\n");
         }
         self.out.extend_from_slice(bytes);
+        self.least = 0;
         self.pending = 0;
         self.rows += p + rows;
         self.cells = cells_after;
@@ -246,6 +253,47 @@ impl Sink {
             cols: self.cols,
         }
     }
+
+    /// [`Sink::finish`] for an imported file: every row as wide as the widest (other programs drop or misread
+    /// short rows, and a bare empty line looks like no row). A table so uneven that padding would pass the size
+    /// caps is left as it is.
+    pub fn finish_padded(mut self) -> Table {
+        let width = u64::from(self.cols);
+        let all = self.rows.saturating_mul(width);
+        if self.least < self.cols
+            && all <= MAX_TABLE_CELLS
+            && self.out.len() as u64 + all + 2 * self.rows <= MAX_TABLE_BYTES as u64
+        {
+            self.out = pad_rows(&self.out, self.cols as usize);
+        }
+        self.finish()
+    }
+}
+
+/// The lines [`push_line`] wrote, each made `width` values wide. A one-column empty row is written `""`.
+fn pad_rows(bytes: &[u8], width: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 4);
+    let (mut start, mut commas, mut quoted) = (0, 0usize, false);
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'"' => quoted = !quoted,
+            b',' if !quoted => commas += 1,
+            b'\n' if !quoted => {
+                let line = &bytes[start..i];
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                out.extend_from_slice(line);
+                if width == 1 && line.is_empty() {
+                    out.extend_from_slice(b"\"\"");
+                }
+                out.extend(std::iter::repeat_n(b',', width.saturating_sub(commas + 1)));
+                out.extend_from_slice(b"\r\n");
+                (start, commas) = (i + 1, 0);
+            }
+            _ => {}
+        }
+    }
+    out.extend_from_slice(&bytes[start..]);
+    out
 }
 
 /// An XML reader over untrusted input: no entity expansion (quick-xml never
@@ -353,4 +401,37 @@ pub fn text_of<'a>(t: &'a quick_xml::events::BytesText<'_>) -> Cow<'a, str> {
 /// A buffered reader's position for progress.
 pub fn position<R: BufRead>(r: &Reader<R>) -> u64 {
     r.buffer_position()
+}
+
+#[cfg(test)]
+mod padding_tests {
+    use super::*;
+
+    /// Bug hunt 0.8.0 #4: converted tables have no short rows, and an all-empty row stays a row.
+    #[test]
+    fn rows_are_padded_to_the_widest() {
+        let text = |rows: &[&[&str]]| {
+            let mut s = Sink::new(None);
+            for r in rows {
+                s.row(r).unwrap();
+            }
+            String::from_utf8(s.finish_padded().bytes).unwrap()
+        };
+        assert_eq!(
+            text(&[&["a", "b", "c"], &["1", "", ""], &["q,\"\n", "", "z"]]),
+            "a,b,c\r\n1,,\r\n\"q,\"\"\n\",,z\r\n"
+        );
+        // A row wider than the header sets the width.
+        assert_eq!(text(&[&["a"], &["1", "2"]]), "a,\r\n1,2\r\n");
+        // Trailing empty rows of a sheet are still left out.
+        assert_eq!(text(&[&["a", "b"], &["", ""], &["", ""]]), "a,b\r\n");
+        let mut s = Sink::new(None);
+        s.row(&["a"]).unwrap();
+        s.blank_row().unwrap();
+        assert_eq!(s.finish_padded().bytes, b"a\r\n\"\"\r\n");
+        let mut s = Sink::new(None);
+        s.row(&["a", "b", "c"]).unwrap();
+        s.blank_row().unwrap();
+        assert_eq!(s.finish_padded().bytes, b"a,b,c\r\n,,\r\n");
+    }
 }
