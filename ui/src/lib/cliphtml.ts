@@ -61,8 +61,16 @@ function excelFormat(f: DisplayFormat): string {
   const body = (f.thousands ? "#,##0" : "0") + (f.decimals ? "." + "0".repeat(f.decimals) : "");
   if (f.kind === "percent") return `${body}%`;
   // The symbol is a quoted literal inside a CSS string: quotes and backslashes cannot be in it.
-  const symbol = f.kind === "currency" ? f.symbol.replace(/["'\\]/g, "") : "";
+  const symbol = f.kind === "currency" ? f.symbol.replace(/["';\\]/g, "") : "";
   return symbol ? `"${symbol}"${body}` : body;
+}
+
+/** Excel's General format shows a plain number longer than 11 characters in E notation or rounded: one such is
+ *  given a format that shows its digits as typed. */
+function longFormat(s: string): string | undefined {
+  if (s.length <= 11) return undefined;
+  const decimals = s.split(".")[1]?.length ?? 0;
+  return decimals ? "0." + "0".repeat(decimals) : "0";
 }
 
 /** One cell: its shown value, and whether Excel may read it as a number (only a plain number in the file, shown
@@ -70,7 +78,8 @@ function excelFormat(f: DisplayFormat): string {
 export function htmlCell(value: string, f: DisplayFormat | undefined, textCol: boolean): { shown: string; number: boolean; format?: string } {
   const shown = f ? formatCell(value, f) : value;
   const number = !textCol && excelKeepsAsNumber(value) && (f ? f.kind === "number" || f.kind === "percent" || f.kind === "currency" : !losesZeros(value));
-  return number && f ? { shown, number, format: excelFormat(f) } : { shown, number };
+  const format = number ? (f ? excelFormat(f) : longFormat(value)) : undefined;
+  return format ? { shown, number, format } : { shown, number };
 }
 
 /** The whole document Windows puts on the clipboard as HTML. */

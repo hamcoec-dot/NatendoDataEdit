@@ -124,6 +124,14 @@ describe("zeros survive a paste into Excel", () => {
       expect(m[2]).toBe(shown);
     }
   });
+  it("a long unformatted number carries a format showing its digits", () => {
+    expect(cell("123456789012")[1]).toContain("mso-number-format:'0'");
+    expect(cell("1234567.89012")[1]).toContain("mso-number-format:'0.00000'");
+    expect(cell("12345678901")[1]).not.toContain("mso-number-format");
+  });
+  it("a semicolon in a currency symbol cannot end the format", () => {
+    expect(cell("1", { ...defaultFormat("currency"), symbol: "a;b" })[1]).toContain("mso-number-format:'&quot;ab&quot;#,##0.00'");
+  });
   it("words under a number format get no number format", () => {
     expect(cell("n/a", defaultFormat("number"))[1]).toContain("mso-number-format:'\\@'");
   });
