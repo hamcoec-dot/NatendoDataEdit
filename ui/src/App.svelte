@@ -144,7 +144,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import { buildHtml, HTML_CELL_CHARS, MAX_HTML_CELLS } from "./lib/cliphtml";
   import { copiedCols, heldCols, leftOutCols, widenRows, insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
   import { autosaveDue, type RecoveryItem, type Suggestion, type Suggestions, type VersionItem } from "./lib/m9";
-  import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, formatSteps, keyGroups, leftNote, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
+  import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, displayFor, formatSteps, keyGroups, leftNote, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
+  import { hidingCode } from "./lib/numfmt";
   import { canvasMeasure, defaultPage, FIT_SAMPLE_ROWS, measureWidths, newCheck, printBlock, printFit, printHtml, PRINT_MAX_CELLS, PRINT_MAX_ROWS, type PrintView } from "./lib/m8";
   import type { Check, CheckReport, CheckSpec, ComputeSpec, PageSetup, TableCheck } from "./lib/backend";
   import { exportDefaults } from "./lib/transfer";
@@ -6807,6 +6808,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       say("The selected columns have no number or date display format to write.");
       return;
     }
+    if (!(await confirmHiding(t, [...groups.values()]))) {
+      say("Nothing written.");
+      return;
+    }
     // One message at the end: a later group's must not cover an earlier group's warning.
     const said: string[] = [];
     for (const { f, dayFirst, cols } of groups.values()) {
@@ -6824,6 +6829,46 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       said.push(`Wrote ${describeFormat(f)} into ${plural(rep.cells, "cell")}.${left}`);
     }
     if (said.length) say(`${said.join(" ")} Undo with Ctrl+Z${said.length > 1 ? " (once for each)" : ""}.`);
+  }
+
+  /** Ask before writing a custom code that hides or replaces values: the file would then hold only what shows.
+   *  Whether to ask comes from the code alone; the values (the first 100,000 cells) are only counted. */
+  async function confirmHiding(t: Tab, groups: { f: DisplayFormat; cols: number[] }[]): Promise<boolean> {
+    const risky = groups.flatMap((g) => {
+      const hit = g.f.kind === "custom" ? hidingCode(g.f.code) : null;
+      return hit ? [{ ...g, hit, shown: displayFor(g.f)! }] : [];
+    });
+    if (!risky.length) return true;
+    const first = t.header ? 1 : 0;
+    const rows = Math.max(0, t.info.rows - first);
+    let left = 100_000;
+    let count = 0;
+    let all = true;
+    let example = "";
+    for (const { cols, hit, shown } of risky) {
+      for (const c of cols) {
+        const n = Math.min(rows, left);
+        all &&= n === rows;
+        left -= n;
+        for (const [v] of await fetchRows(t, first, n, [c])) {
+          if (!hit(v!)) continue;
+          count++;
+          example ||= ` For example, ${v!.slice(0, 40)} would be written as ${shown.render(v!)?.text.slice(0, 40) || "nothing"}.`;
+        }
+      }
+    }
+    const codes = [...new Set(risky.map((g) => g.f.code))].join("  and  ");
+    const found = count ? `${all ? "" : "At least "}${plural(count, "cell")} would lose something.${example}` : all ? "No value here is affected now." : "None of the cells looked at is affected.";
+    const a = await ask(
+      "This format hides or changes values",
+      `The code ${codes} does not show every value in full, and writing it puts only what shows into the file. ${found}`,
+      [
+        { id: "cancel", label: "Cancel", primary: true },
+        { id: "write", label: "Write anyway", danger: true },
+      ],
+      "cancel",
+    );
+    return a === "write" && tab === t;
   }
 
   function toggleBanded(): void {
