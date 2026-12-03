@@ -234,6 +234,42 @@ export class Code {
     );
   }
 
+  /** For a code that can hide or replace a value: whether a given value is one it would. Decided from the sections
+   *  alone (null: none can): a number or text part that shows nothing of the value, or a part for negative numbers
+   *  with no -, brackets, CR or DR. */
+  hides(): ((text: string) => boolean) | null {
+    const secs = this.sections;
+    const nums = secs.length === 4 ? 3 : secs.length;
+    const marked = (sec: Section) => /[-(]|CR|DR/i.test(sec.toks.map((t) => (t.t === "lit" ? t.s : "")).join(""));
+    const negative = (sec: Section, k: number): boolean => {
+      if (k >= nums) return false;
+      if (!this.conds) return nums > 1 && k === 1;
+      if (sec.cond) {
+        const [op, c] = sec.cond;
+        return op === "<" ? c <= 0 : (op === "<=" || op === "=") && c < 0;
+      }
+      const first = secs[0]!.cond;
+      return k === 1 && (!first || ((first[0] === ">" || first[0] === ">=") && first[1] <= 0));
+    };
+    const risky = new Set<Section>();
+    secs.forEach((sec, k) => {
+      const text = k === 3 || secs.length === 1;
+      if (sec.kind === "date" || sec.kind === "text") return;
+      if (!sec.toks.some(isSlot) || (!text && negative(sec, k) && !marked(sec))) risky.add(sec);
+    });
+    if (!risky.size) return null;
+    return (value) => {
+      if (isBlank(value)) return false;
+      const d = readDecimal(value);
+      if (d) {
+        const picked = this.pick(d);
+        // A part for negative numbers only loses something when the number has a sign to lose.
+        return !!picked && risky.has(picked[0]) && (!picked[0].toks.some(isSlot) || (d.neg && d.digits.length > 0));
+      }
+      return secs.length === 4 && risky.has(secs[3]!);
+    };
+  }
+
   /** The code has one section, of dates and times only. */
   isDateOnly(): boolean {
     return this.sections.length === 1 && this.sections[0]!.kind === "date";
@@ -821,6 +857,15 @@ export const TIME_STYLE_CODES: Record<string, string> = {
   hms12: "h:mm:ss AM/PM",
   hms24: "hh:mm:ss",
 };
+
+/** `Code.hides` of a custom code text; null also for a code that does not compile. */
+export function hidingCode(code: string): ((text: string) => boolean) | null {
+  try {
+    return Code.compile(code).hides();
+  } catch {
+    return null;
+  }
+}
 
 /** A display format ready to show cells: a custom code, or a time (with a
  *  date code for date and time). Same fields as the engine's Step::Format. */

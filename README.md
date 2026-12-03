@@ -481,7 +481,9 @@ everything is also in command search.
   never the file: copying, saving, export, print, sorting, filtering and the
   cell editor all use the text as it is in the file. Each change is one Ctrl+Z
   step. Format > Write the display format into the cells writes what you see
-  into the file instead (one undo step), for every kind.
+  into the file instead (one undo step), for every kind. A custom code
+  that hides or replaces values (such as `0;0`, which drops the minus sign,
+  or `""`) asks first, with a count and an example; Cancel is the default.
   - **Day first or month first:** in a column set to Date (day first),
     `03/12/2026` shows and is written as 3 December; elsewhere it is 12
     March. A date that can only be read the other way round stays as typed,
