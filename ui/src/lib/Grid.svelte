@@ -19,7 +19,7 @@
   import { localDays } from "./m8";
   import { codeColorCss, displayFor, formatCell, isDarkColor, linkOf, MAX_ROW_LINES, pickMatches, tickOf, toggled, wrapLines } from "./m9";
   import { barSpan, completion, scaleColour, scalePos, valueType, valueTypeFor } from "./m10";
-  import { readNumberFor, typeBadge, typeName, typeOf as columnTypeOf } from "./readers";
+  import { dayFirstCol, readNumberFor, typeBadge, typeName, typeOf as columnTypeOf } from "./readers";
   import { colLetters } from "./goto";
   import { invisibleRuns, xrayRuns } from "./invisible";
   import { insightText, pillParts } from "./insights";
@@ -1594,6 +1594,7 @@
       // Time, date and time and custom codes: the compiled display, looked up once for the column.
       const codedCol = !!fmt && (fmt.kind === "custom" || fmt.kind === "time" || fmt.kind === "datetime");
       const display = codedCol ? displayFor(fmt) : null;
+      const dayFirst = !!fmt && dayFirstCol(tab.info.typed, c);
       const scale = tab.scales.length ? tab.scales.find((s) => s.col === c) : undefined;
       const range = scale ? tab.ranges.get(c) : undefined;
       const wrapCol = tab.columns.wraps.has(c);
@@ -1695,8 +1696,8 @@
           const invisible = (prefs.data.showInvisible || xray) && !header;
           // Time, date and time and custom codes: shown when the code reads the cell (the same text counts too).
           const coded = codedCol && !header;
-          const painted = coded && !invisible ? (display?.render(t) ?? null) : null;
-          const shown = painted ? painted.text : invisible ? t : fmt && !header && !coded ? formatCell(t, fmt) : t;
+          const painted = coded && !invisible ? (display?.render(t, dayFirst) ?? null) : null;
+          const shown = painted ? painted.text : invisible ? t : fmt && !header && !coded ? formatCell(t, fmt, dayFirst) : t;
           const formatted = coded ? painted !== null : !!fmt && shown !== t;
           const codeColor = painted ? codeColorCss(painted.color, darkGrid, forcedColors) : null;
           const link = !fmt && !header && /[.@:]/.test(t) ? linkOf(t) : null;
@@ -2365,10 +2366,11 @@
       const cw = tab.columns.width(c);
       if (cw === 0) continue;
       const fmt = tab.columns.formats.get(c);
+      const dayFirst = !!fmt && dayFirstCol(tab.info.typed, c);
       for (let r = rows.body.start; r < rows.body.end && most < MAX_ROW_LINES; r++) {
         const t = tab.cache.get(r, c);
         if (!t) continue;
-        const shown = fmt ? formatCell(t, fmt) : t;
+        const shown = fmt ? formatCell(t, fmt, dayFirst) : t;
         most = Math.max(most, wrapLines(shown, Math.max(8, cw - 2 * pad), (s) => ctx.measureText(s).width, MAX_ROW_LINES).length);
       }
     }
@@ -2833,7 +2835,7 @@
         any = true;
         if (!tab.columns.wraps.has(c) || !t) continue;
         const fmt = tab.columns.formats.get(c);
-        const shown = fmt ? formatCell(t, fmt) : t;
+        const shown = fmt ? formatCell(t, fmt, dayFirstCol(tab.info.typed, c)) : t;
         lines = Math.max(lines, wrapLines(shown, Math.max(8, tab.columns.width(c) - 2 * pad), (x) => ctx.measureText(x).width, 60).length);
       }
       if (!any) {

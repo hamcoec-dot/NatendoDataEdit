@@ -218,6 +218,8 @@ function significantDigits(text: string): number {
   return trimmed.length;
 }
 
+const DATE_FORMATS: Record<DateStyle, string> = { iso: "yyyy-mm-dd", mdy: "mm/dd/yyyy", dmy: "dd/mm/yyyy", medium: "mmm d, yyyy", long: "dddd, mmmm d, yyyy" };
+
 /** How a cell shows under a display format. Values the format does not fit
  *  (text in a number column) show as they are. */
 /** The display of a time, date and time or custom format (compiled once per text). */
@@ -229,32 +231,17 @@ export function displayFor(f: DisplayFormat): Display | null {
 }
 
 /** How a cell shows, and its colour when a custom code gives one. */
-export function formatCellColored(text: string, f: DisplayFormat): Shown {
-  if (f.kind === "custom" || f.kind === "time" || f.kind === "datetime") return displayFor(f)?.render(text) ?? { text, color: null };
-  return { text: formatCell(text, f), color: null };
+export function formatCellColored(text: string, f: DisplayFormat, dayFirst = false): Shown {
+  if (f.kind === "custom" || f.kind === "time" || f.kind === "datetime") return displayFor(f)?.render(text, dayFirst) ?? { text, color: null };
+  return { text: formatCell(text, f, dayFirst), color: null };
 }
 
-export function formatCell(text: string, f: DisplayFormat): string {
+/** `dayFirst`: the column is a Date (day first) column (`dayFirstCol`). */
+export function formatCell(text: string, f: DisplayFormat, dayFirst = false): string {
   if (f.kind === "checkbox") return text;
-  if (f.kind === "custom" || f.kind === "time" || f.kind === "datetime") return displayFor(f)?.render(text)?.text ?? text;
-  if (f.kind === "date") {
-    const d = readDate(text);
-    if (!d) return text;
-    const [y, m, day] = [String(d.getUTCFullYear()).padStart(4, "0"), d.getUTCMonth(), d.getUTCDate()];
-    const p = (n: number) => String(n).padStart(2, "0");
-    switch (f.date) {
-      case "iso":
-        return `${y}-${p(m + 1)}-${p(day)}`;
-      case "mdy":
-        return `${p(m + 1)}/${p(day)}/${y}`;
-      case "dmy":
-        return `${p(day)}/${p(m + 1)}/${y}`;
-      case "medium":
-        return `${MONTHS[m]!.slice(0, 3)} ${day}, ${y}`;
-      case "long":
-        return `${DAYS[d.getUTCDay()]}, ${MONTHS[m]} ${day}, ${y}`;
-    }
-  }
+  if (f.kind === "custom" || f.kind === "time" || f.kind === "datetime") return displayFor(f)?.render(text, dayFirst)?.text ?? text;
+  // The same reading and writing as "Write the display format into the cells".
+  if (f.kind === "date") return displayOf(DATE_FORMATS[f.date], "", "")?.render(text, dayFirst)?.text ?? text;
   const n = readNumber(text);
   if (n === null) return text;
   // More digits than a number holds exactly (long IDs, card numbers):
@@ -267,6 +254,26 @@ export function formatCell(text: string, f: DisplayFormat): string {
   if (f.kind === "percent") return `${neg}${body}%`;
   if (f.kind === "currency") return `${neg}${f.symbol}${body}`;
   return `${neg}${body}`;
+}
+
+/** What "Write the display format into the cells" says about the cells it left. */
+export function leftNote(rep: { left?: number; other_order?: number; other_example?: string | null; other_form?: number; form_example?: string | null; time_dropped?: number }, dayFirst: boolean): string {
+  const other = rep.other_order ?? 0;
+  const form = rep.other_form ?? 0;
+  const times = rep.time_dropped ?? 0;
+  const rest = (rep.left ?? 0) - other - form;
+  const eg = (v?: string | null) => (v ? `, e.g. ${v}` : "");
+  const were = (n: number) => `${n.toLocaleString()} ${n === 1 ? "cell was" : "cells were"}`;
+  let out = "";
+  if (other) {
+    const looks = dayFirst ? "month-first" : "day-first";
+    const shown = rep.other_example ? ` (e.g. ${rep.other_example})` : "";
+    out += ` ${other.toLocaleString()} ${other === 1 ? `cell looks ${looks}${shown} and was` : `cells look ${looks}${shown} and were`} left as typed.`;
+  }
+  if (form) out += ` ${were(form)} left as typed (a date form this format doesn't read${eg(rep.form_example)}). Clean \u203a Dates converts ${form === 1 ? "it" : "those"}.`;
+  if (times) out += ` ${times.toLocaleString()} ${times === 1 ? "cell" : "cells"} had a time, which was not written (use Date and time to keep it).`;
+  if (rest > 0) out += ` ${were(rest)} left as they were (not a number or date).`;
+  return out;
 }
 
 /** The cleaning steps that write a display format into the cells, so the
@@ -282,10 +289,9 @@ export function formatSteps(f: DisplayFormat): Step[] {
       return [{ tool: "format", time: TIME_STYLE_CODES[f.time] }];
     case "datetime":
       return [{ tool: "format", date: DATE_STYLE_CODES[f.date], time: TIME_STYLE_CODES[f.time] }];
-    case "date": {
-      const formats: Record<DateStyle, string> = { iso: "yyyy-mm-dd", mdy: "mm/dd/yyyy", dmy: "dd/mm/yyyy", medium: "mmm d, yyyy", long: "dddd, mmmm d, yyyy" };
-      return [{ tool: "dates", format: formats[f.date] }];
-    }
+    case "date":
+      // The format step reads a cell as the grid does: what it cannot read in the column's day order stays as typed.
+      return [{ tool: "format", code: DATE_FORMATS[f.date] }];
     case "number":
       return [numbers];
     case "percent":

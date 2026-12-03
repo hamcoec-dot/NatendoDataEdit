@@ -235,7 +235,9 @@ everything is also in command search.
   the number pad's +, or Insert > Copied rows or columns, also on the
   right-click menus)
   puts them in above the selected row, or before the selected column, as
-  one Ctrl+Z step, instead of pasting over the cells there. Copied columns
+  one Ctrl+Z step, instead of pasting over the cells there. Hidden columns
+  inside a copy are left out, with their titles (inserted rows keep those
+  columns empty, and a paste of copied rows leaves them as they are). Copied columns
   bring their title (into the title row, only when this file has one; the
   message says when it was left out), width and display format; rows
   inserted into a filtered file show even if the filter would hide them,
@@ -483,6 +485,10 @@ everything is also in command search.
   cell editor all use the text as it is in the file. Each change is one Ctrl+Z
   step. Format > Write the display format into the cells writes what you see
   into the file instead (one undo step), for every kind.
+  - **Day first or month first:** in a column set to Date (day first),
+    `03/12/2026` shows and is written as 3 December; elsewhere it is 12
+    March. A date that can only be read the other way round stays as typed,
+    on screen and in the file, and the message counts those with an example.
   - **Time** (Ctrl+Shift+2) and **date and time** show a time written as
     `14:30`, `2:30 PM`, `14:30:15` or `2026-03-14T14:30:00Z` in the style you
     pick (2:30 PM, 14:30, with or without seconds). The clock time shows as
@@ -1466,7 +1472,9 @@ everything is also in command search.
   (Save says why).
 - **Export:** Excel, JSON, JSON Lines, XML, HTML, Markdown, fixed width, PDF, SQL
   statements (standard SQL, MySQL, or SQL Server/Access style) or a template
-  of your own; to a file or the clipboard, with a preview.
+  of your own; to a file or the clipboard, with a preview. Markdown output
+  is plain text only: HTML, links and styling marks in a cell are escaped
+  (`<` becomes `&lt;`, `*` becomes `\*`), and Markdown import reads them back.
 - **Excel files made for Excel users:** a bold title row that stays in view,
   with filter buttons; columns as wide as their values (or as you set them on
   screen); dates, money and percents as real Excel values with their formats;

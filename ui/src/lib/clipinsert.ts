@@ -9,6 +9,9 @@ export interface CopyRec {
   from: number;
   kind: "rows" | "cols";
   rect: { row: number; rows: number; col: number; cols: number };
+  /** The columns the clipboard text holds, in order, when some of the block was hidden at the copy; null: all of
+   *  `rect` (see `heldCols`). */
+  cols: number[] | null;
   /** The text put on the clipboard. */
   clip: string;
   /** The source's history position at the copy: its widths and formats are read only while it is the same. */
@@ -37,7 +40,44 @@ export type Offer = { ok: true; kind: "rows" | "cols"; count: number } | { ok: f
 export function insertOffer(rec: CopyRec | null, now: ClipNow): Offer {
   if (!rec) return { ok: false, why: "Copy whole rows or whole columns first (Ctrl+C), then pick where they go" };
   if (now === false) return { ok: false, why: "The clipboard holds something from another program" };
-  return { ok: true, kind: rec.kind, count: rec.kind === "rows" ? rec.rect.rows : rec.rect.cols };
+  return { ok: true, kind: rec.kind, count: rec.kind === "rows" ? rec.rect.rows : (rec.cols?.length ?? rec.rect.cols) };
+}
+
+/** The columns a copy of `rect` holds when some are hidden (they are left out of the copied text, so their titles,
+ *  widths and formats must be left out too); null when none of them is. */
+export function copiedCols(rect: { col: number; cols: number }, hidden: readonly number[]): number[] | null {
+  const end = rect.col + rect.cols;
+  const skip = new Set(hidden.filter((c) => c >= rect.col && c < end));
+  if (!skip.size) return null;
+  const out: number[] = [];
+  for (let c = rect.col; c < end; c++) if (!skip.has(c)) out.push(c);
+  return out;
+}
+
+/** The columns in a copy's text. */
+export function heldCols(rec: Pick<CopyRec, "rect" | "cols">): number[] {
+  return rec.cols ?? Array.from({ length: rec.rect.cols }, (_, k) => rec.rect.col + k);
+}
+
+/** The block's columns the copy left out (hidden then). */
+export function leftOutCols(rec: Pick<CopyRec, "rect" | "cols">): number[] {
+  if (!rec.cols) return [];
+  const held = new Set(rec.cols);
+  const out: number[] = [];
+  for (let c = rec.rect.col; c < rec.rect.col + rec.rect.cols; c++) if (!held.has(c)) out.push(c);
+  return out;
+}
+
+/** Copied whole rows put back to their full width: value k goes to column `cols[k]`, the left-out ones are empty. */
+export function widenRows(rows: readonly string[][], rect: { col: number; cols: number }, cols: readonly number[]): string[][] {
+  return rows.map((row) => {
+    const line = new Array<string>(rect.cols).fill("");
+    row.forEach((v, k) => {
+      const c = cols[k];
+      if (c !== undefined) line[c - rect.col] = v;
+    });
+    return line;
+  });
 }
 
 /** The menu words for it. */
