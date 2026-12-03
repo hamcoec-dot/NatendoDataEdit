@@ -1010,15 +1010,11 @@ impl Compiled {
             };
             let guessing = match s {
                 CStep::Dates(_, None, _) => Some(self.read.date_order),
-                // A format step leaves such a date as typed; it is counted all the same.
                 CStep::Format(_) => Some(self.read.date_order),
                 CStep::Ambiguous(_, Ambiguous::Mdy) => Some(crate::value::DateOrder::Mdy),
                 CStep::Ambiguous(_, Ambiguous::Dmy) => Some(crate::value::DateOrder::Dmy),
                 _ => None,
             };
-            if guessing.is_some_and(|order| forced_order(text, order)) {
-                other_order = true;
-            }
             let mut this_left = false;
             let new = self.step(s, text, ctx, &mut this_left)?;
             // Noted by the step that leaves it, on the text it was given.
@@ -1030,6 +1026,12 @@ impl Compiled {
                 && crate::value::classify_date(text).kind == crate::value::DateKind::Ambiguous
             {
                 ambiguous_left = true;
+            }
+            // A guessing step counts such a date; a format step only when it left it as typed.
+            if guessing.is_some_and(|order| {
+                (this_left || !matches!(s, CStep::Format(_))) && forced_order(text, order)
+            }) {
+                other_order = true;
             }
             left |= this_left;
             if let Some(new) = new {
