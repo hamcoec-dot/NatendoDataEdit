@@ -2834,6 +2834,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         else if (rowsHidden(t) && (done.hidden_rows ?? 0) > 0) say(`Pasted ${plural(rows.length, "row")} into the shown rows only.${hiddenNote(done)} Ctrl+Z undoes it.`);
       }
       t.noteStepSel(t.sel);
+      if (own && skip_cols?.length) {
+        const first = own.header ? await backend().firstRowNames(own.from).catch(() => [] as string[]) : [];
+        const names = skip_cols.slice(0, 5).map((c) => first[c] || `${c + 1}`);
+        const more = skip_cols.length > 5 ? ` and ${skip_cols.length - 5} more` : "";
+        const one = skip_cols.length === 1;
+        say(`Hidden ${one ? "column" : "columns"} ${names.join(", ")}${more} ${one ? "was" : "were"} not in the copy, so ${one ? "it was" : "they were"} left as ${one ? "it was" : "they were"}. Ctrl+Z undoes the paste.`);
+      }
     }
     if (done && afterPaste) say(afterPaste);
     afterPaste = null;

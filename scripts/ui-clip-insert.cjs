@@ -366,6 +366,7 @@ const url = process.argv[3] || "http://localhost:5321";
   await key("Control+v");
   r = await rows("rowdst");
   ok(r[1] === "1,Ann,keep,Ames" && r[2] === "2,Bo,keep2,Cody", `pasted rows: city under city, secret untouched (${r.join(" | ")})`);
+  ok((await status()).includes("Hidden column secret was not in the copy, so it was left as it was."), `the paste says so (${await status()})`);
   await key("Control+z");
   // The same copy pasted from another column is plain text, as before.
   await select({ row: 1, col: 1 }, { row: 1, col: 1 });
