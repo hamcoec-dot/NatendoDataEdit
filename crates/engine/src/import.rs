@@ -1515,42 +1515,98 @@ fn is_md_rule(line: &str) -> bool {
 fn split_md(line: &str, max: usize) -> Vec<String> {
     let t = line.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
-    let t = if t.ends_with('|') && !t.ends_with("\\|") {
-        &t[..t.len() - 1]
-    } else {
-        t
+    // The closing pipe, unless it is escaped (an odd number of backslashes before it).
+    let t = match t.strip_suffix('|') {
+        Some(r) if (r.len() - r.trim_end_matches('\\').len()) % 2 == 0 => r,
+        _ => t,
     };
     let mut cells = Vec::new();
-    let mut cur = String::new();
-    let mut chars = t.chars().peekable();
-    let finish = |cur: &mut String| {
-        let v = std::mem::take(cur);
-        let v = v.trim();
-        if v.contains("<br") {
-            v.replace("<br>", "\n")
-                .replace("<br/>", "\n")
-                .replace("<br />", "\n")
-        } else {
-            v.to_string()
-        }
-    };
-    while let Some(c) = chars.next() {
+    let mut start = 0;
+    let mut escaped = false;
+    for (i, c) in t.char_indices() {
         match c {
-            '\\' if chars.peek() == Some(&'|') => {
-                cur.push('|');
-                chars.next();
-            }
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
             '|' => {
-                cells.push(finish(&mut cur));
+                cells.push(md_cell(t[start..i].trim()));
+                start = i + 1;
                 if cells.len() >= max {
                     return cells;
                 }
             }
-            c => cur.push(c),
+            _ => {}
         }
     }
-    cells.push(finish(&mut cur));
+    cells.push(md_cell(t[start..].trim()));
     cells
+}
+
+/// A table cell's text: a backslash before ASCII punctuation is that character (CommonMark), the character
+/// references `&lt; &gt; &amp; &quot;` and `&#…;` are theirs, and `<br>` is a line break. Read in one pass, so
+/// what a reference or an escape gives is never read again.
+fn md_cell(v: &str) -> String {
+    if !v.contains(['\\', '&', '<']) {
+        return v.to_string();
+    }
+    let mut out = String::with_capacity(v.len());
+    let mut rest = v;
+    while let Some(c) = rest.chars().next() {
+        let mut used = c.len_utf8();
+        match c {
+            '\\' => match rest[1..].chars().next() {
+                Some(n) if n.is_ascii_punctuation() => {
+                    out.push(n);
+                    used = 2;
+                }
+                _ => out.push(c),
+            },
+            '&' => match md_reference(rest) {
+                Some((ch, len)) => {
+                    out.push(ch);
+                    used = len;
+                }
+                None => out.push(c),
+            },
+            '<' => match ["<br>", "<br/>", "<br />"]
+                .iter()
+                .find(|b| rest.starts_with(**b))
+            {
+                Some(b) => {
+                    out.push('\n');
+                    used = b.len();
+                }
+                None => out.push(c),
+            },
+            _ => out.push(c),
+        }
+        rest = &rest[used..];
+    }
+    out
+}
+
+/// The character reference at the start of `s` and its length.
+fn md_reference(s: &str) -> Option<(char, usize)> {
+    // The longest read here is `&#x10FFFF;`.
+    let end = s.bytes().take(10).position(|b| b == b';')?;
+    let name = &s[1..end];
+    let c = match name {
+        "lt" => '<',
+        "gt" => '>',
+        "amp" => '&',
+        "quot" => '"',
+        _ => {
+            let n = name.strip_prefix('#')?;
+            let (digits, radix) = match n.strip_prefix(['x', 'X']) {
+                Some(h) => (h, 16),
+                None => (n, 10),
+            };
+            if !digits.bytes().all(|b| (b as char).is_digit(radix)) {
+                return None;
+            }
+            char::from_u32(u32::from_str_radix(digits, radix).ok()?).filter(|c| *c != '\0')?
+        }
+    };
+    Some((c, end + 1))
 }
 
 /// Walk every pipe table; rows (header first) of table `want` go to `on`

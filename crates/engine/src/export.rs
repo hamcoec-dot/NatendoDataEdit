@@ -1003,10 +1003,18 @@ fn json_str(v: &str, out: &mut String) {
     out.push('"');
 }
 
+/// A cell as Markdown text that shows exactly what it holds: no live HTML, links or styling (a file from someone
+/// else may be published). Markdown import ([`crate::import`]) reads it back.
 fn md_escape(v: &str, out: &mut String) {
     for c in v.chars() {
         match c {
-            '|' => out.push_str("\\|"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '!' | '~' | '|' => {
+                out.push('\\');
+                out.push(c);
+            }
             '\r' => {}
             '\n' => out.push_str("<br>"),
             c => out.push(c),
@@ -1108,7 +1116,7 @@ mod tests {
         );
         assert_eq!(
             m,
-            "| name | n | name 2 |\n| --- | --- | --- |\n| A \"q\" | 1 | x |\n| b\\|c<br>d | <2> |  |\n"
+            "| name | n | name 2 |\n| --- | --- | --- |\n| A \"q\" | 1 | x |\n| b\\|c<br>d | &lt;2&gt; |  |\n"
         );
         let t = ex(
             &d,
@@ -1656,5 +1664,52 @@ mod sql_tests {
         let mut ss = String::new();
         sql_string(&mut ss, "José O'Neil C:\\new", SqlDialect::SqlServer);
         assert_eq!(ss, "N'José O''Neil C:\\new'");
+    }
+}
+
+#[cfg(test)]
+mod markdown_escape_tests {
+    use super::*;
+
+    /// Bug hunt 0.8.0 #3: cells with HTML, links and Markdown marks are written as plain text, and Markdown
+    /// import gives the same cells back.
+    #[test]
+    fn markdown_export_is_inert_and_round_trips() {
+        let cells = [
+            "<script>alert(1)</script>",
+            "<img src=x onerror=alert(1)>",
+            "[click me](javascript:alert(1))",
+            "![i](http://x/y.png)",
+            "&amp;",
+            "&#60;b&#62;",
+            "<br>",
+            "a|b",
+            "back\\slash",
+            "ends with \\",
+            "\\|",
+            "*bold* _it_ `code` ~~no~~",
+            "two\nlines",
+            "C:\\temp\\new",
+            "# 1. - + plain",
+        ];
+        for v in cells {
+            let mut out = String::new();
+            md_escape(v, &mut out);
+            let bare = out.replace("<br>", "");
+            assert!(!bare.contains(['<', '>']), "{v:?} -> {out:?}");
+            assert!(!out.contains("]("), "{v:?} -> {out:?}");
+            let table = format!("| {out} | x |\n| --- | --- |\n| {out} | y |\n| z | {out} |\n");
+            let mut rows = Vec::new();
+            crate::import::md_tables(&table, Some(0), &mut |r| {
+                rows.push(r);
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(
+                rows,
+                [[v, "x"], [v, "y"], ["z", v]].map(|r| r.map(String::from).to_vec()),
+                "{out:?}"
+            );
+        }
     }
 }
