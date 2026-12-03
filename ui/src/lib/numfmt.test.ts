@@ -120,6 +120,12 @@ describe("codes that hide or replace values", () => {
   it.each(["#,##0;(#,##0)", "0;-0", '0.00;0.00 "CR"', "00000", "000-000-0000", "yyyy-mm-dd", "@", '0;-0;0;"id "@', "[<0]-0;0"])("%s does not", (code) => {
     expect(hidingCode(code)).toBeNull();
   });
+  it("a text section without @ asks, about text too (review N1)", () => {
+    expect(hidingCode('0;-0;0;"n/a"')!("word")).toBe(true);
+    expect(hidingCode('0;-0;0;')!("word")).toBe(true);
+    expect(hidingCode('"x"')!("5")).toBe(true);
+    expect(hidingCode("0;-0;0;@")).toBeNull();
+  });
   it("says which values lose something", () => {
     const negative = hidingCode("0;0")!;
     expect([negative("-5"), negative("5"), negative("0"), negative("word"), negative("")]).toEqual([true, false, false, false, false]);
