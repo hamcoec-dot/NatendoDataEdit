@@ -118,7 +118,7 @@ describe("command search ranking on the real commands", () => {
     // The best of three runs: a busy build machine slows one run, a slow ranking slows all of them.
     // 100 ms on a developer PC. Shared CI runners (they set CI) are slower (156 ms seen), so they get 300 ms.
     const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env;
-    const budget = env?.CI ? 300 : 100;
+    const budget = !!env?.CI && env.CI !== "false" && env.CI !== "0" ? 300 : 100;
     const times = [0, 1, 2].map(() => {
       const t0 = performance.now();
       for (const q of ["d", "de", "ded", "dedu", "dedup", "remove blank rows", "xyzzy typo"]) rank(items, q);
