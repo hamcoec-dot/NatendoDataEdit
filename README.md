@@ -1465,7 +1465,9 @@ everything is also in command search.
   (Save says why).
 - **Export:** Excel, JSON, JSON Lines, XML, HTML, Markdown, fixed width, PDF, SQL
   statements (standard SQL, MySQL, or SQL Server/Access style) or a template
-  of your own; to a file or the clipboard, with a preview.
+  of your own; to a file or the clipboard, with a preview. Markdown output
+  is plain text only: HTML, links and styling marks in a cell are escaped
+  (`<` becomes `&lt;`, `*` becomes `\*`), and Markdown import reads them back.
 - **Excel files made for Excel users:** a bold title row that stays in view,
   with filter buttons; columns as wide as their values (or as you set them on
   screen); dates, money and percents as real Excel values with their formats;
