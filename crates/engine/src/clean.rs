@@ -816,6 +816,10 @@ pub struct Outcome {
     /// A date could only be read the other way round from the chosen day
     /// order (13/04/2026 when reading month first).
     pub other_order: bool,
+    /// A date format left a date written in a form it does not read.
+    pub other_form: bool,
+    /// A date format with no time part wrote a cell that had a time.
+    pub time_dropped: bool,
     /// A date both day orders can read, left as typed because a step was
     /// told to leave such dates.
     pub ambiguous_left: bool,
@@ -1001,6 +1005,8 @@ impl Compiled {
         let mut cur: Option<String> = None;
         let mut left = false;
         let mut other_order = false;
+        let mut other_form = false;
+        let mut time_dropped = false;
         let mut ambiguous_left = false;
         for (i, s) in self.steps.iter().enumerate() {
             let text = cur.as_deref().unwrap_or(cell);
@@ -1010,13 +1016,11 @@ impl Compiled {
             };
             let guessing = match s {
                 CStep::Dates(_, None, _) => Some(self.read.date_order),
+                CStep::Format(_) => Some(self.read.date_order),
                 CStep::Ambiguous(_, Ambiguous::Mdy) => Some(crate::value::DateOrder::Mdy),
                 CStep::Ambiguous(_, Ambiguous::Dmy) => Some(crate::value::DateOrder::Dmy),
                 _ => None,
             };
-            if guessing.is_some_and(|order| forced_order(text, order)) {
-                other_order = true;
-            }
             let mut this_left = false;
             let new = self.step(s, text, ctx, &mut this_left)?;
             // Noted by the step that leaves it, on the text it was given.
@@ -1028,6 +1032,27 @@ impl Compiled {
                 && crate::value::classify_date(text).kind == crate::value::DateKind::Ambiguous
             {
                 ambiguous_left = true;
+            }
+            // A guessing step counts such a date; a format step only when it left it as typed.
+            if guessing.is_some_and(|order| {
+                (this_left || !matches!(s, CStep::Format(_))) && forced_order(text, order)
+            }) {
+                other_order = true;
+            }
+            if let CStep::Format(d) = s {
+                if d.is_date_without_time() {
+                    if this_left {
+                        other_form |= !guessing.is_some_and(|order| forced_order(text, order))
+                            && crate::value::classify_date(text).kind
+                                != crate::value::DateKind::NotDate;
+                    } else {
+                        time_dropped |= crate::numfmt::read_stamp_as(
+                            text,
+                            self.read.date_order == crate::value::DateOrder::Dmy,
+                        )
+                        .is_some_and(|st| st.time.is_some());
+                    }
+                }
             }
             left |= this_left;
             if let Some(new) = new {
@@ -1041,6 +1066,8 @@ impl Compiled {
             text: cur.filter(|t| t != cell),
             left,
             other_order,
+            other_form,
+            time_dropped,
             ambiguous_left,
         })
     }
@@ -1168,7 +1195,7 @@ impl Compiled {
                 if t.trim().is_empty() {
                     return Ok(None);
                 }
-                match d.render(t) {
+                match d.render_as(t, self.read.date_order == crate::value::DateOrder::Dmy) {
                     Some(s) if s.text == t => None,
                     Some(s) => {
                         if s.text.len() > MAX_RESULT_CELL_BYTES {
@@ -3123,6 +3150,13 @@ pub struct CleanPlan {
     /// Dates that could only be read the other way round from the chosen
     /// day order: the column mixes day-first and month-first dates.
     pub other_order: u64,
+    /// The first such cell, as typed (for the message).
+    pub other_example: Option<String>,
+    /// Dates a date format left because it does not read their form, and the first of them.
+    pub other_form: u64,
+    pub form_example: Option<String>,
+    /// Cells whose time a date format did not write.
+    pub time_dropped: u64,
     /// Dates both day orders can read, left as typed because a step said so.
     pub ambiguous_left: u64,
     /// The first changes, for showing before applying.
@@ -3268,6 +3302,8 @@ struct Tally {
     changed: u64,
     left: u64,
     other_order: u64,
+    other_form: u64,
+    time_dropped: u64,
     ambiguous_left: u64,
     homoglyphs: u64,
 }
@@ -3276,6 +3312,10 @@ struct CellRun {
     changes: Vec<(u32, Vec<(u32, String)>)>,
     examples: Vec<Change>,
     columns: Vec<Tally>,
+    /// The first cell counted in `other_order`.
+    other_example: Option<String>,
+    /// The first cell counted in `other_form`.
+    form_example: Option<String>,
 }
 
 impl CellRun {
@@ -3284,6 +3324,8 @@ impl CellRun {
             a.changed += b.changed;
             a.left += b.left;
             a.other_order += b.other_order;
+            a.other_form += b.other_form;
+            a.time_dropped += b.time_dropped;
             a.ambiguous_left += b.ambiguous_left;
             a
         })
@@ -3392,6 +3434,10 @@ impl Document {
             changed: total.changed,
             left: total.left,
             other_order: total.other_order,
+            other_example: run.other_example,
+            other_form: total.other_form,
+            form_example: run.form_example,
+            time_dropped: total.time_dropped,
             ambiguous_left: total.ambiguous_left,
             preview: run.examples,
         })
@@ -3418,6 +3464,8 @@ impl Document {
                     changes: Vec::new(),
                     examples: Vec::new(),
                     columns: vec![Tally::default(); width],
+                    other_example: None,
+                    form_example: None,
                 };
                 let mut buf = Vec::new();
                 let seed = how.seed;
@@ -3437,6 +3485,14 @@ impl Document {
                                 let tally = &mut part.columns[k];
                                 tally.left += u64::from(out.left);
                                 tally.other_order += u64::from(out.other_order);
+                                if out.other_order && part.other_example.is_none() {
+                                    part.other_example = Some(short(t));
+                                }
+                                tally.other_form += u64::from(out.other_form);
+                                if out.other_form && part.form_example.is_none() {
+                                    part.form_example = Some(short(t));
+                                }
+                                tally.time_dropped += u64::from(out.time_dropped);
                                 tally.ambiguous_left += u64::from(out.ambiguous_left);
                                 let new = out.text?;
                                 if how.keep && !crate::find::charge(&created, new.len()) {
@@ -3491,11 +3547,15 @@ impl Document {
             changes: Vec::new(),
             examples: Vec::new(),
             columns: vec![Tally::default(); width],
+            other_example: None,
+            form_example: None,
         };
         // Examples wanted so far, per column or in all.
         let mut had = vec![0usize; width];
         for p in parts {
             out.changes.extend(p.changes);
+            out.other_example = out.other_example.or(p.other_example);
+            out.form_example = out.form_example.or(p.form_example);
             for x in p.examples {
                 let k = area.cols.binary_search(&x.col).unwrap_or(0);
                 let room = if how.per_column {
@@ -3541,6 +3601,11 @@ impl Document {
                 changed,
                 left: sum(|c| c.left),
                 other_order: sum(|c| c.other_order),
+                other_example: run.other_example.clone(),
+                // The matrix cleaners have no date format step.
+                other_form: 0,
+                form_example: None,
+                time_dropped: 0,
                 ambiguous_left: run.columns.iter().map(|t| t.ambiguous_left).sum(),
                 preview: Vec::new(),
             },
@@ -5728,5 +5793,79 @@ mod date_review_tests {
             col,
             ["Mar 14, 2026 2:30 PM", "Mar 14, 2026", "9:05 AM", "soon"]
         );
+    }
+}
+
+#[cfg(test)]
+mod day_first_format_tests {
+    use super::*;
+
+    /// Bug hunt 0.8.0 #2: a format step reads dates in the run's day order, and leaves (and counts) a date
+    /// that reads only the other way round.
+    #[test]
+    fn a_format_step_reads_day_first() {
+        for (code, date, time) in [("yyyy-mm-dd", "", ""), ("", "yyyy-mm-dd", "hh:mm")] {
+            let c = Cleaner {
+                version: 1,
+                name: String::new(),
+                steps: vec![Step::Format {
+                    code: code.into(),
+                    date: date.into(),
+                    time: time.into(),
+                }],
+            };
+            let run = |order, cell: &str| {
+                let read = ReadOptions {
+                    date_order: order,
+                    ..Default::default()
+                };
+                let c = Compiled::new(&c, read, 0.0).unwrap();
+                let ctx = Ctx {
+                    index: 0,
+                    seed: 0,
+                    run: 0,
+                };
+                let o = c.run(cell, ctx).unwrap();
+                (o.text.unwrap_or_else(|| cell.into()), o.other_order)
+            };
+            use crate::value::DateOrder::{Dmy, Mdy};
+            assert_eq!(run(Dmy, "03/12/2026"), ("2026-12-03".into(), false));
+            assert_eq!(run(Dmy, "13/12/2026"), ("2026-12-13".into(), false));
+            assert_eq!(run(Dmy, "12/31/2026"), ("12/31/2026".into(), true));
+            assert_eq!(run(Mdy, "03/12/2026"), ("2026-03-12".into(), false));
+            assert_eq!(run(Mdy, "13/12/2026"), ("13/12/2026".into(), true));
+        }
+    }
+
+    /// Review N1, N2: a Date format says which dates it could not read and which times it did not write.
+    #[test]
+    fn a_date_format_counts_unread_forms_and_dropped_times() {
+        let step = |code: &str| Cleaner {
+            version: 1,
+            name: String::new(),
+            steps: vec![Step::Format {
+                code: code.into(),
+                date: String::new(),
+                time: String::new(),
+            }],
+        };
+        let run = |code: &str, cell: &str| {
+            let c = Compiled::new(&step(code), ReadOptions::default(), 0.0).unwrap();
+            let ctx = Ctx {
+                index: 0,
+                seed: 0,
+                run: 0,
+            };
+            let o = c.run(cell, ctx).unwrap();
+            (o.other_form, o.time_dropped)
+        };
+        for cell in ["Mar 3, 2026", "3/12/26", "12-Mar-2026"] {
+            assert_eq!(run("yyyy-mm-dd", cell), (true, false), "{cell}");
+        }
+        assert_eq!(run("yyyy-mm-dd", "3/12/2026 10:30"), (false, true));
+        assert_eq!(run("yyyy-mm-dd hh:mm", "3/12/2026 10:30"), (false, false));
+        assert_eq!(run("yyyy-mm-dd", "03/12/2026"), (false, false));
+        assert_eq!(run("yyyy-mm-dd", "hello"), (false, false));
+        assert_eq!(run("yyyy-mm-dd", "13/12/2026"), (false, false));
     }
 }

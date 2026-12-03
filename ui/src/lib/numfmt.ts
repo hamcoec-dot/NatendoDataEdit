@@ -240,7 +240,7 @@ export class Code {
   }
 
   /** How `text` shows under this code: null when it shows as it is. */
-  render(text: string): Shown | null {
+  render(text: string, dayFirst = false): Shown | null {
     if (isBlank(text)) return null;
     const secs = this.sections;
     if (secs.length === 1 && secs[0]!.kind === "text") return textSection(secs[0]!, text);
@@ -254,7 +254,7 @@ export class Code {
       return out === null ? null : { text: out, color: sec.color };
     }
     if (secs[0]!.kind === "date") {
-      const st = readStamp(text);
+      const st = readStamp(text, dayFirst);
       if (st) {
         const out = dateSection(secs[0]!, st);
         return out === null ? null : { text: out, color: secs[0]!.color };
@@ -697,11 +697,14 @@ function daysInMonth(y: number, m: number): number {
 const DATE_A = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/;
 const DATE_B = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d)/;
 
-function datePart(t: string): [[number, number, number], number] | null {
+function datePart(t: string, dayFirst: boolean): [[number, number, number], number] | null {
   let y: number, m: number, d: number;
   let x = DATE_A.exec(t);
   if (x) [y, m, d] = [Number(x[1]), Number(x[2]), Number(x[3])];
-  else if ((x = DATE_B.exec(t))) [m, d, y] = [Number(x[1]), Number(x[2]), Number(x[3])];
+  else if ((x = DATE_B.exec(t))) {
+    [m, d, y] = [Number(x[1]), Number(x[2]), Number(x[3])];
+    if (dayFirst) [m, d] = [d, m];
+  }
   else return null;
   if (m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return null;
   return [[y, m, d], x[0].length];
@@ -730,13 +733,13 @@ function stripZone(t: string): string {
   return z ? t.slice(0, -z[0].length) : t;
 }
 
-/** A cell's date, time, or date and time; null for anything else. */
-export function readStamp(text: string): Stamp | null {
+/** A cell's date, time, or date and time; null for anything else. `dayFirst`: 03/12/2026 is 3 December. */
+export function readStamp(text: string, dayFirst = false): Stamp | null {
   const t = jsTrim(text);
   if (!t || t.length > 64) return null;
   const tm = timePart(t);
   if (tm) return { date: null, time: tm };
-  const dp = datePart(t);
+  const dp = datePart(t, dayFirst);
   if (!dp) return null;
   const [date, end] = dp;
   const rest = t.slice(end);
@@ -842,9 +845,9 @@ export class Display {
     return new Display(null, date ? one(date) : null, one(time));
   }
 
-  render(text: string): Shown | null {
-    if (this.custom) return this.custom.render(text);
-    const st = readStamp(text);
+  render(text: string, dayFirst = false): Shown | null {
+    if (this.custom) return this.custom.render(text, dayFirst);
+    const st = readStamp(text, dayFirst);
     if (!st) return null;
     const time = this.time!;
     const t = (time as unknown as { sections: Section[] }).sections[0]!;

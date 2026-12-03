@@ -3,7 +3,7 @@
   import { actingWords, hiddenRows, hiddenWords, kindOfOp } from "./lib/shown.svelte";
   import { forgetHeaders, recallColumnTypes, recallHeader, recallJsonBlanks, rememberColumnTypes, rememberedHeaders, rememberHeader, rememberJsonBlanks, type TypeMemory } from "./lib/headerMemory";
   import JsonSaveDialog from "./lib/JsonSaveDialog.svelte";
-import { isTextLike, readDateFor, readNumberFor, textCols, typeOf as typeAt, typeName, type ColumnType } from "./lib/readers";
+import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf as typeAt, typeName, type ColumnType } from "./lib/readers";
   import { reopenAtStart, sessionToOffer } from "./lib/sessionOffer";
   import { namesFromText } from "./lib/columnNames";
   import { onMount, tick, untrack } from "svelte";
@@ -144,7 +144,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import { buildHtml, HTML_CELL_CHARS, MAX_HTML_CELLS } from "./lib/cliphtml";
   import { copiedCols, heldCols, leftOutCols, widenRows, insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
   import { autosaveDue, type RecoveryItem, type Suggestion, type Suggestions, type VersionItem } from "./lib/m9";
-  import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, formatSteps, keyGroups, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
+  import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, formatSteps, keyGroups, leftNote, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
   import { canvasMeasure, defaultPage, FIT_SAMPLE_ROWS, measureWidths, newCheck, printBlock, printFit, printHtml, PRINT_MAX_CELLS, PRINT_MAX_ROWS, type PrintView } from "./lib/m8";
   import type { Check, CheckReport, CheckSpec, ComputeSpec, PageSetup, TableCheck } from "./lib/backend";
   import { exportDefaults } from "./lib/transfer";
@@ -4880,7 +4880,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       rows = rows.slice(1);
     }
     const typed = t.info.typed;
-    const html = buildHtml({ titles, rows, formats: cols.map((c) => t.columns.formats.get(c)), text: cols.map((c) => isTextLike(typeAt(typed, c))) });
+    const html = buildHtml({ titles, rows, formats: cols.map((c) => t.columns.formats.get(c)), text: cols.map((c) => isTextLike(typeAt(typed, c))), dayFirst: cols.map((c) => dayFirstCol(typed, c)) });
     return { html, note: "" };
   }
 
@@ -6792,12 +6792,14 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function bakeFormats(): Promise<void> {
     const t = tab;
     if (!t) return;
-    const groups = new Map<string, { f: DisplayFormat; cols: number[] }>();
+    const groups = new Map<string, { f: DisplayFormat; dayFirst: boolean; cols: number[] }>();
     for (const c of selectedCols(t)) {
       const f = t.columns.formats.get(c);
       if (!f || f.kind === "checkbox") continue;
-      const key = JSON.stringify(f);
-      const g = groups.get(key) ?? { f, cols: [] };
+      // One run per format and day order: a Date (day first) column is read day first, as the grid shows it.
+      const dayFirst = dayFirstCol(t.info.typed, c);
+      const key = JSON.stringify([f, dayFirst]);
+      const g = groups.get(key) ?? { f, dayFirst, cols: [] };
       g.cols.push(c);
       groups.set(key, g);
     }
@@ -6805,20 +6807,23 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       say("The selected columns have no number or date display format to write.");
       return;
     }
-    for (const { f, cols } of groups.values()) {
+    // One message at the end: a later group's must not cover an earlier group's warning.
+    const said: string[] = [];
+    for (const { f, dayFirst, cols } of groups.values()) {
       const spec: CleanSpec = {
         cleaner: { version: 1, name: "", steps: formatSteps(f) },
         scope: { kind: "columns", cols },
         skip_first: t.header,
-        read: READ,
+        read: dayFirst ? { ...READ, date_order: "dmy" as const } : READ,
       };
       const rep = await runOp({ op: "clean", spec, now: localNow() }, "Writing the display format");
-      if (!rep) return;
+      if (!rep) break;
       for (const c of cols) t.columns.formats.delete(c);
       t.bump();
-      const left = rep.left ? ` ${plural(rep.left, "cell")} left as they were (not a number or date).` : "";
-      say(`Wrote ${describeFormat(f)} into ${plural(rep.cells, "cell")}.${left} Undo with Ctrl+Z.`);
+      const left = leftNote(rep, dayFirst);
+      said.push(`Wrote ${describeFormat(f)} into ${plural(rep.cells, "cell")}.${left}`);
     }
+    if (said.length) say(`${said.join(" ")} Undo with Ctrl+Z${said.length > 1 ? " (once for each)" : ""}.`);
   }
 
   function toggleBanded(): void {
@@ -11305,6 +11310,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     current={f.current}
     start={f.start}
     samples={f.samples}
+    dayFirst={!!tab && f.cols.length > 0 && dayFirstCol(tab.info.typed, f.cols[0]!)}
     onDone={(fm) => { const cols = f.cols; formatFor = null; setFormat(cols, fm); grid?.focus(); }}
     onClose={() => { formatFor = null; grid?.focus(); }}
   />

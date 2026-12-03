@@ -16,10 +16,12 @@
     start?: FormatKind;
     /** A few of the first column's values, for the preview. */
     samples: string[];
+    /** The first column is Date (day first). */
+    dayFirst?: boolean;
     onDone: (f: DisplayFormat | null) => void;
     onClose: () => void;
   }
-  let { what, current, start, samples, onDone, onClose }: Props = $props();
+  let { what, current, start, samples, dayFirst = false, onDone, onClose }: Props = $props();
   let f = $state<DisplayFormat>(
     untrack(() => (start && current?.kind !== start ? defaultFormat(start) : { ...defaultFormat(current?.kind ?? "number"), ...(current ?? {}) })),
   );
@@ -45,7 +47,7 @@
     const list = samples.filter((s) => s.trim() !== "").slice(0, 8);
     if (!g) return [];
     return list.map((s) => {
-      const shown = g.kind === "checkbox" ? { text: s, color: null } : formatCellColored(s, g);
+      const shown = g.kind === "checkbox" ? { text: s, color: null } : formatCellColored(s, g, dayFirst);
       return [s, shown.text, codeColorCss(shown.color, dark, forced)] as const;
     });
   });

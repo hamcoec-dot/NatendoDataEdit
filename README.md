@@ -484,6 +484,10 @@ everything is also in command search.
   cell editor all use the text as it is in the file. Each change is one Ctrl+Z
   step. Format > Write the display format into the cells writes what you see
   into the file instead (one undo step), for every kind.
+  - **Day first or month first:** in a column set to Date (day first),
+    `03/12/2026` shows and is written as 3 December; elsewhere it is 12
+    March. A date that can only be read the other way round stays as typed,
+    on screen and in the file, and the message counts those with an example.
   - **Time** (Ctrl+Shift+2) and **date and time** show a time written as
     `14:30`, `2:30 PM`, `14:30:15` or `2026-03-14T14:30:00Z` in the style you
     pick (2:30 PM, 14:30, with or without seconds). The clock time shows as

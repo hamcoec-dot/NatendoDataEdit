@@ -44,6 +44,13 @@ export function readNumberFor(typed: TypedColumns, col: number, text: string): n
   return null;
 }
 
+/** Whether column `col` is a Date (day first) column: its display formats read 03/12/2026 as 3 December. Look it
+ *  up once per column, not once per cell. */
+export function dayFirstCol(typed: TypedColumns, col: number): boolean {
+  const t = typeOf(typed, col);
+  return typeof t === "object" && t.date === "dmy";
+}
+
 /** The date a cell of column `col` holds (null in a Text, Id or Number column). `fileDayFirst`: the file-wide
  *  date order; a Date column with an order of its own overrides it. */
 export function readDateFor(typed: TypedColumns, col: number, text: string, fileDayFirst = false): Date | null {
