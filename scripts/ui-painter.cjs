@@ -158,6 +158,29 @@ const shots = process.argv[3];
 
   const after = await doc();
   ok(JSON.stringify(after) === JSON.stringify(before), `the file, its changed mark and its undo are untouched (${JSON.stringify(before)} -> ${JSON.stringify(after)})`);
+  // ---- a hidden column among the targets is passed over (bug hunt 0.8.0 #6) ----
+  const kinds = await p.evaluate(() => {
+    const n = window.__nde;
+    n.addTab(n.backend.mockFileTab("hid.csv", [["a", "b", "c", "d", "e", "f"], ["1", "2", "3", "4", "5", "6"], ["1", "2", "3", "4", "5", "6"], ["1", "2", "3", "4", "5", "6"]]));
+    return true;
+  });
+  await p.waitForTimeout(900);
+  await select(1, 0, 1);
+  await p.evaluate(() => {
+    const t = window.__nde.tab;
+    t.columns.aligns.set(0, "center");
+    t.columns.aligns.set(1, "right");
+    t.columns.setRange(3, 1, 0);
+    t.bump();
+  });
+  await p.keyboard.press("Control+Alt+Shift+KeyC");
+  await p.waitForTimeout(200);
+  await select(1, 2, 5);
+  await p.keyboard.press("Control+Alt+Shift+KeyV");
+  await p.waitForTimeout(300);
+  const got = await p.evaluate(() => [2, 3, 4, 5].map((c) => window.__nde.tab.columns.aligns.get(c) ?? "-"));
+  ok(kinds && got.join() === "center,-,right,center", `visible columns get A, B, A and the hidden one is left alone (${got.join()})`);
+
   ok(errors.length === 0, `no page errors (${errors.join("; ")})`);
   await b.close();
   console.log(failed ? `${failed} FAILED` : "ALL PASSED");
