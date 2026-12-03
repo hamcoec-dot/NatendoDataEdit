@@ -9,6 +9,8 @@ export interface CopyRec {
   from: number;
   kind: "rows" | "cols";
   rect: { row: number; rows: number; col: number; cols: number };
+  /** The columns the clipboard text holds, in order: the block's columns that were shown at the copy. */
+  cols: number[];
   /** The text put on the clipboard. */
   clip: string;
   /** The source's history position at the copy: its widths and formats are read only while it is the same. */
@@ -37,7 +39,16 @@ export type Offer = { ok: true; kind: "rows" | "cols"; count: number } | { ok: f
 export function insertOffer(rec: CopyRec | null, now: ClipNow): Offer {
   if (!rec) return { ok: false, why: "Copy whole rows or whole columns first (Ctrl+C), then pick where they go" };
   if (now === false) return { ok: false, why: "The clipboard holds something from another program" };
-  return { ok: true, kind: rec.kind, count: rec.kind === "rows" ? rec.rect.rows : rec.rect.cols };
+  return { ok: true, kind: rec.kind, count: rec.kind === "rows" ? rec.rect.rows : rec.cols.length };
+}
+
+/** The columns a copy of `rect` holds: hidden ones are left out of the copied text, so their titles, widths and
+ *  formats must be left out too. */
+export function copiedCols(rect: { col: number; cols: number }, hidden: readonly number[]): number[] {
+  const skip = new Set(hidden);
+  const out: number[] = [];
+  for (let c = rect.col; c < rect.col + rect.cols; c++) if (!skip.has(c)) out.push(c);
+  return out;
 }
 
 /** The menu words for it. */

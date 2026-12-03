@@ -142,7 +142,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import ToolsDialog, { type ToolsRun } from "./lib/ToolsDialog.svelte";
   import { fillOrders, orderFromCells, unchangedTabs, type FromCells, type ScaleKind, type ToolKind } from "./lib/m10";
   import { buildHtml, HTML_CELL_CHARS, MAX_HTML_CELLS } from "./lib/cliphtml";
-  import { insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
+  import { copiedCols, insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
   import { autosaveDue, type RecoveryItem, type Suggestion, type Suggestions, type VersionItem } from "./lib/m9";
   import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, formatSteps, keyGroups, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
   import { canvasMeasure, defaultPage, FIT_SAMPLE_ROWS, measureWidths, newCheck, printBlock, printFit, printHtml, PRINT_MAX_CELLS, PRINT_MAX_ROWS, type PrintView } from "./lib/m8";
@@ -2636,6 +2636,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     let clip: string;
     let clipNote = "";
     let gen = 0;
+    let held: number[] = [];
     // A copy of whole rows or columns (for Insert copied) also needs to know whether the tab is private: asked
     // alongside the copy, never holding its message.
     const shape = kind ? "cells" : sendShape(t, r);
@@ -2647,7 +2648,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     } else {
       try {
         if (cellCount(r) >= LARGE_COPY && !(await privacyGate("The copy goes to the clipboard, where other programs can read it.", [r.col, r.cols]))) return;
-        clip = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hiddenColsOf(t));
+        // The columns in the text, kept for Insert copied (columns may be hidden or shown before it runs).
+        const hidden = hiddenColsOf(t);
+        held = copiedCols(r, hidden);
+        clip = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hidden);
         clipNote = await writeClip(t, r, clip);
         gen = noteOurClip();
         copiedFrom = t.id;
@@ -2661,7 +2665,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         t.copied = { ...r };
         t.bump();
         if (shut && shape !== "cells") {
-          const rec = { from: t.id, kind: shape, rect: { ...r }, clip, pos, header: t.header };
+          const rec = { from: t.id, kind: shape, rect: { ...r }, cols: held, clip, pos, header: t.header };
           // Stored when the answer comes, unless another copy or cut came first.
           void shut.then((s) => {
             if (gen === clipGen && epoch === cutEpoch) copyRec = { ...rec, shut: s };
@@ -3951,15 +3955,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       body = toTsv(grid0);
     } else if (same && src?.header) {
       const first = await backend().firstRowNames(src.id).catch(() => [] as string[]);
-      titles = Array.from({ length: rec.rect.cols }, (_, k) => first[rec.rect.col + k] ?? "");
+      titles = rec.cols.map((c) => first[c] ?? "");
     }
     if (!grid0.length) return say("The copy holds only the title row: copy the columns with their values.");
     const at = r.col;
     const count = Math.max(widest(grid0), titles.length);
     // Widths and display formats go with them while the source is unchanged (read before anything shifts).
-    const widths = same && src ? Array.from({ length: rec.rect.cols }, (_, k) => src.columns.customWidth(rec.rect.col + k)) : [];
-    const formats = same && src ? Array.from({ length: rec.rect.cols }, (_, k) => src.columns.formats.get(rec.rect.col + k)) : [];
-    const inRange = (c: number | null) => c !== null && c >= rec.rect.col && c < rec.rect.col + rec.rect.cols;
+    const widths = same && src ? rec.cols.map((c) => src.columns.customWidth(c)) : [];
+    const formats = same && src ? rec.cols.map((c) => src.columns.formats.get(c)) : [];
+    const inRange = (c: number | null) => c !== null && rec.cols.includes(c);
     const behind = same && src ? src.highlights.some((h) => inRange(h.col)) || src.scales.some((s) => inRange(s.col)) || src.checks.some((c) => inRange(c.col)) : false;
     const done = await runJob("Inserting copied columns", () => backend().insertCopiedCols(t.id, at, body, titles, t.header, src && src !== t ? src.id : null), t.id).catch((e: unknown) => {
       say(errorText(e));

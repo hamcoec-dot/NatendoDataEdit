@@ -234,7 +234,8 @@ everything is also in command search.
   the number pad's +, or Insert > Copied rows or columns, also on the
   right-click menus)
   puts them in above the selected row, or before the selected column, as
-  one Ctrl+Z step, instead of pasting over the cells there. Copied columns
+  one Ctrl+Z step, instead of pasting over the cells there. Hidden columns
+  inside the copy are left out, with their titles. Copied columns
   bring their title (into the title row, only when this file has one; the
   message says when it was left out), width and display format; rows
   inserted into a filtered file show even if the filter would hide them,
