@@ -1943,6 +1943,9 @@ selection, a column or the whole table:
   folder): no recovery copies, no earlier saves, not in recent files, hidden
   from the agent link, and the clipboard is cleared when the tab closes. Tabs
   made from a private tab are private too.
+- **Security fixes are listed in the release notes.** 0.8.3 fixed a crash a specially made JSON file could cause
+  (serde_json RUSTSEC-2026-0650) in the command-line tool's checks, recipe, cleaner and safe-spec files and in the
+  agent link while it is on; the app's own files were not affected. Update to 0.8.3 or later.
 - **Encrypted files** use ChaCha20-Poly1305 with a password stretched by
   PBKDF2 (600,000 rounds); they are decrypted in memory only.
 
