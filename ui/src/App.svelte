@@ -2686,6 +2686,16 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     say(`Cut ${what}${inside ? " (kept inside the app, not put on the clipboard)" : ""}. Click ${where} and press Ctrl+V to move ${one ? "it" : "them"}; Esc cancels.`);
   }
 
+  /** Typing in a cell (or F2, a double-click) ends copy mode on this tab, as in Excel: the copy outline and a
+   *  pending cut go quietly. Other tabs keep theirs. A copy still being made is not marked either. */
+  function endCopyMode(t: Tab): void {
+    cutEpoch++;
+    if (!t.cut && !t.copied) return;
+    t.cut = null;
+    t.copied = null;
+    t.bump();
+  }
+
   /** Drop what Cut marked (Esc, or the right-click menu). */
   function cancelCut(): void {
     cutEpoch++;
@@ -2769,6 +2779,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       return;
     }
     if (await pasteCut(text)) return;
+    // Pasting this tab's own copy, still on the clipboard, keeps its outline (as in Excel: it can be pasted
+    // again). Asked of Windows' change count, never by reading the clipboard.
+    const keepOutline = !!t.copied && (await readClipNow()) === true;
     // This app's own copy of whole rows made with columns hidden, still on the clipboard and pasted from its
     // first column: those columns are passed over, so every value lands in the column it came from.
     const rec = copyRec;
@@ -2805,7 +2818,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       text = toTsv(rows);
     }
     if (rows.length === 1 && width === 1 && cellCount(r) > 1) {
-      await commitCell(r.row, r.col, rows[0]![0] ?? "", true, "pasting");
+      t.keepCopied = keepOutline;
+      await commitCell(r.row, r.col, rows[0]![0] ?? "", true, "pasting").finally(() => (t.keepCopied = false));
       if (afterPaste) say(afterPaste);
       afterPaste = null;
       return;
@@ -2820,7 +2834,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
     const rowsBefore = t.info.rows;
     const skip_cols = own && r.col === own.rect.col ? leftOutCols(own) : undefined;
-    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols }, text }, "Pasting");
+    t.keepCopied = keepOutline;
+    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols }, text }, "Pasting").finally(() => (t.keepCopied = false));
     if (done) {
       const shown = Math.min(rows.length, rowsBefore - r.row);
       const added = fit === "add" ? rows.length - shown : 0;
@@ -10754,6 +10769,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
                   onCellsOver={cellsOver}
                   onCellsDropOutside={cellsDropOutside}
                   onJump={(dir, extend) => void jump(dir, extend)}
+                  onEditStart={endCopyMode}
                 />
             </div>
             <div class="divider" role="separator" aria-orientation={sp.dir === "cols" ? "vertical" : "horizontal"} aria-label="Split: drag to resize, or to the edge to close" title="Drag to resize; drag to the edge to close the split" onpointerdown={splitDrag}></div>
@@ -10794,6 +10810,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
                   onCellsOver={cellsOver}
                   onCellsDropOutside={cellsDropOutside}
                   onJump={(dir, extend) => void jump(dir, extend)}
+                  onEditStart={endCopyMode}
                 />
             </div>
           </div>
@@ -10834,6 +10851,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
                   onCellsOver={cellsOver}
                   onCellsDropOutside={cellsDropOutside}
           onJump={(dir, extend) => void jump(dir, extend)}
+          onEditStart={endCopyMode}
         />
         {/if}
       {/key}

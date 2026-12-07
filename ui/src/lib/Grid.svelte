@@ -9,6 +9,7 @@
   import { snapForward, snapMax, type Axis } from "./scrollsnap";
   import { onMount, tick, untrack } from "svelte";
   import type { Tab } from "./tab.svelte";
+  import { ANTS_DASH, ANTS_MS, antsRect, nextStep, type Box } from "./ants";
   import { enterStep, prefs } from "./prefs.svelte";
   import { MAX_CUSTOM_ROWS } from "./rowheights";
   import { contains, rectOf, type Cell, type Rect, type Selection, touching, containsAny, MAX_AREAS, stepAcrossBlocks, stepInBlock } from "./selection";
@@ -88,6 +89,8 @@
     onCellsOver?: (clientX: number | null, clientY: number | null, kind?: "cols" | "rows" | "cells", shift?: boolean) => void;
     /** The block (or whole columns or rows) was let go outside the grid; `shift`: Shift was held. */
     onCellsDropOutside?: (from: Rect, clientX: number, clientY: number, shift: boolean, kind?: "cols" | "rows" | "cells") => void;
+    /** An edit is opening in a cell of `tab` (typing, F2, double-click): copy mode ends there, as in Excel. */
+    onEditStart?: (tab: Tab) => void;
     /** Ctrl+arrow (to the edge of the data), after Enter mode keeps an edit. */
     onJump?: (dir: "up" | "down" | "left" | "right", extend: boolean) => void;
     /** Double-click on a column heading: rename the column. */
@@ -113,7 +116,7 @@
     /** New totals-row results arrived (AutoSum settles the columns it waited for). */
     onTotalsCame?: () => void;
   }
-  let { onSeam, pane = "main", tab, onCommit, onContext, onMessage, onFilterButton, onFill, onFillAuto, onOpenLink, onMoveCols, onMoveRows, onMoveCells, onCellsOver, onCellsDropOutside, onRenameCol, onInsight, onPill, onXray, onActivate, onJump, onFillClear, readOnly, locked = false, bottomInset = 0, onTotals, onTotalsCame }: Props = $props();
+  let { onSeam, pane = "main", tab, onCommit, onContext, onMessage, onFilterButton, onFill, onFillAuto, onOpenLink, onMoveCols, onMoveRows, onMoveCells, onCellsOver, onCellsDropOutside, onRenameCol, onInsight, onPill, onXray, onActivate, onJump, onEditStart, onFillClear, readOnly, locked = false, bottomInset = 0, onTotals, onTotalsCame }: Props = $props();
   // Where this pane is scrolled to (a split view's second pane keeps its own).
   const view = $derived(pane === "split" ? tab.splitScroll : tab);
 
@@ -732,9 +735,9 @@
     drawFillHandle(ctx, w, h);
     drawAreas(ctx, w, h, extras);
     drawMove(ctx, w, h);
-    drawCut(ctx, w, h);
     drawTotals(ctx, w, h, cols);
     drawFreezeDrag(ctx, w, h);
+    updateAnts(w, h);
     scrollTick++;
     positionEditor();
     wantMarks(rows, cols);
@@ -1229,24 +1232,117 @@
     ctx.restore();
   }
 
-  /** A dashed outline round what Cut marked, until it is pasted, or round
-   *  what Copy copied, until Esc or the next change (as in Excel). */
-  function drawCut(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const c = tab.cut ?? (tab.copied ? { kind: "cells" as const, rect: tab.copied } : null);
-    if (!c) return;
-    const r = c.rect;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(c.kind === "rows" ? 0 : rowHeaderW, c.kind === "cols" ? 0 : headH, w, h);
-    ctx.clip();
-    const b = screenBox(r.row, r.col, r.row + r.rows - 1, r.col + r.cols - 1, w, h);
-    ctx.strokeStyle = colors.accent;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
-    if (c.kind === "cols") ctx.strokeRect(b.x + 1, 1, b.w - 2, Math.min(h, b.y + b.h) - 2);
-    else if (c.kind === "rows") ctx.strokeRect(1, b.y + 1, Math.min(w, b.x + b.w) - 2, b.h - 2);
-    else ctx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
-    ctx.restore();
+  // ---- the copy/cut outline ("marching ants") ----------------------------------
+  // Painted on its own canvas over the grid: each step of the animation repaints
+  // only that thin line, never the grid. draw() works out where it goes, so it
+  // follows every scroll, zoom, resize and freeze the moment the grid does.
+  let antsCanvas: HTMLCanvasElement;
+  /** Where the outline is (stroke rectangle) and the cell area it is clipped to; null when none shows. */
+  let ants: { rect: Box; clip: Box } | null = null;
+  /** The part of the overlay last painted (cleared before the next paint). */
+  let antsPainted: Box | null = null;
+  let antsStep = 0;
+  let antsTimer = 0;
+  let antsFrame = 0;
+  /** Windows "Animation effects" off: the outline stays still. */
+  const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  /** Where the outline of what Cut marked (until it is pasted) or Copy copied (until Esc, typing, the next
+   *  copy or change) goes on screen. Copy marks one block only. */
+  function placeAnts(w: number, h: number): void {
+    const c = tab.cut?.rect ?? tab.copied;
+    if (!c) {
+      ants = null;
+      return;
+    }
+    const rows = visibleRows();
+    const cols = visibleCols();
+    // Cell area only: never over the headings, row numbers, totals row or anything floating at the bottom;
+    // a block wholly below the frozen rows (right of the frozen columns) never reaches over them.
+    const top = c.row >= rows.frozen.end ? bodyTop() : headH;
+    const left = c.col >= cols.frozen.end ? bodyLeft() : rowHeaderW;
+    const clip = { x: left, y: top, w: w - left, h: h - bottomInset - totalsHeight() - top };
+    const b = screenBox(c.row, c.col, c.row + c.rows - 1, c.col + c.cols - 1, w, h);
+    // Scrolled away to the left or top: that side stays open.
+    const openLeft = c.col >= cols.frozen.end && c.col < cols.body.start;
+    const openTop = c.row >= rows.frozen.end && c.row < rows.body.start;
+    const rect = antsRect(b, clip, openLeft, openTop);
+    ants = rect ? { rect, clip } : null;
+  }
+
+  function paintAnts(): void {
+    if (!antsCanvas) return;
+    const ctx = antsCanvas.getContext("2d");
+    if (!ctx) return;
+    // A test can set window.__ndeAntsLog = [] to collect the time each paint takes.
+    const log = (window as unknown as { __ndeAntsLog?: number[] }).__ndeAntsLog;
+    const t0 = log ? performance.now() : 0;
+    const dpr = window.devicePixelRatio || 1;
+    const w = viewW();
+    const h = viewH();
+    if (antsCanvas.width !== Math.round(w * dpr) || antsCanvas.height !== Math.round(h * dpr)) {
+      antsCanvas.width = Math.round(w * dpr);
+      antsCanvas.height = Math.round(h * dpr);
+      antsCanvas.style.width = `${w}px`;
+      antsCanvas.style.height = `${h}px`;
+      antsPainted = null;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const p = antsPainted;
+    if (p) ctx.clearRect(p.x - 3, p.y - 3, p.w + 6, p.h + 6);
+    antsPainted = null;
+    const a = ants;
+    if (a) {
+      const r = a.rect;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(a.clip.x, a.clip.y, a.clip.w, a.clip.h);
+      ctx.clip();
+      ctx.lineWidth = 2;
+      // High contrast: the system's own text colour on its window colour (the selection frame uses Highlight).
+      const hc = forced.matches;
+      ctx.setLineDash([]);
+      ctx.strokeStyle = hc ? "Canvas" : colors.surface;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.setLineDash([ANTS_DASH, ANTS_DASH]);
+      ctx.lineDashOffset = -antsStep;
+      ctx.strokeStyle = hc ? "CanvasText" : colors.accent;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.restore();
+      antsPainted = r;
+    }
+    if (log && log.length < 5000) log.push(performance.now() - t0);
+  }
+
+  function antsMoving(): boolean {
+    return !!ants && !stillMotion.matches && !document.hidden;
+  }
+  /** One step every ANTS_MS (a timer, then one frame), only while an outline shows and may move. */
+  function runAnts(): void {
+    if (antsTimer || antsFrame || !antsMoving()) return;
+    antsTimer = window.setTimeout(() => {
+      antsTimer = 0;
+      antsFrame = requestAnimationFrame(() => {
+        antsFrame = 0;
+        if (!antsMoving()) return;
+        antsStep = nextStep(antsStep);
+        paintAnts();
+        runAnts();
+      });
+    }, ANTS_MS);
+  }
+  function stopAnts(): void {
+    if (antsTimer) clearTimeout(antsTimer);
+    if (antsFrame) cancelAnimationFrame(antsFrame);
+    antsTimer = 0;
+    antsFrame = 0;
+  }
+  /** After each grid draw: the outline moves with the grid, and the steps run only while it shows. */
+  function updateAnts(w: number, h: number): void {
+    placeAnts(w, h);
+    paintAnts();
+    if (antsMoving()) runAnts();
+    else stopAnts();
   }
 
   function cancelMove(): void {
@@ -3121,6 +3217,7 @@
     pickTyped = initial !== undefined;
     enterMode = initial !== undefined;
     pickIndex = -1;
+    onEditStart?.(tab);
     editing = { row: c.row, col: c.col, value, ...r };
     await tick();
     editor?.focus({ preventScroll: true });
@@ -3480,6 +3577,18 @@
     };
     media.addEventListener("change", onScheme);
     forced.addEventListener("change", onScheme);
+    // The outline stops while the window is hidden or motion is turned off, and starts again after.
+    stillMotion.addEventListener("change", redraw);
+    document.addEventListener("visibilitychange", redraw);
+    // Moved to a screen with another scale (DPR): both canvases are sized again.
+    let dprMedia: MediaQueryList | null = null;
+    const onDpr = () => {
+      dprMedia?.removeEventListener("change", onDpr);
+      dprMedia = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      dprMedia.addEventListener("change", onDpr);
+      redraw();
+    };
+    onDpr();
     window.addEventListener("mouseup", onMouseUp);
     // A block dragged out of the grid (onto a tab) is followed over the rest
     // of the window; the canvas only hears the pointer while it is on it.
@@ -3527,6 +3636,10 @@
       host.removeEventListener("scroll", noNativeScroll);
       media.removeEventListener("change", onScheme);
       forced.removeEventListener("change", onScheme);
+      stillMotion.removeEventListener("change", redraw);
+      document.removeEventListener("visibilitychange", redraw);
+      dprMedia?.removeEventListener("change", onDpr);
+      stopAnts();
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("mousemove", onWindowMove);
       if (frame) cancelAnimationFrame(frame);
@@ -3567,6 +3680,8 @@
     oncontextmenu={onContextMenu}
     onwheel={onWheel}
   ></canvas>
+  <!-- The copy/cut outline: its own layer, so its animation never redraws the grid. -->
+  <canvas class="ants" bind:this={antsCanvas} aria-hidden="true"></canvas>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="vbar" style:height="{vThumb.track}px" onclick={(e) => trackClick("y", e)}>
     <div class="thumb" style:height="{vThumb.size}px" style:top="{vThumb.pos}px" onpointerdown={(e) => thumbDrag("y", e)}></div>
@@ -3652,6 +3767,9 @@
     left: 0;
     top: 0;
     display: block;
+  }
+  canvas.ants {
+    pointer-events: none;
   }
   .vbar,
   .hbar {

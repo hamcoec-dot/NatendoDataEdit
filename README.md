@@ -624,7 +624,7 @@ everything is also in command search.
 *first_name is cut (dashed outline); right-clicking city offers "Move what was cut here", which puts it before city in one step.*
 
 - **Cut and paste that moves**, as in Excel and Google Sheets: Ctrl+X marks
-  whole columns, whole rows or a block of cells with a dashed outline and
+  whole columns, whole rows or a block of cells with a moving dotted outline and
   changes nothing yet; pick a column (or row, or cell) and Ctrl+V moves them
   there in one undo step. Cut columns go in before the column picked and cut
   rows above the row picked, and the gap they leave closes up, so there is no
@@ -719,10 +719,19 @@ everything is also in command search.
   undo step with a progress bar; whole columns down to the last row (with no
   filter on) clear at once however many rows there are, and List of my
   changes shows them as cleared.
-- **Copy and paste like Excel:** Copy marks the copied cells with a dashed
-  outline until Esc or the next change, and a copied block pasted into a
+- **Copy and paste like Excel:** Copy and Cut mark the cells with a moving
+  dotted outline ("marching ants"), drawn just outside the cells so it stands
+  apart from the selection. It stays until Esc, typing in a cell (or F2 or a
+  double-click), another copy or cut, the paste of a cut, or any other change.
+  While it shows, the copy can be pasted again and again: a paste of your own
+  copy keeps the outline (unless the paste adds rows; Undo clears it). With
+  Windows' animation effects turned off the outline stays still, and in high
+  contrast it uses your system colours. The outline is drawn on its own
+  layer, so it never slows the grid. A copied block pasted into a
   bigger selection that it fits a whole number of times repeats to fill it
   (two cells into ten, a 2×2 block into 4×4).
+
+  ![Cell x2 copied: a dotted outline runs just outside the cell, around the green selection frame](docs/screenshots/copy-outline.png)
 - **Paste values (Ctrl+Shift+V)**, the key Excel and Google Sheets use for
   pasting values only, pastes into the grid exactly as Ctrl+V does: a paste
   here is always plain values (no formats or formulas come with it), with the

@@ -446,9 +446,14 @@ export class Tab {
   /** What Cut (Ctrl+X) marked, waiting for Paste to move it; dropped by
    *  Esc, another cut or copy, or any change (`pos` is the undo position). */
   cut = $state<{ kind: "cols" | "rows" | "cells"; rect: Rect; pos: number; clip: string; inside: boolean } | null>(null);
-  /** What Copy last put on the clipboard (a dashed outline until Esc or
-   *  the next change). */
+  /** What Copy last put on the clipboard (a moving dotted outline until Esc,
+   *  typing in a cell, another copy or cut, or the next change). Copy marks
+   *  one block only: a copy over several blocks shows no outline. */
   copied = $state<Rect | null>(null);
+  /** Set just before a paste of this tab's own copy (still on the clipboard):
+   *  the next change keeps `copied` (as in Excel, the copy can be pasted again)
+   *  unless it changes the shape, the filter or the hidden rows. One use. */
+  keepCopied = false;
   /** Changes to the look alone, oldest first (undone before the engine
    *  step that reached their position), and those undone, for redo. */
   lookSteps: LookStep[] = [];
@@ -823,10 +828,12 @@ export class Tab {
     // Any change, and any change of which rows are shown (a filter), drops a
     // pending cut: its rows would now be other rows.
     if (dataChanged || after !== before || structural || info.has_filter !== this.info.has_filter || info.hidden_rows !== this.info.hidden_rows) {
+      const keep = this.keepCopied && after > before && this.redoing === 0 && !structural && info.has_filter === this.info.has_filter && info.hidden_rows === this.info.hidden_rows;
       this.cut = null;
-      this.copied = null;
+      if (!keep) this.copied = null;
       this.picked = new Set();
     }
+    if (after !== before) this.keepCopied = false;
     if (after < before) {
       // Only undo lowers the position: take back every move undone, newest first.
       for (const m of this.colMoves.filter((x) => x.pos > after && x.pos <= before).reverse()) this.followMove(m.to, m.count, m.at);
