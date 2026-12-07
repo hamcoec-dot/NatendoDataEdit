@@ -36,6 +36,7 @@ const url = process.argv[3] || "http://localhost:5197";
       const cs = [...document.querySelectorAll("canvas.ants")].filter((c) => c.offsetParent !== null);
       const c = cs[0];
       if (!c) return { n: -1, hash: 0 };
+        if (!c.width || !c.height) return { n: 0, hash: 0 };
       const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
       let n = 0;
       let hash = 0;

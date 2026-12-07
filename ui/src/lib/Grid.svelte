@@ -1239,8 +1239,6 @@
   let antsCanvas: HTMLCanvasElement;
   /** Where the outline is (stroke rectangle) and the cell area it is clipped to; null when none shows. */
   let ants: { rect: Box; clip: Box } | null = null;
-  /** The part of the overlay last painted (cleared before the next paint). */
-  let antsPainted: Box | null = null;
   let antsStep = 0;
   let antsTimer = 0;
   let antsFrame = 0;
@@ -1270,6 +1268,9 @@
     ants = rect ? { rect, clip } : null;
   }
 
+  /** The overlay covers only the part of the cell area the outline is in (a small canvas for a small block),
+   *  so each step of the animation uploads and composites as little as it can. */
+  let antsArea: Box | null = null;
   function paintAnts(): void {
     if (!antsCanvas) return;
     const ctx = antsCanvas.getContext("2d");
@@ -1278,22 +1279,34 @@
     const log = (window as unknown as { __ndeAntsLog?: number[] }).__ndeAntsLog;
     const t0 = log ? performance.now() : 0;
     const dpr = window.devicePixelRatio || 1;
-    const w = viewW();
-    const h = viewH();
-    if (antsCanvas.width !== Math.round(w * dpr) || antsCanvas.height !== Math.round(h * dpr)) {
-      antsCanvas.width = Math.round(w * dpr);
-      antsCanvas.height = Math.round(h * dpr);
-      antsCanvas.style.width = `${w}px`;
-      antsCanvas.style.height = `${h}px`;
-      antsPainted = null;
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const p = antsPainted;
-    if (p) ctx.clearRect(p.x - 3, p.y - 3, p.w + 6, p.h + 6);
-    antsPainted = null;
     const a = ants;
+    // The outline's 2 px line and the clip, as one box in whole pixels.
+    let area: Box | null = null;
     if (a) {
+      const x0 = Math.floor(Math.max(a.rect.x - 2, a.clip.x));
+      const y0 = Math.floor(Math.max(a.rect.y - 2, a.clip.y));
+      const x1 = Math.ceil(Math.min(a.rect.x + a.rect.w + 2, a.clip.x + a.clip.w));
+      const y1 = Math.ceil(Math.min(a.rect.y + a.rect.h + 2, a.clip.y + a.clip.h));
+      if (x1 > x0 && y1 > y0) area = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+    const pw = area ? Math.round(area.w * dpr) : 0;
+    const ph = area ? Math.round(area.h * dpr) : 0;
+    const was = antsArea;
+    if (antsCanvas.width !== pw || antsCanvas.height !== ph) {
+      // (Setting the size also clears it.)
+      antsCanvas.width = pw;
+      antsCanvas.height = ph;
+    } else if (pw && ph) ctx.clearRect(0, 0, pw, ph);
+    if (!area || was?.x !== area.x || was.y !== area.y || was.w !== area.w || was.h !== area.h) {
+      antsCanvas.style.left = `${area?.x ?? 0}px`;
+      antsCanvas.style.top = `${area?.y ?? 0}px`;
+      antsCanvas.style.width = `${area?.w ?? 0}px`;
+      antsCanvas.style.height = `${area?.h ?? 0}px`;
+    }
+    antsArea = area;
+    if (a && area) {
       const r = a.rect;
+      ctx.setTransform(dpr, 0, 0, dpr, -area.x * dpr, -area.y * dpr);
       ctx.save();
       ctx.beginPath();
       ctx.rect(a.clip.x, a.clip.y, a.clip.w, a.clip.h);
@@ -1309,7 +1322,6 @@
       ctx.strokeStyle = hc ? "CanvasText" : colors.accent;
       ctx.strokeRect(r.x, r.y, r.w, r.h);
       ctx.restore();
-      antsPainted = r;
     }
     if (log && log.length < 5000) log.push(performance.now() - t0);
   }

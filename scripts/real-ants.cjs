@@ -113,29 +113,41 @@ const cpu = () => {
     browser = await chromium.connectOverCDP(`http://localhost:${PORT}`);
     const p = browser.contexts()[0].pages()[0];
     await p.waitForSelector("canvas", { timeout: 30000 });
+    const invoke = (cmd, args) => p.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
     // Read to the end (1M rows indexed).
-    for (let i = 0; i < 120; i++) {
-      const done = await p.evaluate(() => window.__nde?.tab?.info?.indexed && window.__nde.tab.info.rows >= 1000000).catch(() => false);
-      if (done) break;
+    for (let i = 0; i < 240; i++) {
+      const d = await invoke("doc_info", { doc: 1 }).catch(() => null);
+      if (d?.indexed) break;
       await sleep(500);
     }
-    await sleep(1000);
+    await sleep(1500);
     const notNow = p.getByRole("button", { name: "Not now" });
     if (await notNow.isVisible().catch(() => false)) await notNow.click();
     await p.locator(".header-ask button.close").click({ timeout: 800 }).catch(() => {});
-    const rows = await p.evaluate(() => window.__nde.tab.info.rows);
-    ok(rows >= 1000000, `the 1M-row file is open (${rows} rows)`);
+    await sleep(300);
+    const doc = await invoke("doc_info", { doc: 1 });
+    ok(doc.total_rows >= 1000000, `the 1M-row file is open (${doc.total_rows} rows)`);
     const box = await p.locator("canvas").first().boundingBox();
-    const sel = (r, c) =>
-      p.evaluate(([a, b2]) => {
-        window.__nde.grid.select({ row: a, col: b2 });
-        window.__nde.grid.focus();
-      }, [r, c]).then(() => sleep(250));
-    const marks = () => p.evaluate(() => ({ copied: !!window.__nde.tab.copied, cut: !!window.__nde.tab.cut }));
+    // Go to a cell from the top-left one, by keyboard (the real build has no test hook). Ctrl+Home lands on the
+    // first data row, so grid row r is file row r + 1 (the title row is file row 0).
+    const go = async (r, c) => {
+      await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await p.keyboard.press("Control+Home");
+      for (let i = 0; i < r; i++) await p.keyboard.press("ArrowDown");
+      for (let i = 0; i < c; i++) await p.keyboard.press("ArrowRight");
+      await sleep(250);
+    };
+    const snap = async () => {
+      const out = [];
+      for (let r = 0; r < 16; r++) for (let c = 0; c < 5; c++) out.push((await invoke("cell_text", { doc: 1, row: r, col: c })).text);
+      return out;
+    };
+    const diff = (a, b) => a.map((v, i) => (v !== b[i] ? { i, was: v, now: b[i] } : null)).filter(Boolean);
     const overlay = () =>
       p.evaluate(() => {
         const c = [...document.querySelectorAll("canvas.ants")].filter((x) => x.offsetParent !== null)[0];
         if (!c) return { n: -1, hash: 0 };
+        if (!c.width || !c.height) return { n: 0, hash: 0 };
         const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
         let n = 0;
         let hash = 0;
@@ -151,7 +163,7 @@ const cpu = () => {
       const q = (f) => s[Math.min(s.length - 1, Math.floor(s.length * f))] ?? 0;
       return { n: s.length, median: q(0.5), p95: q(0.95), mean: s.reduce((x, y) => x + y, 0) / (s.length || 1) };
     };
-    // 3 rounds of 150 wheel steps down then up, middle of the file.
+    // 3 rounds of 150 wheel steps down then up.
     const scrollRun = async (label) => {
       await p.evaluate(() => (window.__ndeDrawLog = []));
       await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -170,72 +182,74 @@ const cpu = () => {
       info(`${label}: ${s.n} draws, median ${s.median.toFixed(3)} ms, p95 ${s.p95.toFixed(3)} ms, mean ${s.mean.toFixed(3)} ms`);
       return s;
     };
-    await sel(500000, 1);
-    await p.evaluate(() => window.__nde.grid.scrollIntoView({ row: 500000, col: 1 }));
-    await sleep(800);
+    await go(3, 1);
     await scrollRun("scroll, nothing copied (warm-up)");
     await scrollRun("scroll, nothing copied");
     if (!plain) {
-      // The flow.
-      await sel(500005, 1);
+      await go(3, 1);
       await p.keyboard.press("Control+c");
       await sleep(500);
       const o1 = await overlay();
-      ok(o1.n > 0 && (await marks()).copied, `Ctrl+C shows the outline in the real app (${o1.n} px)`);
-      await p.screenshot({ path: path.join(evidence, "real-copy-outline.png"), clip: { x: box.x, y: box.y, width: Math.min(760, box.width), height: 300 } });
+      ok(o1.n > 0, `Ctrl+C shows the outline in the real app (${o1.n} px)`);
+      await p.screenshot({ path: path.join(evidence, "real-copy-outline.png"), clip: { x: box.x, y: box.y, width: Math.min(760, box.width), height: 260 } });
       await sleep(250);
       ok((await overlay()).hash !== o1.hash, "it moves");
       await p.evaluate(() => (window.__ndeAntsLog = []));
       await sleep(3000);
       const a = stats(await p.evaluate(() => window.__ndeAntsLog));
       info(`outline steps over 3 s: ${a.n}, median ${a.median.toFixed(3)} ms, p95 ${a.p95.toFixed(3)} ms`);
-      ok(a.p95 < 1, "an outline step costs well under 1 ms (p95)");
+      ok(a.n >= 25 && a.p95 < 1, "about 12 steps a second, each well under 1 ms (p95)");
       await scrollRun("scroll, a copied cell outlined (each draw places the outline)");
-      // CPU over 30 s idle: outline showing vs nothing copied.
-      await sel(500005, 1);
-      await sleep(500);
+      // App CPU over 30 s idle: outline showing vs nothing copied.
+      await p.keyboard.press("Control+Home");
+      await sleep(800);
+      ok((await overlay()).n > 0, "the outline is back in view");
       let c0 = cpu();
       await sleep(30000);
       const withAnts = cpu() - c0;
       await p.keyboard.press("Escape");
       await sleep(300);
-      ok(!(await marks()).copied && (await overlay()).n === 0, "Esc takes it away");
+      ok((await overlay()).n === 0, "Esc takes it away");
       await p.evaluate(() => (window.__ndeAntsLog = []));
       c0 = cpu();
       await sleep(30000);
       const without = cpu() - c0;
       ok((await p.evaluate(() => window.__ndeAntsLog.length)) === 0, "nothing paints after Esc (30 s)");
       info(`app CPU over 30 s idle: ${withAnts.toFixed(2)} s with the outline, ${without.toFixed(2)} s with nothing copied`);
-      // Typing ends copy mode; a paste of the copy keeps it; cut + paste moves and clears.
-      await sel(500005, 1);
+      // Typing ends copy mode.
+      await go(3, 1);
       await p.keyboard.press("Control+c");
       await sleep(500);
-      await sel(500010, 4);
+      await go(8, 4);
       await p.keyboard.type("x");
       await sleep(300);
-      ok(!(await marks()).copied, "typing in a cell takes the outline away");
+      ok((await overlay()).n === 0, "typing in a cell takes the outline away");
       await p.keyboard.press("Escape");
       await sleep(300);
-      await sel(500005, 1);
+      // A paste of the copy keeps it; Undo clears it.
+      const before = await snap();
+      await go(3, 1);
       await p.keyboard.press("Control+c");
       await sleep(600);
-      const want = await p.evaluate(() => window.__nde.tab.cache.get(500005, 1));
-      await sel(500012, 2);
+      await go(10, 2);
       await p.keyboard.press("Control+v");
       await sleep(1500);
-      ok((await p.evaluate(() => window.__nde.tab.cache.get(500012, 2))) === want && (await marks()).copied, `a paste of the copy keeps the outline (pasted "${want}")`);
+      const d1 = diff(before, await snap());
+      ok(d1.length === 1 && d1[0].now === before[4 * 5 + 1], `the paste put the copied value in one cell (${JSON.stringify(d1)})`);
+      ok((await overlay()).n > 0, "and the outline stays (paste again)");
       await p.keyboard.press("Control+z");
       await sleep(1200);
-      ok(!(await marks()).copied, "Undo of the paste takes it away");
-      await sel(500020, 3);
-      const moved = await p.evaluate(() => window.__nde.tab.cache.get(500020, 3));
+      ok((await overlay()).n === 0 && diff(before, await snap()).length === 0, "Undo of the paste puts it back and takes the outline away");
+      // Cut then paste: moves the cell, clears the outline.
+      await go(5, 3);
       await p.keyboard.press("Control+x");
       await sleep(600);
-      ok((await marks()).cut && (await overlay()).n > 0, "Ctrl+X shows the outline");
-      await sel(500020, 4);
+      ok((await overlay()).n > 0, "Ctrl+X shows the outline");
+      await go(5, 4);
       await p.keyboard.press("Control+v");
       await sleep(1500);
-      ok(!(await marks()).cut && (await overlay()).n === 0 && (await p.evaluate(() => window.__nde.tab.cache.get(500020, 4))) === moved, "the paste of the cut moves the cell and takes the outline away");
+      const d2 = diff(before, await snap());
+      ok((await overlay()).n === 0 && d2.length === 2 && d2.some((x) => x.now === before[6 * 5 + 3]), `the paste of the cut moves the cell and takes the outline away (${JSON.stringify(d2)})`);
       await p.keyboard.press("Control+z");
       await sleep(1200);
     }
