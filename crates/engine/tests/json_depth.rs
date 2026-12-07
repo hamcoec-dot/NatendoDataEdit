@@ -23,7 +23,10 @@ fn payload(layers: usize) -> String {
 fn on_small_stacks(read: impl Fn() -> bool + Send + Sync + Clone + 'static) {
     let again = read.clone();
     assert!(std::thread::spawn(read).join().expect("the read panicked"));
-    let one_mb = std::thread::Builder::new().stack_size(1 << 20).spawn(again).unwrap();
+    let one_mb = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(again)
+        .unwrap();
     assert!(one_mb.join().expect("the read panicked"));
 }
 
