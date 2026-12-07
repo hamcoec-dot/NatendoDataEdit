@@ -1326,8 +1326,10 @@
     if (log && log.length < 5000) log.push(performance.now() - t0);
   }
 
+  /** False while another window has the focus: the outline stays drawn, but still. */
+  let windowFocused = true;
   function antsMoving(): boolean {
-    return !!ants && !stillMotion.matches && !document.hidden;
+    return !!ants && windowFocused && !stillMotion.matches && !document.hidden;
   }
   /** One step every ANTS_MS (a timer, then one frame), only while an outline shows and may move. */
   function runAnts(): void {
@@ -3592,6 +3594,16 @@
     // The outline stops while the window is hidden or motion is turned off, and starts again after.
     stillMotion.addEventListener("change", redraw);
     document.addEventListener("visibilitychange", redraw);
+    const onBlur = () => {
+      windowFocused = false;
+      stopAnts();
+    };
+    const onFocus = () => {
+      windowFocused = true;
+      redraw();
+    };
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     // Moved to a screen with another scale (DPR): both canvases are sized again.
     let dprMedia: MediaQueryList | null = null;
     const onDpr = () => {
@@ -3650,6 +3662,8 @@
       forced.removeEventListener("change", onScheme);
       stillMotion.removeEventListener("change", redraw);
       document.removeEventListener("visibilitychange", redraw);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       dprMedia?.removeEventListener("change", onDpr);
       stopAnts();
       window.removeEventListener("mouseup", onMouseUp);

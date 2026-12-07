@@ -1,7 +1,8 @@
 // UI test of the moving copy/cut outline ("marching ants"): it shows on Ctrl+C and Ctrl+X just outside the
 // copied cells (apart from the selection frame), moves, stays still with reduced motion, follows a scroll,
 // and goes on Esc, typing, F2 and the paste of a cut; a paste of the tab's own copy keeps it, Undo clears it;
-// typing in another tab leaves it; nothing paints after it has gone; high contrast still draws it.
+// typing in another tab leaves it; it stays still while the window is not focused; nothing paints after it has
+// gone; high contrast still draws it.
 // Run: (cd ui && npx vite --port 5197) then
 // NODE_PATH=<folder with playwright> node scripts/ui-ants.cjs [screenshot dir] [url]
 const { chromium } = require("playwright");
@@ -92,6 +93,14 @@ const url = process.argv[3] || "http://localhost:5197";
   const med = log[Math.floor(log.length / 2)] ?? 0;
   const p95 = log[Math.floor(log.length * 0.95)] ?? 0;
   ok(p95 < 1, `an outline step is cheap (median ${med.toFixed(3)} ms, p95 ${p95.toFixed(3)} ms)`);
+
+  // Another window takes the focus: the outline stays drawn but still; back, it moves again.
+  await p.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await p.waitForTimeout(150);
+  const b1 = await overlay();
+  ok((await paints(1000)) === 0 && b1.n > 0 && (await overlay()).hash === b1.hash, "window not focused: the outline stays drawn, but still");
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  ok((await paints(1000)) >= 5, "focus back: it moves again");
 
   // Esc takes it away, and nothing paints after.
   await p.keyboard.press("Escape");
