@@ -161,7 +161,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -297,7 +297,7 @@ const stats = (r) => {
     await copied(m, "20\t20\t20\t590", "filtered");
     await shot(m, "totals-filtered.png");
     // A click on the total under Votes (the fourth column) opens its menu; the heading says where it is.
-    const box = await m.locator("canvas").first().boundingBox();
+    const box = await m.locator("canvas:not(.ants)").first().boundingBox();
     const click = () => m.mouse.click(505, box.y + box.height - 12);
     await click();
     const item = m.getByRole("menuitem", { name: /Totals row: Maximum/ }).or(m.locator(".context").getByText("Totals row: Maximum"));
@@ -335,14 +335,14 @@ const stats = (r) => {
     const ask = m.locator(".header-ask");
     const asked = await waitFor(() => ask.isVisible(), 5000);
     info(`title-row question shown: ${!!asked}`);
-    await m.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
     await m.keyboard.press("Control+End");
     await sleep(900);
     const goto = await m.locator("input.goto").first().inputValue();
     ok(goto.startsWith("R90"), `Ctrl+End still lands on the last data row: ${goto}`);
     if (asked && (await ask.isVisible())) {
       const q = await ask.boundingBox();
-      const c = await m.locator("canvas").first().boundingBox();
+      const c = await m.locator("canvas:not(.ants)").first().boundingBox();
       ok(q.y + q.height <= c.y + c.height - 40, "the question floats above the totals row");
     }
     await shot(m, "totals-with-question.png");
@@ -355,7 +355,7 @@ const stats = (r) => {
       m = await start([bigFile]);
       ok(await waitFor(async () => (await invoke(m, "doc_info", { doc: 1 })).indexed, 120000, 300), "the 1M-row file is open");
       await sleep(1500);
-      const canvas = await m.locator("canvas").first().boundingBox();
+      const canvas = await m.locator("canvas:not(.ants)").first().boundingBox();
       const scroll = async () => {
         await m.mouse.move(canvas.x + 400, canvas.y + 200);
         for (let i = 0; i < 80; i++) {

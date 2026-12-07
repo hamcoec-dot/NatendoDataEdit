@@ -163,7 +163,7 @@ const opened = async (m) => {
 };
 // The active cell: Ctrl+Home (the first data row), then rows down and columns right.
 const goTo = async (m, row, col) => {
-  await m.locator("canvas").first().click({ position: { x: 300, y: 300 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 300 } });
   await m.keyboard.press("Control+Home");
   for (let i = 0; i < row; i++) await m.keyboard.press("ArrowDown");
   for (let i = 0; i < col; i++) await m.keyboard.press("ArrowRight");

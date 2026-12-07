@@ -127,7 +127,7 @@ const cpu = () => {
     await sleep(300);
     const doc = await invoke("doc_info", { doc: 1 });
     ok(doc.total_rows >= 1000000, `the 1M-row file is open (${doc.total_rows} rows)`);
-    const box = await p.locator("canvas").first().boundingBox();
+    const box = await p.locator("canvas:not(.ants)").first().boundingBox();
     // Go to a cell from the top-left one, by keyboard (the real build has no test hook). Ctrl+Home lands on the
     // first data row, so grid row r is file row r + 1 (the title row is file row 0).
     const go = async (r, c) => {

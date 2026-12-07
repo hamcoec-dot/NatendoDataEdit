@@ -158,7 +158,7 @@ const proof = async () => {
     for (let r = 1; r < info.rows; r++) out.push((await invoke(m, "cell_text", { doc: 1, row: r, col })).text);
     return out.join(" ");
   };
-  const box = await m.locator("canvas").first().boundingBox();
+  const box = await m.locator("canvas:not(.ants)").first().boundingBox();
   await m.mouse.click(box.x + 150, box.y + 36);
   await sleep(200);
   await m.keyboard.press("Control+Home");
@@ -172,7 +172,7 @@ const proof = async () => {
   ok((await pill()) === "Acting on 4 shown rows (1 hidden, untouched)", `pill: ${await pill()}`);
   await m.mouse.move(box.x + 20, box.y + 50);
   await sleep(500);
-  const tip = (await m.locator("canvas").first().evaluate((c) => c.closest("[title]")?.getAttribute("title") || "")) || "";
+  const tip = (await m.locator("canvas:not(.ants)").first().evaluate((c) => c.closest("[title]")?.getAttribute("title") || "")) || "";
   ok(tip === "1 row hidden here. Click to show it.", `the dotted line says: ${tip}`);
   await m.screenshot({ path: path.join(evidence, "shown-seam.png") });
   await m.mouse.click(box.x + 20, box.y + 50);

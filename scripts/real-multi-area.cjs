@@ -165,7 +165,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -223,7 +223,7 @@ const msg = async (page) => ((await page.locator("footer.status .msg").textConte
 const foot = async (page) => ((await page.locator("footer.status").textContent({ timeout: 1000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 /** Column starts found by clicking along a body row (3 columns). */
 const geom = async (page) => {
-  const c = await page.locator("canvas").first().boundingBox();
+  const c = await page.locator("canvas:not(.ants)").first().boundingBox();
   const HEAD = 25;
   const ROW = 25;
   const starts = [];
@@ -429,7 +429,7 @@ const scenarios = {
         return { median: d[Math.floor(d.length / 2)], p95: d[Math.floor(d.length * 0.95)] };
       });
     const scrollRun = async () => {
-      const c = await m.locator("canvas").first().boundingBox();
+      const c = await m.locator("canvas:not(.ants)").first().boundingBox();
       await m.mouse.move(c.x + 300, c.y + 200);
       const f = frames(m);
       for (let i = 0; i < 60; i++) {

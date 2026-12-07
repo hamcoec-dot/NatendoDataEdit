@@ -95,7 +95,7 @@ const url = process.argv[3] || "http://localhost:5212";
   // Back to the grid (a disabled command leaves the search open).
   await second.keyboard.press("Escape");
   await second.keyboard.press("Escape");
-  await second.locator("canvas").click({ position: { x: 200, y: 80 } });
+  await second.locator("canvas:not(.ants)").click({ position: { x: 200, y: 80 } });
   await second.waitForTimeout(300);
   // Opening a file is refused; the person is told what to do.
   await second.keyboard.press("Control+o");

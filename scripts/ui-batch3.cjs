@@ -131,7 +131,7 @@ const url = process.argv[3] || "http://localhost:5202";
   });
   ok(ins && ins.party && ins.party.distinct === 3 && Math.abs(ins.party.filled - 0.9) < 0.01, `View › Column insights reads each column (${JSON.stringify(ins)})`);
   ok(ins && ins.idUnique, "an ID column shows as all different");
-  const canvas = await p.locator("canvas").first().boundingBox();
+  const canvas = await p.locator("canvas:not(.ants)").first().boundingBox();
   const cp = await p.evaluate(() => window.__nde.grid.cellPoint({ row: 1, col: 1 }));
   if (out) await p.screenshot({ path: path.join(out, "column-insights.png"), clip: { x: canvas.x, y: canvas.y, width: 620, height: 150 } });
   await p.mouse.click(cp.x + 40, cp.y - 36);

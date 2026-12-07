@@ -120,7 +120,7 @@ const url = process.argv[3] || "http://localhost:5205";
   await wait(600);
   const sv = p.locator(".splitview");
   ok(await sv.isVisible(), "Alt+Shift+W splits the view");
-  ok((await sv.locator("canvas").count()) >= 2, "two panes");
+  ok((await sv.locator("canvas:not(.ants)").count()) >= 2, "two panes");
   const pane2 = sv.locator(".pane").nth(1);
   const box = await pane2.boundingBox();
   await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

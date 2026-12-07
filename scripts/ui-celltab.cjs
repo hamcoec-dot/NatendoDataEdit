@@ -50,7 +50,7 @@ const url = process.argv[3] || "http://localhost:5213";
     await window.__nde.backend.setCells(id, [[2, 1, "AAA"], [2, 2, "BBB"], [3, 1, "CCC"], [3, 2, "DDD"]]);
   }, ids[0]);
   await showTab(1);
-  await p.locator("canvas").click({ position: { x: 300, y: 130 } });
+  await p.locator("canvas:not(.ants)").click({ position: { x: 300, y: 130 } });
   const dstRect = await rectOf(1);
   console.log("INFO destination cell", JSON.stringify(dstRect));
   await showTab(0);

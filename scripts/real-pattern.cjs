@@ -165,7 +165,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -223,7 +223,7 @@ const msg = async (page) => ((await page.locator("footer.status .msg").textConte
 const foot = async (page) => ((await page.locator("footer.status").textContent({ timeout: 1000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 /** Column starts found by clicking along a body row (3 columns). */
 const geom = async (page) => {
-  const c = await page.locator("canvas").first().boundingBox();
+  const c = await page.locator("canvas:not(.ants)").first().boundingBox();
   const HEAD = 25;
   const ROW = 25;
   const starts = [];
@@ -311,10 +311,10 @@ const scenarios = {
     const m = await start([phones]);
     await waitFor(async () => /1,000,000 rows/.test((await m.textContent("footer.status")) || ""), 90000, 500);
     await dismissAsk(m);
-    const c0 = await m.locator("canvas").first().boundingBox();
+    const c0 = await m.locator("canvas:not(.ants)").first().boundingBox();
     await stripOn(m, 340);
     await sleep(4000);
-    const c = await m.locator("canvas").first().boundingBox();
+    const c = await m.locator("canvas:not(.ants)").first().boundingBox();
     const run = async () => {
       await m.evaluate(() => {
         window.__ndeDrawLog = [];

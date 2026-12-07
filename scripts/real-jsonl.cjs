@@ -151,7 +151,7 @@ const facts = (m, doc = 1) => invoke(m, "doc_info", { doc });
 const status = async (m) => ((await m.textContent(".msg").catch(() => "")) || "").replace(/\s+/g, " ").trim();
 const file = () => fs.readFileSync(FILE, "utf8");
 const goTo = async (m, row, col) => {
-  await m.locator("canvas").first().click({ position: { x: 300, y: 300 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 300 } });
   await m.keyboard.press("Control+Home");
   for (let i = 0; i < row; i++) await m.keyboard.press("ArrowDown");
   for (let i = 0; i < col; i++) await m.keyboard.press("ArrowRight");

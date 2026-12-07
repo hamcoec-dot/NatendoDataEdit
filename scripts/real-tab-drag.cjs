@@ -164,7 +164,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -240,7 +240,7 @@ const gotoBox = async (page, v) => {
 };
 /** Cell geometry from the canvas: the left edge of data column 0 and the row pitch. */
 const geometry = async (page) => {
-  const c = await page.locator("canvas").first().boundingBox();
+  const c = await page.locator("canvas:not(.ants)").first().boundingBox();
   const HEAD = 25;
   const ROW = 25;
   // Column starts, found by clicking along a body row and reading the Name box.
@@ -291,7 +291,7 @@ const scenarios = {
       await sleep(300);
     }
     await showTab(m, "d.csv");
-    await m.locator("canvas").first().click({ position: { x: 300, y: 130 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 130 } });
     const dAt = await m.locator("input.goto").inputValue();
     await showTab(m, "s.csv");
     const g = await geometry(m);
@@ -325,7 +325,7 @@ const scenarios = {
     await m.mouse.click(g.c.x + (g.starts[2] + g.starts[3]) / 2, g.c.y + g.HEAD + 2 * g.ROW + 12);
     await m.keyboard.up("Shift");
     await showTab(m, "d.csv");
-    await m.locator("canvas").first().click({ position: { x: 300, y: 210 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 210 } });
     const dAt2 = await m.locator("input.goto").inputValue();
     const rc2 = /R(\d+) C(\d+)/.exec(dAt2);
     const r2 = Number(rc2[1]) - 1;
@@ -372,7 +372,7 @@ const scenarios = {
     const before = [];
     for (let r = 0; r < 14; r++) before.push(await cell(m, 1, r, 1));
     await showTab(m, "d.csv");
-    await m.locator("canvas").first().click({ position: { x: 300, y: 130 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 130 } });
     const dAt = /R(\d+) C(\d+)/.exec(await m.locator("input.goto").inputValue());
     const dRow = Number(dAt[1]) - 1;
     const dCol = Number(dAt[2]) - 1;
@@ -390,7 +390,7 @@ const scenarios = {
     ok(JSON.stringify(got) === JSON.stringify(["Sname 2", "Sname 3", "Sname 6", "Sname 7", "Sname 8", "Sname 9"]), "the other file got exactly the 6 shown rows (not the hidden ones)");
     // The source: show the hidden rows again; they must still hold their values and exactly the 6 shown ones are cleared.
     await showTab(m, "s.csv");
-    await m.locator("canvas").first().click({ position: { x: 300, y: 300 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 300 } });
     await m.keyboard.press("Control+a");
     await cmd(m, "Unhide rows in the selection");
     await sleep(900);
@@ -414,7 +414,7 @@ const scenarios = {
     }
     // Used last to first: s (now), e, d; tab order is s, d, e, so a tab-order list would put d first.
     await m.mouse.click(300, 300).catch(() => {});
-    await m.locator("canvas").first().click({ position: { x: 300, y: 130 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 130 } });
     await cmd(m, "Copy selection to another file");
     const names = (await m.locator(".dialog[role=alertdialog] button").allTextContents()).map((t) => t.trim());
     info(`picker buttons: ${names.join(" | ")}`);

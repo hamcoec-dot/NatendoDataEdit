@@ -165,7 +165,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -227,7 +227,7 @@ const dismissAsk = async (m) => {
   await sleep(500);
 };
 const grid = async (page) => {
-  const c = await page.locator("canvas").first().boundingBox();
+  const c = await page.locator("canvas:not(.ants)").first().boundingBox();
   const starts = [];
   let last = 0;
   for (let x = 30; x < 700 && starts.length < 3; x += 2) {
@@ -392,7 +392,7 @@ const scenarios = {
         d.sort((a, b) => a - b);
         return { median: d[Math.floor(d.length / 2)], p95: d[Math.floor(d.length * 0.95)] };
       });
-    const c = await m.locator("canvas").first().boundingBox();
+    const c = await m.locator("canvas:not(.ants)").first().boundingBox();
     const scrollRun = async () => {
       await m.mouse.move(c.x + 300, c.y + 200);
       const f = frames(m);
@@ -420,7 +420,7 @@ const scenarios = {
     const m = await start([f100]);
     await waitFor(async () => /100,000 rows/.test((await m.textContent("footer.status")) || ""), 60000, 500);
     await dismissAsk(m);
-    const c = await m.locator("canvas").first().boundingBox();
+    const c = await m.locator("canvas:not(.ants)").first().boundingBox();
     const stats = (a) => {
       const d = [...a].sort((x, y) => x - y);
       return d.length ? { n: d.length, median: d[Math.floor(d.length / 2)], p95: d[Math.floor(d.length * 0.95)], max: d[d.length - 1] } : { n: 0, median: 0, p95: 0, max: 0 };
@@ -497,7 +497,7 @@ const scenarios = {
     await m.keyboard.press("Control+Home");
     await sleep(500);
     // Set 100,000 heights through the app: select everything, Format > Height of the selected rows.
-    await m.locator("canvas").first().click({ position: { x: 140, y: 60 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 60 } });
     await m.keyboard.press("Control+a");
     await sleep(500);
     const t0 = Date.now();
@@ -517,7 +517,7 @@ const scenarios = {
     await m.keyboard.press("Control+Home");
     await sleep(500);
     // A row inserted above: the command to the new count in the status bar.
-    await m.locator("canvas").first().click({ position: { x: 140, y: 80 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 80 } });
     const ti = Date.now();
     await cmd(m, "Insert row above");
     await waitFor(async () => /100,001 rows/.test((await foot(m)) || ""), 30000, 50);

@@ -164,7 +164,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -222,7 +222,7 @@ const msg = async (page) => ((await page.locator("footer.status .msg").textConte
 const foot = async (page) => ((await page.locator("footer.status").textContent({ timeout: 1000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 /** Column starts found by clicking along a body row (3 columns). */
 const geom = async (page) => {
-  const c = await page.locator("canvas").first().boundingBox();
+  const c = await page.locator("canvas:not(.ants)").first().boundingBox();
   const HEAD = 25;
   const ROW = 25;
   const starts = [];
@@ -293,7 +293,7 @@ const RULES = {
 fs.writeFileSync(SIDECAR, JSON.stringify(RULES, null, 2));
 const nameBox = (m) => m.locator("input.goto").inputValue();
 const firstDataCell = async (m) => {
-  const c = await m.locator("canvas").first().boundingBox();
+  const c = await m.locator("canvas:not(.ants)").first().boundingBox();
   await m.mouse.click(c.x + 140, c.y + 25 + 12);
   return c;
 };
@@ -345,7 +345,7 @@ const scenarios = {
     ok(/back at the top/.test(await foot(m)), "and said it wrapped");
     ok(jms < 300 && wms < 1500, `jump times: next ${jms} ms, a miss round 1M rows ${wms} ms`);
     // Suggest rules from this data on the ZIP column.
-    await m.locator("canvas").first().click({ position: { x: 300, y: 40 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 40 } });
     await cmd(m, "Data checks");
     await sleep(600);
     const t3 = Date.now();
@@ -392,7 +392,7 @@ const scenarios = {
         await waitFor(async () => /6 rules, [\d,]+ problems/.test(await foot(m)), 60000, 50);
         await cmd(m, mode.cmdText);
       }
-      const c = await m.locator("canvas").first().boundingBox();
+      const c = await m.locator("canvas:not(.ants)").first().boundingBox();
       const run = async (worst) => {
         await m.evaluate(() => {
           window.__ndeDrawLog = [];

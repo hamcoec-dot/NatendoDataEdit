@@ -79,7 +79,7 @@ const url = process.argv[3] || "http://localhost:5301";
   ok(/^Acting on/.test(await pill()), "and back when it closes");
   await p.evaluate(() => window.__nde.grid.select({ row: 1, col: 1 }, { row: 1, col: 1 }));
   await p.waitForTimeout(300);
-  const box = await p.locator("canvas").first().boundingBox();
+  const box = await p.locator("canvas:not(.ants)").first().boundingBox();
   let found = null;
   for (let y = box.y + 20; y < box.y + 110 && !found; y += 3) {
     await p.mouse.move(box.x + 25, y);
@@ -173,7 +173,7 @@ const url = process.argv[3] || "http://localhost:5301";
   await p.waitForTimeout(700);
   await hide(6, 1);
   // The filter chips bar above the grid moves it down: measure it again.
-  const fbox = await p.locator("canvas").first().boundingBox();
+  const fbox = await p.locator("canvas:not(.ants)").first().boundingBox();
   const only = await findSeam(fbox.y + 40, fbox.y + 75, /filtered out here/);
   ok(!!only && only.tip === "1 row filtered out here. Click for the filter.", `a filter-only gap promises nothing hidden by hand (${only?.tip})`);
   const before = await hiddenNow();

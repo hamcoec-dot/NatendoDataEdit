@@ -203,7 +203,11 @@ const url = process.argv[3] || "http://localhost:5194";
     return out;
   });
   ok(tiled.join("|") === "a1,b1,a1,b1|a2,b2,a2,b2|a1,b1,a1,b1|a2,b2,a2,b2", `a 2×2 block pasted into 4×4 fills it (${tiled.join(" | ")})`);
-  ok(!(await p.evaluate(() => window.__nde.tab.copied)), "the outline goes once something changes");
+  // A paste of this tab's own copy keeps the outline (as in Excel, it can be pasted again); Esc takes it away.
+  ok(!!(await p.evaluate(() => window.__nde.tab.copied)), "the outline stays after a paste of the copy");
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(200);
+  ok(!(await p.evaluate(() => window.__nde.tab.copied)), "Esc takes the outline away");
   await start(20, 1, 21, 2);
   await p.keyboard.press("Control+c");
   await p.waitForTimeout(400);

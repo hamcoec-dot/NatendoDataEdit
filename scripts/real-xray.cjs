@@ -198,7 +198,7 @@ const frames = async () => {
     await waitFor(async () => (await invoke(m, "doc_info", { doc: 1 })).indexed, 60000, 300);
     if (on) await m.keyboard.press("Control+Shift+X").catch(() => {});
     await sleep(1500);
-    const c = await m.locator("canvas").first().boundingBox();
+    const c = await m.locator("canvas:not(.ants)").first().boundingBox();
     const runs = [];
     for (let k = 0; k < 5; k++) {
       await m.evaluate(() => {

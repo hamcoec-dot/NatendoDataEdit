@@ -22,7 +22,7 @@ const url = process.argv[3] || "http://localhost:5195";
     await p.keyboard.press("Control+o");
     await p.waitForTimeout(2500);
     const bg = (sel) => p.evaluate((s) => getComputedStyle(document.querySelector(s)).backgroundColor, sel);
-    const canvas = await p.locator("canvas").first().boundingBox();
+    const canvas = await p.locator("canvas:not(.ants)").first().boundingBox();
     await p.mouse.click(canvas.x + 300, canvas.y + 120, { button: "right" });
     await p.waitForTimeout(300);
     ok((await p.locator(".menu.context .item.hot").count()) === 0, `${scheme}: a right-click menu opens with nothing picked`);

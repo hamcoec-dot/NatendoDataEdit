@@ -155,7 +155,7 @@ const showTab = async (m, name) => {
 const HEAD = 25;
 const ROW = 25;
 const geometry = async (m) => {
-  const c = await m.locator("canvas").first().boundingBox();
+  const c = await m.locator("canvas:not(.ants)").first().boundingBox();
   const starts = [];
   let last = 0;
   for (let x = 30; x < 700 && starts.length < 3; x += 2) {
@@ -186,7 +186,7 @@ const dragTo = async (m, x, y, name, shift) => {
 };
 const undoIn = async (m, name) => {
   await showTab(m, name);
-  await m.locator("canvas").first().click({ position: { x: 80, y: 120 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 120 } });
   await m.keyboard.press("Control+z");
   await sleep(500);
 };
@@ -201,7 +201,7 @@ const proof = async () => {
     await sleep(300);
     await dismiss(m);
     // The selected cell there: the first column of the first data row.
-    await m.locator("canvas").first().click({ position: { x: 100, y: HEAD + ROW + 12 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 100, y: HEAD + ROW + 12 } });
   }
   await showTab(m, "s.csv");
   const g = await geometry(m);

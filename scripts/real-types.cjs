@@ -192,7 +192,7 @@ const proof = async () => {
   ok(true, `Auto sorted ${autoFirst.join(" ")} (numbers), Id as codes: the overlay changes only the reading`);
   ok(fileHash() === before, "the file on disk is byte for byte the same");
   // Said through the app as a person does (the heading, then the command): that is what is remembered.
-  await m.locator("canvas").first().click({ position: { x: 80, y: 12 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 12 } });
   await cmd(m, "Treat this column as Id");
   // Remembered for the file after a restart (types only: a fingerprint, never values or titles).
   await sleep(8000);
@@ -206,7 +206,7 @@ const proof = async () => {
   ok(JSON.stringify(info.typed) === '[[0,"id"]]', `the file opens again with its type (${JSON.stringify(info.typed)})`);
   // Private mode: nothing is remembered.
   await invoke(m, "set_private", { doc: 1, folder: false, on: true }).catch(() => {});
-  await m.locator("canvas").first().click({ position: { x: 230, y: 12 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 230, y: 12 } });
   await cmd(m, "Treat this column as Number");
   await sleep(8000);
   say(`INFO private state ${JSON.stringify(await invoke(m, "private_state", { doc: 1 }).catch((e) => String(e)))} typed ${JSON.stringify((await invoke(m, "doc_info", { doc: 1 })).typed)}`);
@@ -219,10 +219,10 @@ const frames = async () => {
     const m = await start([FILE]);
     await waitFor(async () => (await invoke(m, "doc_info", { doc: 1 })).indexed, 60000, 300);
     if (typed) await invoke(m, "set_column_type", { doc: 1, col: 1, kind: "number" });
-    await m.locator("canvas").first().click({ position: { x: 260, y: 60 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 260, y: 60 } });
     await cmd(m, "Colour scale");
     await sleep(1500);
-    const c = await m.locator("canvas").first().boundingBox();
+    const c = await m.locator("canvas:not(.ants)").first().boundingBox();
     const runs = [];
     for (let k = 0; k < 3; k++) {
       await m.evaluate(() => {

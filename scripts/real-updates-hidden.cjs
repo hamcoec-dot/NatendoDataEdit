@@ -158,7 +158,7 @@ const proof = async () => {
     if (await y.isVisible().catch(() => false)) await y.click();
     await sleep(400);
   };
-  const grid = m.locator("canvas").first();
+  const grid = m.locator("canvas:not(.ants)").first();
   const hideRow = async (down) => {
     const box = await grid.boundingBox();
     await m.mouse.click(box.x + 150, box.y + 36);

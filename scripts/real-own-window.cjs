@@ -165,7 +165,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -375,7 +375,7 @@ const scenarios = {
     const m = await start([first]);
     await secondLaunch(second);
     const w2 = await moveActiveToSecond(m);
-    await w2.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+    await w2.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
     await w2.keyboard.press("Control+w");
     ok(await waitFor(() => !pageSecond(), 8000), "closing window 2's last tab closes window 2");
     ok(alive() && !!pageMain(), "the app and the main window stay");
@@ -420,7 +420,7 @@ const scenarios = {
         return { median: d[Math.floor(d.length / 2)], p95: d[Math.floor(d.length * 0.95)] };
       });
     const scrollRun = async (page) => {
-      const c = await page.locator("canvas").first().boundingBox();
+      const c = await page.locator("canvas:not(.ants)").first().boundingBox();
       await page.mouse.move(c.x + 300, c.y + 200);
       const f = frames(page);
       for (let i = 0; i < 60; i++) {

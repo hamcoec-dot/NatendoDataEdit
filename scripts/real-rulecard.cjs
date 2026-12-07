@@ -151,7 +151,7 @@ const column = async (m, col) => {
 const card = (m) => m.locator('[role="dialog"]:has-text("The rule for")');
 const cardText = async (m) => ((await card(m).textContent().catch(() => "")) || "").replace(/\s+/g, " ");
 const toShort = async (m) => {
-  await m.locator("canvas").first().click({ position: { x: 80, y: 120 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 120 } });
   await m.keyboard.press("Control+Home");
   await m.keyboard.press("ArrowRight");
   await m.keyboard.press("ArrowRight");
@@ -159,7 +159,7 @@ const toShort = async (m) => {
   await sleep(200);
 };
 const undo = async (m) => {
-  await m.locator("canvas").first().click({ position: { x: 80, y: 120 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 120 } });
   await m.keyboard.press("Control+z");
 };
 

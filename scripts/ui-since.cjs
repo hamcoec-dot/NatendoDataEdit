@@ -127,7 +127,7 @@ const url = process.argv[3] || "http://localhost:5301";
   if (out) await p.screenshot({ path: path.join(out, "since-lists.png") });
   await p.getByRole("button", { name: "Close", exact: true }).click();
   // Right-click on a cell and on the tab.
-  const box = await p.locator("canvas").first().boundingBox();
+  const box = await p.locator("canvas:not(.ants)").first().boundingBox();
   await p.mouse.click(box.x + 90, box.y + 40, { button: "right" });
   ok((await menuEntry().count()) === 1 && (await menuEntry().isEnabled()), "the cell right-click menu has it");
   await p.keyboard.press("Escape");

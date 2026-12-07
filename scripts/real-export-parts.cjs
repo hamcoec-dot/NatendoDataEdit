@@ -165,7 +165,7 @@ const waitFor = async (fn, ms = 15000, step = 250) => {
 };
 /** Click the first data cell and type: an edit through the page, as a person makes it. */
 const edit = async (page, text = "X") => {
-  await page.locator("canvas").first().click({ position: { x: 140, y: 40 } });
+  await page.locator("canvas:not(.ants)").first().click({ position: { x: 140, y: 40 } });
   await page.keyboard.type(text);
   await page.keyboard.press("Enter");
   await sleep(500);
@@ -223,7 +223,7 @@ const msg = async (page) => ((await page.locator("footer.status .msg").textConte
 const foot = async (page) => ((await page.locator("footer.status").textContent({ timeout: 1000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 /** Column starts found by clicking along a body row (3 columns). */
 const geom = async (page) => {
-  const c = await page.locator("canvas").first().boundingBox();
+  const c = await page.locator("canvas:not(.ants)").first().boundingBox();
   const HEAD = 25;
   const ROW = 25;
   const starts = [];
@@ -302,7 +302,7 @@ const scenarios = {
     info(`session: sorted, filtered, Find all found ${found.cells} cells`);
     await invoke(m, "clear_filter", { doc: 1 });
     await invoke(m, "sort_rows", { doc: 1, spec: { keys: [{ col: 1, descending: false, kind: "auto", match_case: false }], keep_first: true, read: {}, lists: [] } });
-    await m.locator("canvas").first().click({ position: { x: 300, y: 200 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 300, y: 200 } });
     await m.keyboard.press("Control+z");
     await sleep(1500);
     await m.keyboard.press("Control+z");

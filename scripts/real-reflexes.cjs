@@ -168,7 +168,7 @@ const clipboard = (text) => spawnSync("powershell", ["-NoProfile", "-Command", `
 const HEAD = 25;
 const ROW = 25;
 const clickCell = async (m, row, x = 110) => {
-  const c = await m.locator("canvas").first().boundingBox();
+  const c = await m.locator("canvas:not(.ants)").first().boundingBox();
   await m.mouse.click(c.x + x, c.y + HEAD + (row - 1) * ROW + 12);
   await sleep(250);
 };

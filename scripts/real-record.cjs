@@ -163,7 +163,7 @@ const proof = async () => {
   const before = fileHash(FILE);
   const m = await start([FILE]);
   await waitFor(async () => (await invoke(m, "doc_info", { doc: 1 })).indexed, 60000, 300);
-  await m.locator("canvas").first().click({ position: { x: 80, y: 60 } });
+  await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 60 } });
   await m.keyboard.press("Alt+r");
   await m.getByTestId("record-panel").waitFor({ timeout: 10000 });
   await waitFor(async () => (await panelName(m)).startsWith("Person"), 5000, 50);
@@ -193,7 +193,7 @@ const proof = async () => {
   // A 500-column file: how long the panel takes to open.
   const w = await start([WIDE]);
   await waitFor(async () => (await invoke(w, "doc_info", { doc: 1 })).indexed, 30000, 200);
-  await w.locator("canvas").first().click({ position: { x: 80, y: 60 } });
+  await w.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 60 } });
   const t0 = Date.now();
   await w.keyboard.press("Alt+r");
   await w.getByTestId("record-panel").locator("input.value").first().waitFor({ timeout: 10000 });
@@ -206,10 +206,10 @@ const frames = async () => {
   for (const open of [false, true]) {
     const m = await start([FILE]);
     await waitFor(async () => (await invoke(m, "doc_info", { doc: 1 })).indexed, 60000, 300);
-    await m.locator("canvas").first().click({ position: { x: 80, y: 60 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 60 } });
     if (open) await m.keyboard.press("Alt+r");
     await sleep(1500);
-    const c = await m.locator("canvas").first().boundingBox();
+    const c = await m.locator("canvas:not(.ants)").first().boundingBox();
     const runs = [];
     for (let k = 0; k < 5; k++) {
       await m.evaluate(() => {
@@ -227,7 +227,7 @@ const frames = async () => {
     runs.sort((a, b) => a.median - b.median);
     info(`[${path.basename(path.dirname(exe))}] scrolling ${ROWS} rows, panel ${open ? "open (Record, if built)" : "closed"}: draw median ${runs[0].median.toFixed(2)} ms, p95 ${runs[0].p95.toFixed(2)} ms (${runs[0].n} draws; medians ${runs.map((r) => r.median.toFixed(2)).join(", ")})`);
     // Moving the active cell with the panel open or closed: draw times and the whole 100-move run.
-    await m.locator("canvas").first().click({ position: { x: 80, y: 60 } });
+    await m.locator("canvas:not(.ants)").first().click({ position: { x: 80, y: 60 } });
     const moveRuns = [];
     for (let k = 0; k < 5; k++) {
       await m.evaluate(() => {
