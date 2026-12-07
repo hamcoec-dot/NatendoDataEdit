@@ -327,6 +327,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "private data warnings are on": ["tools.findPrivate"],
   "share safe copy": ["file.safeCopy"],
   "private file mode": ["file.private", "file.privateFolder"],
+  "security fixes are listed in the release notes": [],
   "encrypted files": ["file.openEncrypted", "file.saveEncrypted"],
 };
 
