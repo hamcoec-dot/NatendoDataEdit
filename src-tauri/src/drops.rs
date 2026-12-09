@@ -310,60 +310,6 @@ pub fn hit(src: &Geom, x: f64, y: f64, other: &Geom, strip: &[TabRect]) -> Optio
         .map(|r| r.doc)
 }
 
-/// The drop's blocks as one tab-separated text, packed as Copy packs them
-/// (side by side, or one under the other), hidden columns left out. Read and
-/// handed straight to the paste, in memory only.
-pub fn read_packed(docs: &crate::docs::Docs, s: &Source) -> crate::docs::CmdResult<String> {
-    if let [a] = s.areas.as_slice() {
-        // One block: the copy's own text, as Copy gives it.
-        return docs.copy_skipping(s.doc, a.row, a.rows, a.col, a.cols, &s.hidden);
-    }
-    let mut parts = Vec::with_capacity(s.areas.len());
-    for a in &s.areas {
-        let text = docs.copy_skipping(s.doc, a.row, a.rows, a.col, a.cols, &s.hidden)?;
-        parts.push(natendo_engine::ops::parse_tsv(
-            &text,
-            natendo_engine::ops::MAX_BLOCK_CELLS,
-        )?);
-    }
-    let rows: Vec<Vec<String>> = if s.side_by_side {
-        let n = parts.iter().map(Vec::len).max().unwrap_or(0);
-        (0..n)
-            .map(|i| {
-                parts
-                    .iter()
-                    .flat_map(|p| p.get(i).cloned().unwrap_or_default())
-                    .collect()
-            })
-            .collect()
-    } else {
-        parts.into_iter().flatten().collect()
-    };
-    Ok(to_tsv(&rows))
-}
-
-/// Rows as clipboard text: tabs between cells, CRLF between rows, `"`
-/// quoting for cells holding a tab, quote or line break.
-pub fn to_tsv(rows: &[Vec<String>]) -> String {
-    let mut out = String::new();
-    for r in rows {
-        for (i, c) in r.iter().enumerate() {
-            if i > 0 {
-                out.push('\t');
-            }
-            if c.contains(['\t', '"', '\r', '\n']) {
-                out.push('"');
-                out.push_str(&c.replace('"', "\"\""));
-                out.push('"');
-            } else {
-                out.push_str(c);
-            }
-        }
-        out.push_str("\r\n");
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,16 +529,6 @@ mod tests {
             hit(&s15, (sx - 8.0) / 1.5, (sy - 46.5) / 1.5, &o, &strip),
             Some(8)
         );
-    }
-
-    #[test]
-    fn packed_text_round_trips() {
-        let rows = vec![
-            vec!["a".to_string(), "b\tc".to_string()],
-            vec!["say \"hi\"".to_string(), "two\nlines".to_string()],
-        ];
-        let text = to_tsv(&rows);
-        assert_eq!(natendo_engine::ops::parse_tsv(&text, 100).unwrap(), rows);
     }
 
     #[test]

@@ -1072,6 +1072,9 @@ export interface PasteSpec {
   skip_cols?: number[];
   /** Taller than the shown rows left: stop at the last shown row. */
   stop_at_end?: boolean;
+  /** The selection pasted into: a block that fits it a whole number of times repeats to fill it. */
+  fill_rows?: number;
+  fill_cols?: number;
 }
 export interface Duplicates {
   cols: number[];
@@ -2148,6 +2151,8 @@ export interface Backend {
   xferCols(src: number, at: number, count: number, srcKeepFirst: boolean, dst: number, to: number, dstKeepFirst: boolean, mv: boolean): Promise<XferDone>;
   /** Shown rows at..at+count into another open file, after its shown row `after` (null: at the end). */
   xferRows(src: number, at: number, count: number, srcKeepFirst: boolean, dst: number, after: number | null, dstKeepFirst: boolean, wider: Wider, mv: boolean): Promise<XferDone>;
+  /** Blocks of cells copied (or moved) to another open file at `spec`'s cell, one undo step in each file. */
+  xferCells(src: number, areas: DropArea[], hidden: number[], dst: number, spec: PasteSpec, mv: boolean): Promise<XferDone>;
   /** Insert copied rows: the clipboard text's rows right above shown row `before`, one undo step. `src`: the tab
    *  they were copied from (the private rule; the values are always the text). */
   insertCopiedRows(doc: number, before: number, text: string, src: number | null, wider: Wider): Promise<XferDone>;
@@ -2855,6 +2860,9 @@ class TauriBackend implements Backend {
   }
   xferRows(src: number, at: number, count: number, srcKeepFirst: boolean, dst: number, after: number | null, dstKeepFirst: boolean, wider: Wider, mv: boolean) {
     return call<XferDone>("xfer_rows", { src, at, count, srcKeepFirst, dst, after, dstKeepFirst, wider, mv });
+  }
+  xferCells(src: number, areas: DropArea[], hidden: number[], dst: number, spec: PasteSpec, mv: boolean) {
+    return call<XferDone>("xfer_cells", { src, areas, hidden, dst, spec, mv });
   }
   insertCopiedRows(doc: number, before: number, text: string, src: number | null, wider: Wider) {
     return call<XferDone>("insert_copied_rows", { doc, before, text, src, wider });
@@ -3786,6 +3794,7 @@ export const WRITE_METHODS: readonly string[] = [
   "fixAll",
   "xferCols",
   "xferRows",
+  "xferCells",
   "insertCopiedRows",
   "insertCopiedCols",
   "removeEmptyExtraColumns",

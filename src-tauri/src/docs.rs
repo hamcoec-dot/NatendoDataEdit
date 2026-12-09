@@ -44,7 +44,7 @@ use natendo_engine::join::{
 };
 use natendo_engine::keyset::{KeyBinding, KeySet};
 use natendo_engine::ops::{
-    self, ColPlan, Dir, FillSpec, MergeColumns, PasteSpec, SplitColumn, MAX_BLOCK_CELLS,
+    self, CellPlan, ColPlan, Dir, FillSpec, MergeColumns, PasteSpec, SplitColumn, MAX_BLOCK_CELLS,
 };
 use natendo_engine::pivot::{Cube, GridLimit, ItemList, PivotField, PivotGrid, PivotSpec};
 use natendo_engine::recipe::{Recipe, RecipeOp};
@@ -3564,32 +3564,19 @@ impl Docs {
         value: String,
         skip: &[u32],
     ) -> CmdResult<DocInfo> {
-        let n = rows.saturating_mul(cols as u64);
-        check_write(n, std::iter::once(value.len()))?;
-        if (value.len() as u64).saturating_mul(n) > MAX_WRITE_CHARS as u64 {
-            return Err(too_much());
-        }
-        self.edit(id, |d| {
-            let r1 = row.checked_add(rows).ok_or(Error::OutOfRange)?;
-            let c1 = col.checked_add(cols).ok_or(Error::OutOfRange)?;
-            if rows > 0 {
-                check_width(d, c1 as u64)?;
-            }
-            let keep: Vec<u32> = (col..c1).filter(|c| !skip.contains(c)).collect();
-            let mut cells = Vec::with_capacity(n as usize);
-            for r in row..r1 {
-                for &c in &keep {
-                    cells.push((r, c, value.clone()));
-                }
-            }
-            d.set_cells(cells)
-        })
+        let area = natendo_engine::areas::Area {
+            row,
+            rows,
+            col,
+            cols,
+        };
+        self.fill_areas(id, vec![area], value, skip)
     }
 
     /// One value into every cell of several blocks (Ctrl+click), as ONE
     /// undo step. The blocks are made non-overlapping here (never trust the
-    /// window), the cells of all of them count against the per-change cap,
-    /// hidden columns (`skip`) are left alone. An empty value clears them.
+    /// window); hidden columns (`skip`) are left alone. An empty value clears
+    /// them. No cell limit: only memory.
     pub fn fill_areas(
         &self,
         id: u32,
@@ -3602,24 +3589,44 @@ impl Docs {
         }
         let parts = natendo_engine::areas::disjoint(&areas);
         let n: u64 = parts.iter().fold(0u64, |n, a| n.saturating_add(a.cells()));
-        check_write(n, std::iter::once(value.len()))?;
-        if (value.len() as u64).saturating_mul(n) > MAX_WRITE_CHARS as u64 {
-            return Err(too_much());
+        if value.len() > MAX_EDIT_CHARS * 4 {
+            return Err(CmdError::new(
+                "too_large",
+                "a value is too long for one cell",
+            ));
         }
-        self.edit(id, |d| {
-            let mut cells = Vec::with_capacity(n as usize);
-            for a in &parts {
-                let r1 = a.row.checked_add(a.rows).ok_or(Error::OutOfRange)?;
-                let c1 = a.col.checked_add(a.cols).ok_or(Error::OutOfRange)?;
-                check_width(d, c1 as u64)?;
-                for r in a.row..r1 {
-                    for c in (a.col..c1).filter(|c| !skip.contains(c)) {
-                        cells.push((r, c, value.clone()));
-                    }
-                }
-            }
-            d.set_cells(cells)
+        block_guard(n, n.saturating_mul(value.len() as u64))?;
+        let label = if value.is_empty() {
+            "Clearing"
+        } else {
+            "Filling"
+        };
+        self.cells_step(id, n, label, |d, p| {
+            d.plan_fill_areas(&parts, &value, skip, p)
         })
+    }
+
+    /// A cell plan as one undo step: a small one at once, a bigger one as a
+    /// job (progress and Cancel).
+    fn cells_step(
+        &self,
+        id: u32,
+        cells: u64,
+        label: &'static str,
+        plan: impl Fn(&Document, &Progress) -> Result<CellPlan, Error>,
+    ) -> CmdResult<DocInfo> {
+        let apply = |d: &mut Document, p: CellPlan| {
+            check_width(d, u64::from(p.widest()))?;
+            d.apply_cells(p)
+        };
+        if cells <= MAX_WRITE_CELLS {
+            self.edit(id, |d| {
+                let p = plan(d, &Progress::new())?;
+                apply(d, p)
+            })
+        } else {
+            self.compute_apply(id, label, plan, apply)
+        }
     }
 
     /// Selected cells as tab-separated text for the clipboard. Values with a
@@ -3734,95 +3741,27 @@ impl Docs {
         to_col: u32,
         copy: bool,
     ) -> CmdResult<DocInfo> {
-        let n = rows.saturating_mul(cols as u64);
-        // Every moved cell is written, plus (moving) up to as many cleared.
-        if n.saturating_mul(if copy { 1 } else { 2 }) > MAX_WRITE_CELLS {
-            return Err(too_much());
-        }
-        if cols > natendo_engine::viewport::MAX_CELLS as u32 {
-            return Err(too_much());
-        }
+        let from = natendo_engine::areas::Area {
+            row,
+            rows,
+            col,
+            cols,
+        };
+        let n = from.cells();
+        // Moving writes every moved cell and clears up to as many.
+        let written = n.saturating_mul(if copy { 1 } else { 2 });
+        block_guard(written, 0)?;
         if n == 0 || (row == to_row && col == to_col) {
             return self.info(id);
         }
-        let mut too_long = false;
-        let done = self.edit(id, |d| {
-            let (nr, nc) = (d.row_count(), d.col_count() as u64);
-            let fits = |r: u64, c: u32| {
-                r.checked_add(rows).is_some_and(|e| e <= nr)
-                    && (c as u64).checked_add(cols as u64).is_some_and(|e| e <= nc)
-            };
-            if !fits(row, col) || !fits(to_row, to_col) {
-                return Err(Error::OutOfRange);
-            }
-            // Moving out of or into a protected column would lose or
-            // half-move values: refused (a copy just skips them).
-            if !copy && (col..col + cols).chain(to_col..to_col + cols).any(|c| d.is_protected(c)) {
-                return Err(Error::Invalid(
-                    "cells can't be moved out of or into a protected column (right-click its heading › Protect column to switch it off)".into(),
-                ));
-            }
-            // Read in small bands, each with a character budget shared by
-            // its cells (as copy does), so one band never holds more than
-            // about COPY_BAND_CHARS; a cell over its share is read on its
-            // own. All values together stay under MAX_WRITE_CHARS bytes.
-            let band = (COPY_BAND_CELLS / cols.max(1) as u64).max(1);
-            let band_cells = (band * cols.max(1) as u64).min(n) as usize;
-            let per_cell = (COPY_BAND_CHARS / band_cells.max(1)).clamp(1, MAX_EDIT_CHARS);
-            let mut values: Vec<String> = Vec::with_capacity(n as usize);
-            let mut bytes = 0usize;
-            let mut r = row;
-            while r < row + rows {
-                let end = (r + band).min(row + rows);
-                let v = d.viewport(r..end, col..col + cols, per_cell)?;
-                for (k, cell) in v.cells.into_iter().enumerate() {
-                    let cell = if v.truncated[k] {
-                        let w = v.cols.max(1) as u64;
-                        let (rr, cc) = (r + k as u64 / w, col + (k as u64 % w) as u32);
-                        let mut one = d.viewport(rr..rr + 1, cc..cc + 1, MAX_EDIT_CHARS)?;
-                        if one.truncated.first().copied().unwrap_or(true) {
-                            too_long = true;
-                            return Err(Error::OutOfRange);
-                        }
-                        one.cells.pop().unwrap_or_default()
-                    } else {
-                        cell
-                    };
-                    bytes += cell.len();
-                    if bytes > MAX_WRITE_CHARS {
-                        too_long = true;
-                        return Err(Error::OutOfRange);
-                    }
-                    values.push(cell);
-                }
-                r = end;
-            }
-            let inside = |r: u64, c: u32| {
-                r >= to_row && r < to_row + rows && c >= to_col && c < to_col + cols
-            };
-            let mut cells = Vec::with_capacity((n as usize).saturating_mul(2));
-            for i in 0..rows {
-                for j in 0..cols {
-                    if !copy && !inside(row + i, col + j) {
-                        cells.push((row + i, col + j, String::new()));
-                    }
-                }
-            }
-            let mut it = values.into_iter();
-            for i in 0..rows {
-                for j in 0..cols {
-                    cells.push((to_row + i, to_col + j, it.next().unwrap_or_default()));
-                }
-            }
-            d.set_cells(cells)
-        });
-        if too_long {
-            return Err(CmdError::new(
-                "too_large",
-                "the cells hold too much text to move at once",
-            ));
-        }
-        done
+        let label = if copy {
+            "Copying cells"
+        } else {
+            "Moving cells"
+        };
+        self.cells_step(id, written, label, |d, p| {
+            d.plan_move_block(from, to_row, to_col, copy, p)
+        })
     }
 
     pub fn insert_rows(&self, id: u32, at: u64, count: u64) -> CmdResult<DocInfo> {
@@ -5801,7 +5740,11 @@ impl Docs {
         let logged = recipe_step(&op);
         // A paste of more than 1,000 cells also gets a checkpoint (a small one is as cheap to undo as to redo).
         let auto = match &op {
-            DataOp::Paste { text, .. } if text.matches(['\t', '\n']).count() >= BIG_PASTE_CELLS => {
+            DataOp::Paste { spec, text }
+                if text.matches(['\t', '\n']).count() >= BIG_PASTE_CELLS
+                    || spec.fill_rows.saturating_mul(u64::from(spec.fill_cols))
+                        >= BIG_PASTE_CELLS as u64 =>
+            {
                 Some("a big paste".to_string())
             }
             _ => auto_label(&logged).map(str::to_string),
@@ -7236,7 +7179,15 @@ impl Docs {
             DataOp::Paste { text, .. } => {
                 let g = grid.unwrap_or_default();
                 let width = g.iter().map(Vec::len).max().unwrap_or(0) as u64;
-                dup::bulk_guard((g.len() as u64).saturating_mul(width), text.len() as u64)
+                let DataOp::Paste { spec, .. } = op else {
+                    unreachable!("matched above")
+                };
+                let (down, across) = spec.repeats(g.len() as u64, width);
+                let times = down.saturating_mul(across);
+                dup::bulk_guard(
+                    (g.len() as u64).saturating_mul(width).saturating_mul(times),
+                    (text.len() as u64).saturating_mul(times),
+                )
             }
             DataOp::Fill { spec } => {
                 let n = self.get(id)?.read().row_count();
@@ -7728,14 +7679,15 @@ impl Docs {
         // Widening a document with column changes is capped as inserting is.
         let widest = match &op {
             DataOp::Paste { spec, .. } => {
-                let g = grid.as_ref().map_or(0, |g| {
+                let (h, w) = grid.as_ref().map_or((0, 0), |g| {
+                    let w = g.iter().map(Vec::len).max().unwrap_or(0) as u64;
                     if spec.transpose {
-                        g.len() as u64
+                        (w, g.len() as u64)
                     } else {
-                        g.iter().map(Vec::len).max().unwrap_or(0) as u64
+                        (g.len() as u64, w)
                     }
                 });
-                spec.col as u64 + g
+                spec.col as u64 + w.saturating_mul(spec.repeats(h, w).1)
             }
             DataOp::Fill { spec } if spec.dir == Dir::Right => {
                 spec.col as u64 + spec.cols as u64 + spec.count
@@ -10481,6 +10433,21 @@ fn check_width(d: &Document, widest: u64) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+/// Refuse a block write of `cells` cells holding `text` bytes that is past
+/// the ceiling or that free memory cannot hold.
+fn block_guard(cells: u64, text: u64) -> CmdResult<()> {
+    if cells > MAX_BLOCK_CELLS.saturating_mul(2) {
+        return Err(CmdError::new(
+            "too_large",
+            format!(
+                "at most {} cells can be changed at once",
+                group(MAX_BLOCK_CELLS)
+            ),
+        ));
+    }
+    dup::bulk_guard(cells, text)
 }
 
 fn too_much() -> CmdError {
@@ -13409,7 +13376,7 @@ ca,California
         assert_eq!(docs.copy(id, 0, 1, 0, 1).unwrap_err().kind, "too_large");
         // Writes are capped.
         assert_eq!(
-            docs.fill(id, 0, 1_000, 0, 1_000, "x".into())
+            docs.fill(id, 0, 1_000_000, 0, 1_000, "x".into())
                 .unwrap_err()
                 .kind,
             "too_large"
@@ -14478,8 +14445,8 @@ ca,California
             docs.copy(id, 0, 4, 0, 3).unwrap(),
             "a\tb\tc\r\n1\t2\t3\r\n4\t5\t6\r\n7\t8\t9\r\n"
         );
-        // The cap counts every block's cells.
-        let many: Vec<Area> = (0..2u32).map(|i| a(0, 60_000, i, 1)).collect();
+        // The ceiling counts every block's cells.
+        let many: Vec<Area> = (0..2u32).map(|i| a(0, 250_000_000, i, 1)).collect();
         assert_eq!(
             docs.fill_areas(id, many, "y".into(), &[]).unwrap_err().kind,
             "too_large"
@@ -15598,7 +15565,7 @@ B,y
         assert!(docs.move_cells(id, 0, 1, 0, 2, 0, 2, false).is_err());
         assert!(docs.move_cells(id, 0, u64::MAX, 0, 2, 0, 0, false).is_err());
         assert_eq!(
-            docs.move_cells(id, 0, 60_000, 0, 1, 0, 0, false)
+            docs.move_cells(id, 0, 250_000_000, 0, 1, 0, 1, false)
                 .unwrap_err()
                 .kind,
             "too_large"
@@ -15639,19 +15606,100 @@ B,y
         let moved = docs.copy(id, 6, 1, 0, 2).unwrap();
         assert_eq!(moved, format!("\t{}\r\n", "x".repeat(40_000)));
         assert_eq!(docs.copy(id, 1100, 1, 0, 2).unwrap(), "\t1099\r\n");
-        // Copying may write up to MAX_WRITE_CELLS; moving only half of that.
+        // Past the table's end: refused, nothing written.
+        for copy in [false, true] {
+            assert!(docs.move_cells(id, 0, 60_000, 0, 1, 0, 1, copy).is_err());
+        }
+    }
+
+    /// One more than the old limits (100,000 filled or copied, 50,000
+    /// moved) goes through, each as one undo step with the text unchanged.
+    #[test]
+    fn fills_and_moves_past_the_old_limits() {
+        use natendo_engine::areas::Area;
+        let mut body = String::from("a,b,c\r\n");
+        for i in 0..100_001 {
+            body.push_str(&format!("{i},,\r\n"));
+        }
+        let p = tmp("pastcaps.csv", body.as_bytes());
+        let docs = Docs::default();
+        let id = docs.open_path(&p, false).unwrap().id;
+        wait(&docs, id);
+        let cell = |r: u64, c: u32| docs.get(id).unwrap().read().cell(r, c).unwrap_or_default();
+        let pos = || docs.info(id).unwrap().history_pos;
+        let odd = "say \"hi\"\ttab\r\nline";
+        docs.set_cells(id, vec![(100_001, 0, odd.into())]).unwrap();
+        let start = pos();
+        docs.fill(id, 1, 100_001, 1, 1, odd.into()).unwrap();
+        assert_eq!((pos(), cell(100_001, 1).as_str()), (start + 1, odd));
+        docs.undo(id).unwrap();
+        assert_eq!(cell(100_001, 1), "");
+        let blocks = vec![
+            Area {
+                row: 1,
+                rows: 50_001,
+                col: 1,
+                cols: 1,
+            },
+            Area {
+                row: 1,
+                rows: 50_000,
+                col: 2,
+                cols: 1,
+            },
+        ];
+        docs.fill_areas(id, blocks, "x".into(), &[]).unwrap();
+        assert_eq!(pos(), start + 1);
         assert_eq!(
-            docs.move_cells(id, 0, 60_000, 0, 1, 0, 1, false)
-                .unwrap_err()
-                .kind,
-            "too_large"
+            (cell(50_001, 1).as_str(), cell(50_001, 2).as_str()),
+            ("x", "")
         );
-        assert_ne!(
-            docs.move_cells(id, 0, 60_000, 0, 1, 0, 1, true)
-                .unwrap_err()
-                .kind,
-            "too_large"
+        assert_eq!(cell(50_000, 2), "x");
+        docs.undo(id).unwrap();
+        for copy in [true, false] {
+            docs.move_cells(id, 1, 100_001, 0, 1, 1, 1, copy).unwrap();
+            assert_eq!(pos(), start + 1);
+            assert_eq!(cell(100_001, 1), odd);
+            assert_eq!(cell(100_001, 0), if copy { odd } else { "" });
+            docs.undo(id).unwrap();
+            assert_eq!(cell(100_001, 0), odd);
+        }
+        // Overlapping move: one row down.
+        docs.move_cells(id, 1, 100_000, 0, 1, 2, 0, false).unwrap();
+        assert_eq!(
+            (
+                cell(1, 0).as_str(),
+                cell(2, 0).as_str(),
+                cell(100_001, 0).as_str()
+            ),
+            ("", "0", "99999")
         );
+    }
+
+    /// A small block pasted into a selection of more than 100,000 cells
+    /// repeats to fill it.
+    #[test]
+    fn a_paste_repeats_into_a_big_selection() {
+        let mut body = String::from("a,b\r\n");
+        body.push_str(&",\r\n".repeat(50_002));
+        let p = tmp("repeat.csv", body.as_bytes());
+        let docs = Docs::default();
+        let id = docs.open_path(&p, false).unwrap().id;
+        wait(&docs, id);
+        let spec = PasteSpec {
+            row: 1,
+            fill_rows: 50_002,
+            fill_cols: 2,
+            ..Default::default()
+        };
+        let text = "\"q\"\"\tt\"\r\n\"two\nlines\"\r\n".into();
+        let r = docs.data_op(id, DataOp::Paste { spec, text }).unwrap();
+        assert_eq!(r.cells, 100_004);
+        let d = docs.get(id).unwrap();
+        let d = d.read();
+        assert_eq!(d.cell(50_001, 1).as_deref(), Some("q\"\tt"));
+        assert_eq!(d.cell(50_002, 0).as_deref(), Some("two\nlines"));
+        assert_eq!(d.row_count(), 50_003);
     }
 }
 

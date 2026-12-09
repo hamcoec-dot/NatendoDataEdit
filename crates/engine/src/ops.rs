@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::areas::Area;
 use crate::document::{Document, Edit, Progress, Step, MAX_EDIT_COL};
 use crate::fill::{format_number, FillMode, FillOrder, OrderBook, OrderMatch, Series};
 use crate::value::{self, ReadOptions};
@@ -188,6 +189,51 @@ pub struct PasteSpec {
     /// A paste taller than the shown rows left stops at the last shown row
     /// (the rest is left out) instead of adding the rest as new rows.
     pub stop_at_end: bool,
+    /// The size of the selection pasted into (0: none): a block that fits it
+    /// a whole number of times, down or across, repeats to fill it.
+    pub fill_rows: u64,
+    pub fill_cols: u32,
+}
+
+impl PasteSpec {
+    /// How many times a `height` x `width` block goes down and across.
+    pub fn repeats(&self, height: u64, width: u64) -> (u64, u64) {
+        let times = |into: u64, size: u64| {
+            if size > 0 && into >= size && into % size == 0 {
+                into / size
+            } else {
+                1
+            }
+        };
+        (
+            times(self.fill_rows, height),
+            times(u64::from(self.fill_cols), width),
+        )
+    }
+}
+
+/// `grid` (`width` cells a row, short rows padded) `across` times side by
+/// side and `down` times one under the other.
+fn repeat_grid(grid: Vec<Vec<String>>, width: usize, down: u64, across: u64) -> Vec<Vec<String>> {
+    let block: Vec<Vec<String>> = grid
+        .into_iter()
+        .map(|mut line| {
+            line.resize(width, String::new());
+            let mut wide = Vec::with_capacity(width * across as usize);
+            for _ in 1..across {
+                wide.extend_from_slice(&line);
+            }
+            wide.append(&mut line);
+            wide
+        })
+        .collect();
+    let height = block.len() * down as usize;
+    let mut out = Vec::with_capacity(height);
+    for _ in 1..down {
+        out.extend_from_slice(&block);
+    }
+    out.extend(block);
+    out
 }
 
 enum Outcome {
@@ -724,13 +770,24 @@ impl Document {
         } else {
             grid
         };
-        let height = grid.len() as u64;
-        let width = grid.iter().map(Vec::len).max().unwrap_or(0) as u32;
-        if height.saturating_mul(width as u64) > MAX_BLOCK_CELLS {
+        let wide = grid.iter().map(Vec::len).max().unwrap_or(0);
+        let (down, across) = spec.repeats(grid.len() as u64, wide as u64);
+        let height = (grid.len() as u64).saturating_mul(down);
+        let width = (wide as u64).saturating_mul(across);
+        if height.saturating_mul(width) > MAX_BLOCK_CELLS {
             return Err(Error::Invalid(format!(
                 "at most {MAX_BLOCK_CELLS} cells can be pasted at once"
             )));
         }
+        if width > u64::from(MAX_EDIT_COL) + 1 {
+            return Err(Error::OutOfRange);
+        }
+        let width = width as u32;
+        let grid = if down > 1 || across > 1 {
+            repeat_grid(grid, wide, down, across)
+        } else {
+            grid
+        };
         // Pasted column k goes to the k-th column from the paste point that
         // is not skipped (a hidden column is passed over).
         let mut cols: Vec<u32> = Vec::with_capacity(width as usize);
@@ -866,6 +923,169 @@ impl Document {
             ..Default::default()
         });
         Ok(())
+    }
+
+    // ---- blocks of cells: read, fill, move ----
+
+    /// The text of shown rows `rows` (past the end: left out) in columns
+    /// `cols`, exactly as held.
+    pub fn read_block(
+        &self,
+        rows: std::ops::Range<u64>,
+        cols: &[u32],
+        progress: &Progress,
+    ) -> Result<Vec<Vec<String>>, Error> {
+        self.ready_for_bulk()?;
+        let end = rows.end.min(self.row_count());
+        let reader = Cols::new(self, cols);
+        self.par_rows(rows.start.min(end)..end, progress, |_, id, buf| {
+            reader.read(self, id, buf);
+            Ok(Some(
+                (0..cols.len())
+                    .map(|k| reader.get(buf, k).to_string())
+                    .collect(),
+            ))
+        })
+    }
+
+    /// Plan writing `value` into every cell of the blocks (each cell once),
+    /// leaving columns `skip` (hidden ones) as they are.
+    pub fn plan_fill_areas(
+        &self,
+        areas: &[Area],
+        value: &str,
+        skip: &[u32],
+        progress: &Progress,
+    ) -> Result<CellPlan, Error> {
+        self.ready_for_bulk()?;
+        let parts = crate::areas::disjoint(areas);
+        let (n, mut total, mut lines) = (self.row_count(), 0u64, 0u64);
+        for a in &parts {
+            total = total.saturating_add(a.cells());
+            lines = lines.saturating_add(a.rows);
+            if a.row.checked_add(a.rows).is_none_or(|e| e > n)
+                || u64::from(a.col) + u64::from(a.cols) > u64::from(MAX_EDIT_COL) + 1
+            {
+                return Err(Error::OutOfRange);
+            }
+        }
+        if total > MAX_BLOCK_CELLS {
+            return Err(Error::Invalid(format!(
+                "at most {MAX_BLOCK_CELLS} cells can be filled at once"
+            )));
+        }
+        let mut hid = skip.to_vec();
+        hid.sort_unstable();
+        progress.start(lines);
+        // Blocks that do not overlap may still share rows: one entry a row.
+        let mut by_row: std::collections::BTreeMap<u64, Vec<(u32, String)>> = Default::default();
+        for a in &parts {
+            let cols: Vec<u32> = (a.col..a.col + a.cols)
+                .filter(|c| hid.binary_search(c).is_err())
+                .collect();
+            if cols.is_empty() {
+                continue;
+            }
+            for r in a.row..a.row + a.rows {
+                by_row
+                    .entry(r)
+                    .or_default()
+                    .extend(cols.iter().map(|&c| (c, value.to_string())));
+                if r % CHUNK as u64 == 0 {
+                    progress.step(0)?;
+                }
+            }
+            progress.step(a.rows)?;
+        }
+        let mut plan = CellPlan::new(self);
+        plan.changes.reserve(by_row.len());
+        for (r, cells) in by_row {
+            plan.cells += cells.len() as u64;
+            plan.changes
+                .push((self.id_at(r).ok_or(Error::OutOfRange)?, cells));
+        }
+        Ok(plan)
+    }
+
+    /// Plan moving (or, with `copy`, copying) block `from` so its top-left
+    /// cell lands on (`to_row`, `to_col`). Both places must be in the table.
+    pub fn plan_move_block(
+        &self,
+        from: Area,
+        to_row: u64,
+        to_col: u32,
+        copy: bool,
+        progress: &Progress,
+    ) -> Result<CellPlan, Error> {
+        self.ready_for_bulk()?;
+        let Area {
+            row,
+            rows,
+            col,
+            cols,
+        } = from;
+        let (n, nc) = (self.row_count(), u64::from(self.col_count()));
+        let fits = |r: u64, c: u32| {
+            r.checked_add(rows).is_some_and(|e| e <= n) && u64::from(c) + u64::from(cols) <= nc
+        };
+        if !fits(row, col) || !fits(to_row, to_col) {
+            return Err(Error::OutOfRange);
+        }
+        if from.cells() > MAX_BLOCK_CELLS {
+            return Err(Error::Invalid(format!(
+                "at most {MAX_BLOCK_CELLS} cells can be moved at once"
+            )));
+        }
+        // Moving out of or into a protected column would lose or half-move
+        // values: refused (a copy just skips them).
+        if !copy
+            && (col..col + cols)
+                .chain(to_col..to_col + cols)
+                .any(|c| self.is_protected(c))
+        {
+            return Err(Error::Invalid(
+                "cells can't be moved out of or into a protected column (right-click its heading › Protect column to switch it off)".into(),
+            ));
+        }
+        let wanted: Vec<u32> = (col..col + cols).collect();
+        let block = self.read_block(row..row + rows, &wanted, progress)?;
+        let bytes: usize = block.iter().flatten().map(String::len).sum();
+        if bytes > MAX_BLOCK_BYTES {
+            return Err(Error::Invalid(
+                "the cells hold too much text to move at once".into(),
+            ));
+        }
+        let (src, dst) = (row..row + rows, to_row..to_row + rows);
+        // The rows written, each once.
+        let (first, second) = if copy {
+            (dst.clone(), None)
+        } else if src.start <= dst.end && dst.start <= src.end {
+            (src.start.min(dst.start)..src.end.max(dst.end), None)
+        } else {
+            (src.clone(), Some(dst.clone()))
+        };
+        let mut plan = CellPlan::new(self);
+        for span in std::iter::once(first).chain(second) {
+            let changed = self.par_rows(span, progress, |r, id, _| {
+                let into = dst.contains(&r);
+                let mut cells = Vec::new();
+                if !copy && src.contains(&r) {
+                    for c in col..col + cols {
+                        if !(into && c >= to_col && c < to_col + cols) {
+                            cells.push((c, String::new()));
+                        }
+                    }
+                }
+                if into {
+                    let line = &block[(r - to_row) as usize];
+                    cells.extend((to_col..).zip(line.iter().cloned()));
+                }
+                Ok((!cells.is_empty()).then_some((id, cells)))
+            })?;
+            plan.cells += changed.iter().map(|c| c.1.len() as u64).sum::<u64>();
+            plan.changes.extend(changed);
+        }
+        Ok(plan)
     }
 
     // ---- fill ----

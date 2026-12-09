@@ -1437,6 +1437,19 @@ export class MockBackend implements Backend {
     if (mv) done.src = await this.change(src, { op: "delete_rows", at, count });
     return done;
   }
+  async xferCells(src: number, areas: DropArea[], hidden: number[], dst: number, spec: PasteSpec, mv: boolean): Promise<XferDone> {
+    this.calls.push(`xferCells:${mv ? "move" : "copy"}`);
+    this.xferGuard(src, dst);
+    const parts = await Promise.all(areas.map(async (a) => parseTsv(await this.copyCells(src, a.row, a.rows, a.col, a.cols, hidden))));
+    const side = areas.every((a) => a.row === areas[0]!.row && a.rows === areas[0]!.rows);
+    const rows = side && areas.length > 1 ? parts[0]!.map((_, i) => parts.flatMap((g) => g[i] ?? [])) : parts.flat();
+    const before = this.get(dst).info.rows;
+    const info = (await this.dataOp(dst, { op: "paste", spec, text: toTsv(rows) })).info!;
+    const report = { cols: Math.max(0, ...rows.map((r) => r.length)), rows: rows.length, added_rows: Math.max(0, info.rows - before), added_cols: 0, hidden_carried: 0, title_left_out: false, by_title: false, lengths_differ: false };
+    const done: XferDone = { report, dst: info, src: null, kept: null };
+    if (mv) done.src = await this.fillAreas(src, areas, "", hidden);
+    return done;
+  }
   /** The browser stand-in: a count of clipboard writes, as Windows keeps one (it never reads the clipboard, so a
    *  timing of Copy here costs what the real app's does). Writes from the page are counted as they happen; a test
    *  stands in for another program with `__ndeClipFromOutside()`. */
@@ -1880,21 +1893,18 @@ export class MockBackend implements Backend {
   }
 
   async fillCells(doc: number, row: number, rows: number, col: number, cols: number, value: string, skip: number[] = []) {
-    if (rows * cols > 100_000) throw err("too_large", "one change is limited to 100,000 cells");
     const hide = new Set(skip);
     const cells: [number, number, string][] = [];
     for (let r = row; r < row + rows; r++) for (let c = col; c < col + cols; c++) if (!hide.has(c)) cells.push([r, c, value]);
-    return this.setCells(doc, cells);
+    return this.writeCells(doc, cells);
   }
 
   async fillAreas(doc: number, areas: Rect[], value: string, skip: number[] = []) {
     const parts = disjoint(areas);
-    const n = parts.reduce((a, r) => a + r.rows * r.cols, 0);
-    if (n > 100_000) throw err("too_large", "one change is limited to 100,000 cells");
     const hide = new Set(skip);
     const cells: [number, number, string][] = [];
     for (const a of parts) for (let r = a.row; r < a.row + a.rows; r++) for (let c = a.col; c < a.col + a.cols; c++) if (!hide.has(c)) cells.push([r, c, value]);
-    return this.setCells(doc, cells);
+    return this.writeCells(doc, cells);
   }
 
   async hiddenBetween(doc: number, row: number, rows: number): Promise<number> {
@@ -1904,7 +1914,6 @@ export class MockBackend implements Backend {
 
   async moveCells(doc: number, row: number, rows: number, col: number, cols: number, toRow: number, toCol: number, copy: boolean) {
     const d = this.get(doc);
-    if (rows * cols * 2 > 100_000) throw err("too_large", "one change is limited to 100,000 cells");
     const fits = (r: number, c: number) => r >= 0 && c >= 0 && r + rows <= this.rowCount(d) && c + cols <= this.colCount(d);
     if (!fits(row, col) || !fits(toRow, toCol)) throw err("out_of_range", "row or column out of range");
     if (rows * cols === 0 || (row === toRow && col === toCol)) return this.refresh(d);
@@ -1912,7 +1921,7 @@ export class MockBackend implements Backend {
     const cells: [number, number, string][] = [];
     for (let r = row; r < row + rows; r++) for (let c = col; c < col + cols; c++) if (!copy && !inside(r, c)) cells.push([r, c, ""]);
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) cells.push([toRow + i, toCol + j, this.value(d, row + i, col + j)]);
-    return this.setCells(doc, cells);
+    return this.writeCells(doc, cells);
   }
 
   async copyCells(doc: number, row: number, rows: number, col: number, cols: number, skip: number[] = []) {
@@ -4642,6 +4651,14 @@ export class MockBackend implements Backend {
       }
       case "paste": {
         let g = parseTsv(op.text);
+        const w0 = Math.max(0, ...g.map((r) => r.length));
+        const times = (into: number | undefined, size: number) => (size && into && into >= size && into % size === 0 ? into / size : 1);
+        const across = times(op.spec.fill_cols, w0);
+        const down = times(op.spec.fill_rows, g.length);
+        if (across > 1 || down > 1) {
+          const block = g.map((x) => Array.from({ length: across }, () => Array.from({ length: w0 }, (_, i) => x[i] ?? "")).flat());
+          g = Array.from({ length: down }, () => block).flat();
+        }
         if (op.spec.transpose) {
           const w = Math.max(0, ...g.map((r) => r.length));
           g = Array.from({ length: w }, (_, c) => g.map((r) => r[c] ?? ""));
@@ -4671,7 +4688,7 @@ export class MockBackend implements Backend {
             cells.push([r, c, String(Math.round(out * 1e9) / 1e9)]);
           }),
         );
-        const info = cells.length ? await this.setCells(doc, cells) : this.refresh(d);
+        const info = cells.length ? this.writeCells(doc, cells) : this.refresh(d);
         return this.report(info, { cells: cells.length, skipped, hidden_rows: this.hiddenBetween_(d, op.spec.row, Math.min(op.spec.row + g.length, rows)) });
       }
       case "fill": {

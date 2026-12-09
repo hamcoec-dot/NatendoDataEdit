@@ -4,6 +4,7 @@
 //! source only after the target's step is in, and only if the source is as it was.
 
 use super::*;
+use crate::drops::Area;
 use natendo_engine::xfer::{Wider, XferReport};
 
 /// Cells the clipboard can hold for an insert (the same limit as Copy).
@@ -164,6 +165,115 @@ impl Docs {
         };
         if mv {
             self.take_out(src, revision, &mut done, |d| d.delete_rows(at, count));
+        }
+        Ok(done)
+    }
+
+    /// Blocks of `src`'s shown cells (lined up, packed as Copy packs them,
+    /// hidden columns left out) pasted into `dst` at `spec`'s cell: read under
+    /// the source's lock, written as one job and one undo step. Also the
+    /// source's revision as read. The caller has made the privacy checks.
+    pub fn paste_blocks(
+        &self,
+        src: u32,
+        areas: &[Area],
+        hidden: &[u32],
+        dst: u32,
+        spec: PasteSpec,
+    ) -> CmdResult<(OpReport, XferReport, u64)> {
+        let side = crate::drops::line_up(areas).map_err(|m| CmdError::new("invalid", m))?;
+        if areas.len() > MAX_AREAS {
+            return Err(CmdError::new("too_large", "too many selected blocks"));
+        }
+        let (rows, cols) = crate::drops::packed_size(areas, side);
+        let cells = rows.saturating_mul(cols);
+        block_guard(cells, 0)?;
+        let target = self.get(dst)?;
+        let job = target.start("Pasting")?;
+        let (grid, revision) = {
+            let s = self.get(src)?;
+            let d = s.read();
+            let mut grid: Vec<Vec<String>> = Vec::new();
+            for (i, a) in areas.iter().enumerate() {
+                let cols: Vec<u32> = (a.col..a.col.saturating_add(a.cols))
+                    .filter(|c| !hidden.contains(c))
+                    .collect();
+                let rows = a.row..a.row.saturating_add(a.rows);
+                let mut part = d.read_block(rows, &cols, &job.progress)?;
+                if side && i > 0 {
+                    for (line, more) in grid.iter_mut().zip(&mut part) {
+                        line.append(more);
+                    }
+                } else {
+                    grid.append(&mut part);
+                }
+            }
+            (grid, d.revision())
+        };
+        let width = grid.iter().map(Vec::len).max().unwrap_or(0);
+        if width == 0 {
+            return Err(CmdError::new("invalid", "nothing is selected"));
+        }
+        let text: usize = grid.iter().flatten().map(String::len).sum();
+        block_guard(cells, text as u64)?;
+        let mut report = XferReport {
+            rows: grid.len() as u64,
+            cols: width as u32,
+            ..Default::default()
+        };
+        let mut op = OpReport::default();
+        let mut before = 0;
+        let auto = (cells >= BIG_PASTE_CELLS as u64).then(|| "a big paste".to_string());
+        let info = self.recorded_auto(dst, Logged::LeftOut("a paste".into()), auto, || {
+            self.edit(dst, |d| {
+                let plan = d.plan_paste(&spec, grid, &job.progress)?;
+                op.cells = plan.cells;
+                op.hidden_rows = plan.hidden_rows;
+                check_width(d, u64::from(plan.widest()))?;
+                before = d.row_count();
+                d.apply_cells(plan)
+            })
+        })?;
+        drop(job);
+        self.inherit_private(dst, &[src], &[]);
+        report.added_rows = info.rows.saturating_sub(before);
+        op.info = Some(info);
+        Ok((op, report, revision))
+    }
+
+    /// Copy (or with `mv`, move) blocks of cells into `dst` (see
+    /// [`Docs::paste_blocks`]). A move clears them here afterwards.
+    pub fn xfer_cells(
+        &self,
+        src: u32,
+        areas: &[Area],
+        hidden: &[u32],
+        dst: u32,
+        spec: PasteSpec,
+        mv: bool,
+    ) -> CmdResult<XferDone> {
+        self.xfer_checks(src, dst)?;
+        let (op, report, revision) = self.paste_blocks(src, areas, hidden, dst, spec)?;
+        let mut done = XferDone {
+            report,
+            dst: op.info.expect("a paste gives the file's facts"),
+            src: None,
+            kept: None,
+        };
+        if mv {
+            let blocks: Vec<natendo_engine::areas::Area> = areas
+                .iter()
+                .map(|a| natendo_engine::areas::Area {
+                    row: a.row,
+                    rows: a.rows,
+                    col: a.col,
+                    cols: a.cols,
+                })
+                .collect();
+            self.take_out(src, revision, &mut done, |d| {
+                let plan = d.plan_fill_areas(&blocks, "", hidden, &Progress::new())?;
+                d.apply_cells(plan)
+            });
         }
         Ok(done)
     }
@@ -378,6 +488,94 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    fn block(row: u64, rows: u64, col: u32, cols: u32) -> Area {
+        Area {
+            row,
+            rows,
+            col,
+            cols,
+        }
+    }
+
+    fn at(row: u64, col: u32) -> PasteSpec {
+        PasteSpec {
+            row,
+            col,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cells_arrive_exactly_and_a_move_is_one_step_each_side() {
+        let docs = Docs::default();
+        let a = open(
+            &docs,
+            "odd.csv",
+            "a,b,c\r\n\"say \"\"hi\"\"\",\"t\tab\",x\r\n\"two\r\nlines\",,\"\"\"\"\r\n",
+        );
+        let b = open(&docs, "to.csv", "p,q\r\nold,old\r\n");
+        let before = cells(&docs, a);
+        let (ha, hb) = (
+            docs.info(a).unwrap().history_pos,
+            docs.info(b).unwrap().history_pos,
+        );
+        // Two blocks side by side.
+        let blocks = [block(1, 2, 0, 1), block(1, 2, 1, 2)];
+        let done = docs.xfer_cells(a, &blocks, &[], b, at(1, 0), true).unwrap();
+        assert!(done.kept.is_none());
+        assert_eq!((done.report.rows, done.report.cols), (2, 3));
+        assert_eq!(done.report.added_rows, 1);
+        assert_eq!(done.dst.history_pos, hb + 1, "one undo step");
+        assert_eq!(done.src.unwrap().history_pos, ha + 1, "one undo step");
+        {
+            let e = docs.get(b).unwrap();
+            let d = e.read();
+            let got: Vec<String> = (1..3)
+                .flat_map(|r| (0..3).map(move |c| (r, c)))
+                .map(|(r, c)| d.cell(r, c).unwrap_or_default())
+                .collect();
+            assert_eq!(got, ["say \"hi\"", "t\tab", "x", "two\r\nlines", "", "\""]);
+        }
+        assert_eq!(cells(&docs, a), ["a,b,c", ",,", ",,"]);
+        docs.undo(a).unwrap();
+        assert_eq!(cells(&docs, a), before);
+        // Private into not private is refused.
+        docs.get(a).unwrap().private.store(true, Ordering::SeqCst);
+        let e = docs
+            .xfer_cells(a, &blocks, &[], b, at(1, 0), false)
+            .unwrap_err();
+        assert_eq!(e.kind, "private");
+    }
+
+    /// 4,000,000 made-up cells copied, then moved, to another file.
+    #[test]
+    fn four_million_cells_go_to_another_file() {
+        let mut text = String::from("a,b,c,d,e,f,g,h,i,j\r\n");
+        for r in 0..400_000 {
+            text.push_str(&format!("T{r},P{r},{r},x,y,z,,q,w,e{r}\r\n"));
+        }
+        let docs = Docs::default();
+        let a = open(&docs, "big.csv", &text);
+        let b = open(&docs, "into.csv", &text);
+        let all = [block(1, 400_000, 0, 10)];
+        let value = |id: u32, r: u64, c: u32| docs.get(id).unwrap().read().cell(r, c).unwrap();
+        let t = std::time::Instant::now();
+        let done = docs.xfer_cells(a, &all, &[], b, at(1, 0), false).unwrap();
+        println!("4,000,000 cells copied to another file: {:?}", t.elapsed());
+        assert_eq!(done.report.rows * u64::from(done.report.cols), 4_000_000);
+        docs.undo(b).unwrap();
+        let t = std::time::Instant::now();
+        let done = docs.xfer_cells(a, &all, &[], b, at(1, 0), true).unwrap();
+        println!("4,000,000 cells moved to another file: {:?}", t.elapsed());
+        assert!(done.kept.is_none());
+        assert_eq!(value(b, 400_000, 9), "e399999");
+        assert_eq!(value(a, 400_000, 9), "");
+        let t = std::time::Instant::now();
+        docs.move_cells(b, 1, 400_000, 0, 5, 1, 5, false).unwrap();
+        println!("2,000,000 cells moved within a file: {:?}", t.elapsed());
+        assert_eq!(value(b, 400_000, 7), "399999");
     }
 
     #[test]

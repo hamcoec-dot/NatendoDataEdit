@@ -3432,6 +3432,20 @@ async fn insert_copied_cols(
 }
 
 #[tauri::command]
+async fn xfer_cells(
+    docs: DocsState<'_>,
+    src: u32,
+    areas: Vec<drops::Area>,
+    hidden: Vec<u32>,
+    dst: u32,
+    spec: natendo_engine::ops::PasteSpec,
+    mv: bool,
+) -> CmdResult<docs::xfer::XferDone> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.xfer_cells(src, &areas, &hidden, dst, spec, mv)).await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn xfer_rows(
     docs: DocsState<'_>,
@@ -3897,8 +3911,9 @@ async fn drop_paste(
     blocking(move || {
         let before = d.info(dst).map(|i| i.rows).unwrap_or(0);
         let (rows, width) = drops::packed_size(&source.areas, source.side_by_side);
-        let result = drops::read_packed(&d, &source)
-            .and_then(|text| d.data_op(dst, DataOp::Paste { spec, text }));
+        let result = d
+            .paste_blocks(source.doc, &source.areas, &source.hidden, dst, spec)
+            .map(|(report, ..)| report);
         drops.finish(
             id,
             match &result {
@@ -6068,6 +6083,7 @@ pub fn run() {
             fix_all,
             xfer_cols,
             xfer_rows,
+            xfer_cells,
             insert_copied_rows,
             clipboard_seq,
             insert_copied_cols,
@@ -6505,13 +6521,14 @@ mod drop_tests {
         };
         let id = drops.begin(src.clone(), std::time::Instant::now());
         let s = drops.take(id, n, std::time::Instant::now()).unwrap();
-        let text = drops::read_packed(&docs, &s).unwrap();
-        assert_eq!(text, "9001\tZed Made-up\r\n9002\tYa Made-up\r\n");
         let spec: natendo_engine::ops::PasteSpec = serde_json::from_str(
             r#"{"row":1,"col":0,"op":"none","skip_blanks":false,"transpose":false}"#,
         )
         .unwrap();
-        docs.data_op(n, DataOp::Paste { spec, text }).unwrap();
+        let (report, moved, _) = docs
+            .paste_blocks(s.doc, &s.areas, &s.hidden, n, spec)
+            .unwrap();
+        assert_eq!((report.cells, moved.rows, moved.cols), (4, 2, 2));
         drops.finish(
             id,
             drops::Outcome::Done {
@@ -6617,22 +6634,7 @@ mod drop_bench {
             docs.undo(d).unwrap();
             // Through the shell: read the source and paste, nothing sent.
             let t = std::time::Instant::now();
-            let src = drops::Source {
-                doc: s,
-                dst: d,
-                areas: vec![area],
-                side_by_side: true,
-                hidden: vec![],
-            };
-            let text = drops::read_packed(&docs, &src).unwrap();
-            docs.data_op(
-                d,
-                DataOp::Paste {
-                    spec: spec.clone(),
-                    text,
-                },
-            )
-            .unwrap();
+            docs.paste_blocks(s, &[area], &[], d, spec.clone()).unwrap();
             cross.push(t.elapsed().as_secs_f64() * 1000.0);
             docs.undo(d).unwrap();
         }

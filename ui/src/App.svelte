@@ -22,7 +22,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import { prefs, customFont, enterStep, ACCENTS, FONTS, type Theme } from "./lib/prefs.svelte";
   import { Registry, altOf, keyOf, keyOfLoose, watchAlt, type Command, type Menu, SELECTION_FREE } from "./lib/commands";
   import { parseTsv, toTsv } from "./lib/tsv";
-  import { lineUp, pack, type DropBlocks } from "./lib/drops";
+  import { lineUp, type DropBlocks } from "./lib/drops";
   import { colLetters, parseGoto } from "./lib/goto";
   import { cellCount, type Rect, cellCountAreas, colsOfAreas, disjoint, MAX_AREAS } from "./lib/selection";
   import { copyLook, MAX_LOOK_COLS, pasteLook, type CopiedLook } from "./lib/painter";
@@ -39,7 +39,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import SortDialog from "./lib/SortDialog.svelte";
   import FindPanel from "./lib/FindPanel.svelte";
   import { FIND_DEFAULTS, describeRule, ruleFor, withRule, type FindOptions } from "./lib/filters";
-  import type { Pattern, Rule, SortKey, SortSpec, DataOp, Dir, FillSpec, OpReport, TableOp, ChipInfo, Wider } from "./lib/backend";
+  import type { Pattern, Rule, SortKey, SortSpec, DataOp, Dir, FillSpec, OpReport, TableOp, ChipInfo, Wider, XferDone } from "./lib/backend";
   import OpDialog, { type OpKind } from "./lib/OpDialog.svelte";
   import FormView from "./lib/FormView.svelte";
   import SymbolPicker from "./lib/SymbolPicker.svelte";
@@ -154,6 +154,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import { cleanColour, copyName, namedView, rememberable, tabLabel, TAB_COLOURS } from "./lib/tabcolour";
 
   const DEFAULT_COL_WIDTH = 130;
+  /** Past this many cells a fill or move runs as an engine job (progress, Cancel); also the most Copy takes over several blocks. */
   const MAX_CELLS_PER_CHANGE = 100_000;
 
   let info = $state<AppInfo | null>(null);
@@ -520,6 +521,23 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       t.whatNext = null;
       t.wideNext = false;
     }
+  }
+
+  /** [`apply`] for a write the engine runs as a job when it is big: then with
+   *  progress and Cancel. False when cancelled or refused. */
+  async function jobApply(t: Tab, cells: number, label: string, f: (x: Tab) => Promise<DocInfo>): Promise<boolean> {
+    if (cells <= MAX_CELLS_PER_CHANGE) return apply(f, true, t);
+    let ran = true;
+    const ok = await apply(
+      async (x) => {
+        const info = await runJob(label, () => f(x), x.id);
+        ran = !!info;
+        return info ?? x.info;
+      },
+      true,
+      t,
+    );
+    return ok && ran;
   }
 
   function wholeRows(r: Rect, t: Tab): boolean {
@@ -2300,12 +2318,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function fillAreasValue(t: Tab, value: string, what: string): Promise<boolean> {
     const areas = t.areas;
     const n = cellCountAreas(areas);
-    if (n > MAX_CELLS_PER_CHANGE) {
-      say(`Filling several blocks works on up to ${MAX_CELLS_PER_CHANGE.toLocaleString()} cells at once. Select fewer cells, or use one block.`);
-      return false;
-    }
     t.whatNext = what;
-    const ok = await reg.withMulti(() => apply((x) => backend().fillAreas(x.id, areas, value, hiddenColsOf(x)), true, t));
+    const ok = await reg.withMulti(() => jobApply(t, n, value === "" ? "Clearing" : "Filling", (x) => backend().fillAreas(x.id, areas, value, hiddenColsOf(x))));
     if (ok) say(`${value === "" ? "Cleared" : "Filled"} ${plural(n, "cell")} in ${plural(areas.length, "block")}. Ctrl+Z undoes it.`);
     return ok;
   }
@@ -2806,14 +2820,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const shownCols = shownColsIn(t, r);
     const across = shownCols % width === 0 ? shownCols / width : 1;
     const down = r.rows % rows.length === 0 ? r.rows / rows.length : 1;
-    if ((across > 1 || down > 1) && (rows.length > 1 || width > 1) && cellCount(r) <= MAX_CELLS_PER_CHANGE) {
-      const line = (x: string[]): string[] => Array.from({ length: width }, (_, i) => x[i] ?? "");
-      const block = rows.map((x) => Array.from({ length: across }, () => line(x)).flat());
-      rows = Array.from({ length: down }, () => block).flat();
-      width *= across;
-      text = toTsv(rows);
-    }
-    if (rows.length === 1 && width === 1 && cellCount(r) > 1) {
+    // (The engine does the repeating: the text goes to it once.)
+    const repeats = (across > 1 || down > 1) && (rows.length > 1 || width > 1);
+    const height = repeats ? rows.length * down : rows.length;
+    if (repeats) width *= across;
+    if (height === 1 && width === 1 && cellCount(r) > 1) {
       t.keepCopied = keepOutline;
       await commitCell(r.row, r.col, rows[0]![0] ?? "", true, "pasting").finally(() => (t.keepCopied = false));
       if (afterPaste) say(afterPaste);
@@ -2822,7 +2833,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
     // The engine parses the text again and writes it as one undo step,
     // adding rows past the end if needed (asked first while rows are hidden).
-    const fit = await askOverflow(t, r.row, rows.length);
+    const fit = await askOverflow(t, r.row, height);
     if (!fit) {
       afterPaste = null;
       say("Nothing was pasted.");
@@ -2831,19 +2842,19 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const rowsBefore = t.info.rows;
     const skip_cols = own && r.col === own.rect.col ? leftOutCols(own) : undefined;
     t.keepCopied = keepOutline;
-    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols }, text }, "Pasting").finally(() => (t.keepCopied = false));
+    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols, ...(repeats ? { fill_rows: r.rows, fill_cols: shownCols } : {}) }, text }, "Pasting").finally(() => (t.keepCopied = false));
     if (done) {
-      const shown = Math.min(rows.length, rowsBefore - r.row);
-      const added = fit === "add" ? rows.length - shown : 0;
+      const shown = Math.min(height, rowsBefore - r.row);
+      const added = fit === "add" ? height - shown : 0;
       if (fit === "add" && added > 0) {
         // The new rows at the end, selected so they are never lost from view.
         const last = t.info.rows - 1;
         grid?.select({ row: last - added + 1, col: r.col }, { row: last, col: r.col + width - 1 });
         say(`Pasted ${plural(shown, "row")} into the shown rows and added ${plural(added, "new row")} at the end of the file.${hiddenNote(done)} Ctrl+Z undoes it.`);
       } else {
-        grid?.select({ row: r.row, col: r.col }, { row: r.row + Math.min(rows.length, Math.max(1, shown)) - 1, col: r.col + width - 1 });
-        if (fit === "stop") say(`Pasted ${plural(shown, "row")}; the last ${plural(rows.length - shown, "row")} of what you copied ${rows.length - shown === 1 ? "was" : "were"} left out.${hiddenNote(done)} Ctrl+Z undoes it.`);
-        else if (rowsHidden(t) && (done.hidden_rows ?? 0) > 0) say(`Pasted ${plural(rows.length, "row")} into the shown rows only.${hiddenNote(done)} Ctrl+Z undoes it.`);
+        grid?.select({ row: r.row, col: r.col }, { row: r.row + Math.min(height, Math.max(1, shown)) - 1, col: r.col + width - 1 });
+        if (fit === "stop") say(`Pasted ${plural(shown, "row")}; the last ${plural(height - shown, "row")} of what you copied ${height - shown === 1 ? "was" : "were"} left out.${hiddenNote(done)} Ctrl+Z undoes it.`);
+        else if (rowsHidden(t) && (done.hidden_rows ?? 0) > 0) say(`Pasted ${plural(height, "row")} into the shown rows only.${hiddenNote(done)} Ctrl+Z undoes it.`);
       }
       t.noteStepSel(t.sel);
       if (own && skip_cols?.length) {
@@ -2858,7 +2869,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     afterPaste = null;
     // One line that went into one cell but holds the file's delimiter (or
     // commas): offer to split it across columns (as one more undo step).
-    if (done && rows.length === 1 && width === 1) void offerSplit(t, r.row, r.col, text.replace(/\r?\n$/, ""));
+    if (done && height === 1 && width === 1) void offerSplit(t, r.row, r.col, text.replace(/\r?\n$/, ""));
   }
 
   /** After a one-cell paste of a delimited line: a "Split into columns"
@@ -3082,7 +3093,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       t.whatNext = label.toLowerCase();
       t.wideNext = true;
       const before = CHIP_OPS.has(op.op) && t.info.has_filter ? await backend().filterChips(t.id).catch(() => null) : null;
-      const rep = await runJob(label, () => (call ? call(op) : backend().dataOp(t.id, op)));
+      const rep = await runJob(label, () => (call ? call(op) : backend().dataOp(t.id, op)), t.id);
       if (!rep) return null;
       hiddenAfter = about;
       if (rep.info) {
@@ -4708,16 +4719,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function dragCells(from: Rect, row: number, col: number, copy: boolean): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
-    if (cellCount(from) * (copy ? 1 : 2) > MAX_CELLS_PER_CHANGE) {
-      say(
-        copy
-          ? `Ctrl+drag copies up to ${MAX_CELLS_PER_CHANGE.toLocaleString()} cells at once. For more, use Copy (Ctrl+C) and Paste (Ctrl+V).`
-          : `Moving cells works on up to ${(MAX_CELLS_PER_CHANGE / 2).toLocaleString()} at once. Whole rows and columns have no such limit.`,
-      );
-      return;
-    }
     t.whatNext = copy ? "copying cells" : "moving cells";
-    if (await apply((x) => backend().moveCells(x.id, from.row, from.rows, from.col, from.cols, row, col, copy))) {
+    if (await jobApply(t, cellCount(from) * (copy ? 1 : 2), copy ? "Copying cells" : "Moving cells", (x) => backend().moveCells(x.id, from.row, from.rows, from.col, from.cols, row, col, copy))) {
       grid?.select({ row, col }, { row: row + from.rows - 1, col: col + from.cols - 1 });
       t.noteStepSel(t.sel);
       const n = cellCount(from);
@@ -5173,15 +5176,21 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** The paste half of Paste, into any tab at a place: asks about rows
    *  that do not fit while rows are hidden, writes one undo step, and says
    *  how many rows were added. null: nothing was written. */
-  async function pasteInto(dst: Tab, text: string, row: number, col: number): Promise<{ rows: number; width: number; added: number } | null> {
-    const rows = parseTsv(text);
-    if (rows.length === 0) return null;
-    const fit = await askOverflow(dst, row, rows.length, dst.info.name);
+  /** The engine reads the blocks and pastes them at `dst`'s cell (and, for a
+   *  move, clears them): the cells never pass through here. Asked first when
+   *  they are taller than the rows shown from there. */
+  async function sendCells(src: Tab, b: DropBlocks, dst: Tab, move: boolean): Promise<XferDone | null> {
+    const at = dst.cell;
+    const height = b.side ? b.areas[0]!.rows : b.areas.reduce((n, a) => n + a.rows, 0);
+    const fit = await askOverflow(dst, at.row, height, dst.info.name);
     if (!fit) return null;
-    const before = dst.info.rows;
-    const done = await runOp({ op: "paste", spec: { row, col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop" }, text }, "Pasting", dst);
-    if (!done) return null;
-    return { rows: rows.length, width: widest(rows), added: Math.max(0, dst.info.rows - before) };
+    const spec = { row: at.row, col: at.col, op: "none" as const, skip_blanks: false, transpose: false, stop_at_end: fit === "stop" };
+    let done: XferDone | null = null;
+    const rep = await runOp({ op: "paste", spec, text: "" }, "Pasting", dst, async (op) => {
+      done = await backend().xferCells(src.id, b.areas, hiddenColsOf(src), dst.id, (op as { spec: typeof spec }).spec, move);
+      return { info: done.dst } as OpReport;
+    });
+    return rep ? done : null;
   }
 
   /** What a source tab looked like when its cells were copied: a change
@@ -5199,18 +5208,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   /** Checks the source side of a drop can make alone; false: said why. */
-  function dropSourceOk(src: Tab, b: DropBlocks, move: boolean): boolean {
+  function dropSourceOk(src: Tab, b: DropBlocks): boolean {
     if (!src.info.indexed || src.busy) {
       say("Please wait until both files have been read, then try again.");
-      return false;
-    }
-    const n = cellCountAreas(b.areas);
-    if (n * (move ? 2 : 1) > MAX_CELLS_PER_CHANGE) {
-      say(
-        move
-          ? `Moving cells to another file works on up to ${(MAX_CELLS_PER_CHANGE / 2).toLocaleString()} at once. Use Copy and Paste for more.`
-          : `Dropping cells on a tab copies up to ${MAX_CELLS_PER_CHANGE.toLocaleString()} cells at once. For more, use Copy (Ctrl+C) and Paste (Ctrl+V).`,
-      );
       return false;
     }
     if (b.areas.some((r) => src.columns.hiddenIn(r.col, r.col + r.cols))) {
@@ -5251,7 +5251,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function dropCellsOnTab(src: Tab, b: DropBlocks, dst: Tab, move: boolean): Promise<void> {
     if (dst === src) return;
     if (!move && blankNew(dst)) return copyToNewFile(src, b, dst);
-    if (!dropSourceOk(src, b, move)) return;
+    if (!dropSourceOk(src, b)) return;
     if (!dst.info.indexed || dst.busy) {
       say("Please wait until both files have been read, then try again.");
       return;
@@ -5264,31 +5264,25 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       say(`${src.info.name} is private (or from an encrypted file), so its cells are not copied into ${dst.info.name}, which is not. Make ${dst.info.name} private first, or copy them by hand.`);
       return;
     }
-    const key = sourceKey(src);
-    let text: string;
-    try {
-      const parts = await Promise.all(b.areas.map(async (a) => parseTsv(await backend().copyCells(src.id, a.row, a.rows, a.col, a.cols, hiddenColsOf(src)))));
-      text = toTsv(pack(parts, b.side));
-    } catch (e) {
-      say(errorText(e));
-      return;
-    }
-    const at = dst.cell;
-    const put = await reg.withMulti(() => pasteInto(dst, text, at.row, at.col));
-    if (!put) {
+    const done = await reg.withMulti(() => sendCells(src, b, dst, move));
+    if (!done) {
       say(`Nothing was copied to ${dst.info.name}.`);
       return;
     }
     // The cells actually sent (rows and columns of what was copied: hidden rows are not in it), not the size of the selection.
-    const written = put.rows * put.width;
-    const added = put.added > 0 ? `, added ${plural(put.added, "row")}` : "";
+    const written = done.report.rows * done.report.cols;
+    const added = done.report.added_rows > 0 ? `, added ${plural(done.report.added_rows, "row")}` : "";
+    if (done.src) {
+      src.update(done.src, true);
+      noteProtected(done.src);
+    }
     const goTo = () => {
       const i = tabs.indexOf(dst);
       if (i >= 0) active = i;
     };
     messageAction = null;
     if (!move) say(`Copied ${plural(written, "cell")} to ${dst.info.name}${added}. Undo there with Ctrl+Z.`);
-    else say(movedWords(await clearDropped(src, b, key), written, dst.info.name, src, added));
+    else say(movedWords(done.src ? "cleared" : done.kept?.includes("changed meanwhile") ? "changed" : "failed", written, dst.info.name, src, added));
     messageAction = { label: `Go to ${dst.info.name}`, run: goTo };
   }
 
@@ -5297,7 +5291,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
    *  itself when that window takes the drop; what is said here is what the
    *  shell says happened. A move clears here only after that, all or none. */
   async function dropOnOtherWindow(src: Tab, b: DropBlocks, dstDoc: number, dstName: string, move: boolean): Promise<void> {
-    if (!dropSourceOk(src, b, move)) return;
+    if (!dropSourceOk(src, b)) return;
     const key = sourceKey(src);
     let id: number;
     try {
