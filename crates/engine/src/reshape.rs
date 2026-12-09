@@ -195,6 +195,9 @@ pub struct RowPlan {
     pub(crate) insert_col: Option<u32>,
     /// With `view`: the filter chip it makes (C8).
     pub chip: crate::chips::ChipMaking,
+    /// Turn the filter off and unhide every row in the same undo step (the
+    /// rows they left out are being removed).
+    pub(crate) show_all: bool,
 }
 
 /// Most cells left blank by the fill's stops that are listed for marking.
@@ -228,6 +231,7 @@ impl RowPlan {
             marks: Vec::new(),
             insert_col: None,
             chip: Default::default(),
+            show_all: false,
         }
     }
 
@@ -1086,6 +1090,7 @@ impl Document {
             col_insert: ins,
             states,
             order,
+            show_all: plan.show_all,
             ..Default::default()
         });
         Ok(())

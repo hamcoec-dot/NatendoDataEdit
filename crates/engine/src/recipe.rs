@@ -216,7 +216,13 @@ pub enum RecipeOp {
     Breaks {
         spec: Breaks,
     },
+    /// Older recipes: only the rows hidden by hand.
     DeleteHidden,
+    /// Every row not shown (filtered out or hidden); the title row stays
+    /// with `keep_first`.
+    DeleteNotShown {
+        keep_first: bool,
+    },
     MapValues {
         spec: MapValues,
     },
@@ -401,7 +407,8 @@ impl RecipeOp {
             RecipeOp::CountRepeats { .. } => "Count repeats".into(),
             RecipeOp::BlankRepeats { .. } => "Blank out repeats".into(),
             RecipeOp::Breaks { .. } => "Add breaks between groups".into(),
-            RecipeOp::DeleteHidden => "Delete hidden rows".into(),
+            RecipeOp::DeleteHidden => "Delete hand-hidden rows (older recipe)".into(),
+            RecipeOp::DeleteNotShown { .. } => "Delete hidden rows".into(),
             RecipeOp::JoinFields {
                 fields, unticked, ..
             } => {
@@ -922,6 +929,10 @@ impl Document {
             }
             RecipeOp::DeleteHidden => {
                 let p = self.plan_delete_hidden()?;
+                self.apply_rows(p)
+            }
+            RecipeOp::DeleteNotShown { keep_first } => {
+                let p = self.plan_delete_not_shown(*keep_first)?;
                 self.apply_rows(p)
             }
             RecipeOp::SetAside { head, foot } => {

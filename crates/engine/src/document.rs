@@ -332,6 +332,8 @@ pub(crate) struct Step {
     pub order: Option<Vec<u32>>,
     /// New rows put at the end of the document (after everything above).
     pub append: Vec<(u32, Option<Edit>)>,
+    /// Turn the filter off and unhide every row, in the same step.
+    pub show_all: bool,
 }
 
 /// Most columns a column operation can handle (the column map stores one
@@ -2615,6 +2617,10 @@ impl Document {
                 at,
                 rows: step.append,
             });
+        }
+        if step.show_all {
+            ops.push(Op::SetHidden(None));
+            ops.push(Op::SetFilter(None));
         }
         match ops.len() {
             0 => {}

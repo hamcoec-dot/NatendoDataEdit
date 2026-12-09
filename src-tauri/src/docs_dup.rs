@@ -10,6 +10,22 @@ use super::*;
 /// Memory left free after the copy, so the rest of the app keeps working.
 const KEEP_FREE: u64 = 256 << 20;
 
+/// Refuse a copy of `need` bytes that would not leave [`KEEP_FREE`] of
+/// `free` (`None`: not known, so let the copy try).
+fn room_for(need: u64, free: Option<u64>) -> CmdResult<()> {
+    match free {
+        Some(free) if need.saturating_add(KEEP_FREE) > free => Err(CmdError::new(
+            "too_large",
+            format!(
+                "a copy needs about {} MB of memory and {} MB are free: close other files or programs first",
+                need.div_ceil(1 << 20),
+                free >> 20
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
 impl Docs {
     /// Copy tab `id` into a new tab called `title`. Runs as a job on `id`
     /// (its Cancel stops it, and nothing is kept).
@@ -31,21 +47,56 @@ impl Docs {
             if !d.is_indexed() {
                 return Err(Error::StillLoading.into());
             }
-            let need = d.duplicate_bytes();
-            if let Some(free) = natendo_engine::sysmem::available_bytes() {
-                if need.saturating_add(KEEP_FREE) > free {
-                    return Err(CmdError::new(
-                        "too_large",
-                        format!(
-                            "a copy needs about {} MB of memory and {} MB are free: close other files or programs first",
-                            need.div_ceil(1 << 20),
-                            free >> 20
-                        ),
-                    ));
-                }
-            }
+            room_for(d.duplicate_bytes(), natendo_engine::sysmem::available_bytes())?;
             d.duplicate(&job.progress)?
         };
+        let nid = self.add_copy(entry, id, copy)?.id;
+        self.set_title_of(nid, title);
+        self.info(nid)
+    }
+
+    /// A new, unsaved tab holding the shown rows `rows` (each a first row and
+    /// a count) and the columns `cols` of tab `id`, with the title row first
+    /// when `header`. No cell limit: only memory. Runs as a job on `id`.
+    /// Private, and offering encryption, as for a duplicate.
+    pub fn copy_selection(
+        &self,
+        id: u32,
+        rows: &[(u64, u64)],
+        cols: &[u32],
+        header: bool,
+    ) -> CmdResult<DocInfo> {
+        let entry = self.get(id)?;
+        if entry.peeking.load(Ordering::Relaxed) {
+            return Err(CmdError::new(
+                "peeking",
+                "this tab is showing an earlier step: go back to now first, then copy from it",
+            ));
+        }
+        if rows.len() > MAX_AREAS {
+            return Err(CmdError::new("too_large", "too many blocks at once"));
+        }
+        let ranges: Vec<std::ops::Range<u64>> = rows
+            .iter()
+            .map(|&(at, n)| at..at.saturating_add(n))
+            .collect();
+        let copy = {
+            let job = entry.start("Copying to a new file")?;
+            let d = entry.read();
+            if !d.is_indexed() {
+                return Err(Error::StillLoading.into());
+            }
+            room_for(
+                d.copy_shown_bytes(&ranges, cols)?,
+                natendo_engine::sysmem::available_bytes(),
+            )?;
+            d.copy_shown(&ranges, cols, header, &job.progress)?
+        };
+        self.add_copy(entry, id, copy)
+    }
+
+    /// List an unsaved copy made from tab `id`, private when `id` is.
+    fn add_copy(&self, entry: Arc<Entry>, id: u32, copy: Document) -> CmdResult<DocInfo> {
         let private = entry.private.load(Ordering::SeqCst);
         let encrypted = entry
             .encrypted_from
@@ -57,7 +108,6 @@ impl Docs {
         // Private from the moment it is listed (nothing, not a recovery copy or another window, sees it otherwise).
         let (nid, _) = self.insert_with(copy, false, private || encrypted, encrypted)?;
         self.inherit_private(nid, &[id], &[]);
-        self.set_title_of(nid, title);
         crate::recovery::forget(nid);
         self.info(nid)
     }
@@ -210,4 +260,40 @@ mod tests {
         let _job = e.start("Something else").unwrap();
         assert_eq!(docs.duplicate(id, "x").unwrap_err().kind, "busy");
     }
+
+    #[test]
+    fn a_selection_copy_is_a_new_unsaved_tab_and_keeps_private() {
+        let docs = Docs::default();
+        let p = dir().join("v.csv");
+        std::fs::write(&p, "id,city
+1,Ames
+2,Bly
+").unwrap();
+        let id = open(&docs, &p);
+        let c = docs.copy_selection(id, &[(1, 2)], &[1], true).unwrap();
+        assert_ne!(c.id, id);
+        assert!(c.modified && c.path.is_none());
+        assert_eq!((c.rows, c.cols), (3, 1));
+        assert!(!docs.is_private(c.id).unwrap());
+        docs.get(id).unwrap().private.store(true, Ordering::SeqCst);
+        let c = docs.copy_selection(id, &[(1, 1)], &[0, 1], true).unwrap();
+        assert!(docs.is_private(c.id).unwrap());
+        assert!(!docs.encrypted_copy(c.id).unwrap());
+        docs.get(id)
+            .unwrap()
+            .encrypted_copy
+            .store(true, Ordering::SeqCst);
+        let c = docs.copy_selection(id, &[(1, 1)], &[0], false).unwrap();
+        assert!(docs.is_private(c.id).unwrap());
+        assert!(docs.encrypted_copy(c.id).unwrap());
+    }
+
+    #[test]
+    fn a_copy_with_no_room_is_refused() {
+        assert!(room_for(10, Some(KEEP_FREE + 10)).is_ok());
+        assert!(room_for(10, None).is_ok());
+        let e = room_for(11, Some(KEEP_FREE + 10)).unwrap_err();
+        assert_eq!(e.kind, "too_large");
+    }
+
 }

@@ -71,6 +71,8 @@ const USAGE: &str = "usage: natendo-cli --version
        natendo-cli drift <in> --contract <file.ndcontract> [--no-header] [--sheet N] [--json]   (exit 1: something drifted)
        natendo-cli run <recipe.json> <in> -o <out> [--set <question>=<answer> ...] [--to <format>] [--force] [--dry-run] [--no-header] [--overwrite]
            [--receipt [--receipt-paths] [--receipt-full-steps]]   (also on convert)
+           (\"Delete hidden rows\" steps remove filtered-out and hidden rows; an older recipe's
+            \"Delete hand-hidden rows\" step removes only rows hidden by hand)
        natendo-cli receipt verify <receipt> [--input <file>]... [--output <file>]... [--chain] [--json]
        natendo-cli headers <in> [--json]
        natendo-cli select <in> -o <out> --columns <a,b,...>

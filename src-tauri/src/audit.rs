@@ -54,6 +54,7 @@ fn name_of(op: &DataOp) -> &'static str {
         DataOp::BlankRepeats { .. } => "blank_repeats",
         DataOp::Breaks { .. } => "breaks",
         DataOp::DeleteHidden => "delete_hidden",
+        DataOp::DeleteNotShown { .. } => "delete_not_shown",
         DataOp::MapValues { .. } => "map_values",
         DataOp::GroupCalc { .. } => "group_calc",
         DataOp::Arrange { .. } => "arrange",
@@ -577,6 +578,7 @@ fn data_ops() -> Vec<DataOp> {
                 ..Default::default()
             },
         },
+        DataOp::DeleteNotShown { keep_first: true },
     ]
 }
 
@@ -776,6 +778,7 @@ fn what_each_writing_operation_does_to_hidden_rows() {
         ("explode_columns#30", "filled in a new column"),
         // Says what it does: it deletes the hidden rows.
         ("delete_hidden#18", "removed"),
+        ("delete_not_shown#32", "removed"),
         // Sorts move hidden rows among all the rows.
         ("sort_problems#25", "moved"),
         ("sort", "moved"),

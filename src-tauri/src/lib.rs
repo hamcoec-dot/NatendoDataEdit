@@ -2274,6 +2274,19 @@ async fn duplicate_doc(docs: DocsState<'_>, doc: u32, title: String) -> CmdResul
     blocking(move || docs.duplicate(doc, &title)).await
 }
 
+/// The selected shown rows and columns of tab `doc` in a new, unsaved tab.
+#[tauri::command]
+async fn copy_selection_doc(
+    docs: DocsState<'_>,
+    doc: u32,
+    rows: Vec<(u64, u64)>,
+    cols: Vec<u32>,
+    header: bool,
+) -> CmdResult<DocInfo> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.copy_selection(doc, &rows, &cols, header)).await
+}
+
 /// Whether tab `doc` is a Duplicate of a tab from an encrypted file.
 #[tauri::command]
 fn encrypted_copy(docs: DocsState<'_>, doc: u32) -> CmdResult<bool> {
@@ -6253,6 +6266,7 @@ pub fn run() {
             street_lookup,
             encrypted_origin,
             duplicate_doc,
+            copy_selection_doc,
             encrypted_copy,
             sqlite_pick,
             sqlite_open,

@@ -1522,6 +1522,18 @@ export class MockBackend implements Backend {
     if (this.encryptedFrom.has(doc) || this.encryptedCopies.has(doc)) this.encryptedCopies.add(info.id);
     return info;
   }
+  async copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean): Promise<DocInfo> {
+    this.calls.push("copySelectionDoc");
+    const d = this.get(doc);
+    const take = (r: number) => cols.map((c) => this.value(d, r, c));
+    const out: string[][] = [];
+    const title = header ? cols.map((c) => this.valueAt(d, 0, c)) : null;
+    if (title) out.push(title);
+    for (const [at, n] of rows) for (let r = at; r < Math.min(at + n, this.rowCount(d)); r++) if (!header || this.pos(d, r) !== 0) out.push(take(r));
+    const info = this.fromRows("Untitled", out);
+    if (this.encryptedFrom.has(doc) || this.encryptedCopies.has(doc)) this.encryptedCopies.add(info.id);
+    return info;
+  }
   async encryptedCopy(doc: number): Promise<boolean> {
     return this.encryptedCopies.has(doc);
   }
@@ -4340,6 +4352,7 @@ export class MockBackend implements Backend {
       case "blank_repeats":
       case "breaks":
       case "delete_hidden":
+      case "delete_not_shown":
       case "arrange":
         throw err("invalid", "the browser preview does not do this; the desktop app does");
       case "map_values": {

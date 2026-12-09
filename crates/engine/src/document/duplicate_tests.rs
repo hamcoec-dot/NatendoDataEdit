@@ -180,3 +180,50 @@ proptest! {
         prop_assert_eq!(all(&copy), copied);
     }
 }
+
+#[test]
+fn a_copy_of_a_selection_takes_shown_rows_chosen_columns_and_titles() {
+    let mut d = doc("id,name,note\r\n1,ann,x\r\n2,bob,y\r\n3,\"c,\"\"d\"\"\",\"two\r\nlines\"\r\n4,dee,\r\n");
+    d.hide_rows(2, 1).unwrap();
+    // Rows 1..4 of what shows (the title row is outside the selection).
+    let c = d
+        .copy_shown(&[1..4], &[1, 2], true, &Progress::new())
+        .unwrap();
+    assert_eq!(
+        all(&c),
+        [
+            vec!["name", "note"],
+            vec!["ann", "x"],
+            vec!["c,\"d\"", "two\r\nlines"],
+            vec!["dee", ""],
+        ]
+    );
+    assert!(c.is_modified());
+    assert!(c.path().is_none());
+    assert_eq!(c.history_pos(), 0);
+    // The title row is not copied twice, and without titles nothing is added.
+    let c = d.copy_shown(&[0..2], &[0], true, &Progress::new()).unwrap();
+    assert_eq!(all(&c), [["id"], ["1"]]);
+    let c = d
+        .copy_shown(&[1..2], &[0], false, &Progress::new())
+        .unwrap();
+    assert_eq!(all(&c), [["1"]]);
+    assert!(d.copy_shown_bytes(&[0..4], &[0, 1, 2]).unwrap() > 40);
+}
+
+#[test]
+fn a_copy_of_a_selection_has_no_cell_limit_and_can_be_cancelled() {
+    let text: String = (0..300_000).map(|i| format!("{i},a,b,c\n")).collect();
+    let d = doc(&text);
+    let c = d
+        .copy_shown(&[0..300_000], &[0, 1, 2, 3], false, &Progress::new())
+        .unwrap();
+    assert_eq!(c.total_rows(), 300_000);
+    assert_eq!(c.col_count(), 4);
+    let p = Progress::new();
+    p.cancel.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        d.copy_shown(&[0..300_000], &[0], false, &p),
+        Err(Error::Cancelled)
+    ));
+}

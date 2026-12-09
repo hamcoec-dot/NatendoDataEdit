@@ -1182,6 +1182,21 @@ impl Document {
 
     // ---- hidden rows ----
 
+    /// Plan deleting every row not shown (left out by a filter, or hidden by
+    /// hand), then showing what is left with no filter on, as one undo step.
+    /// With `keep_first` the title row always stays.
+    pub fn plan_delete_not_shown(&self, keep_first: bool) -> Result<RowPlan, Error> {
+        let mut plan = self.plan_keep_shown()?;
+        if keep_first {
+            if let Some(title) = self.id_of_pos(0) {
+                plan.remove.retain(|&id| id != title);
+                plan.rows = plan.remove.len() as u64;
+            }
+        }
+        plan.show_all = !plan.remove.is_empty();
+        Ok(plan)
+    }
+
     /// Plan deleting every row the user hid (rows a filter leaves out stay).
     pub fn plan_delete_hidden(&self) -> Result<RowPlan, Error> {
         self.ready_for_bulk()?;
@@ -3058,6 +3073,48 @@ mod tests {
         d.undo();
         assert_eq!(d.col_count(), 4);
         assert!(d.plan_delete_cols(&[0, 1, 2, 3]).is_err());
+    }
+
+    #[test]
+    fn delete_not_shown_takes_filtered_and_hidden_rows() {
+        use crate::filter::{ColumnFilter, FilterSpec, Rule};
+        let mut d = doc("name\r\nkeep1\r\ndrop\r\nkeep2\r\nkeep3\r\n");
+        // A filter that would leave out the title row too (keep_first off).
+        d.set_filter(&FilterSpec {
+            columns: vec![ColumnFilter::new(
+                0,
+                Rule::Values {
+                    values: vec!["keep1".into(), "keep2".into(), "keep3".into()],
+                    blanks: false,
+                },
+            )],
+            ..Default::default()
+        })
+        .unwrap();
+        d.hide_rows(2, 1).unwrap();
+        assert_eq!(col(&d, 0), ["keep1", "keep2"]);
+        let plan = d.plan_delete_not_shown(true).unwrap();
+        assert_eq!(plan.rows, 2);
+        d.apply_rows(plan).unwrap();
+        assert_eq!(col(&d, 0), ["name", "keep1", "keep2"]);
+        assert!(!d.is_filtered());
+        assert_eq!(d.total_rows(), 3);
+        // One undo step brings back the rows, the filter and the hidden row.
+        d.undo();
+        assert_eq!(d.total_rows(), 5);
+        assert!(d.has_filter());
+        assert_eq!(d.hidden_rows(), 1);
+        assert_eq!(col(&d, 0), ["keep1", "keep2"]);
+        d.redo();
+        assert_eq!(col(&d, 0), ["name", "keep1", "keep2"]);
+        assert!(!d.is_filtered());
+        // Nothing hidden: nothing to do, and no undo step.
+        let at = d.history_pos();
+        let plan = d.plan_delete_not_shown(true).unwrap();
+        assert_eq!(plan.rows, 0);
+        assert!(plan.is_empty());
+        d.apply_rows(plan).unwrap();
+        assert_eq!(d.history_pos(), at);
     }
 
     #[test]

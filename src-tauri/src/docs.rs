@@ -917,6 +917,9 @@ pub enum DataOp {
     },
     /// Delete the rows the user hid.
     DeleteHidden,
+    DeleteNotShown {
+        keep_first: bool,
+    },
     /// Replace whole cells by a list of old → new values (the value
     /// editor), the list given or read from two columns of another tab.
     MapValues {
@@ -1288,7 +1291,7 @@ fn auto_label_op(op: &RecipeOp) -> Option<&'static str> {
         RecipeOp::ExplodeRows { .. } => Some("Unnest to rows"),
         RecipeOp::MergeRows { .. } => Some("Merge rows"),
         RecipeOp::Clean { .. } | RecipeOp::CleanMatrix { .. } => Some("Clean-up"),
-        RecipeOp::DeleteHidden => Some("Delete hidden rows"),
+        RecipeOp::DeleteHidden | RecipeOp::DeleteNotShown { .. } => Some("Delete hidden rows"),
         RecipeOp::JoinFields { .. } => Some("Fix all like this"),
         RecipeOp::MapValues { .. } => Some("Change values from a list"),
         // Cheap to undo, or they change only the view: no checkpoint (and no crowding of the 20).
@@ -1482,6 +1485,9 @@ fn recipe_step(op: &DataOp) -> Logged {
         DataOp::BlankRepeats { spec } => RecipeOp::BlankRepeats { spec: spec.clone() },
         DataOp::Breaks { spec } => RecipeOp::Breaks { spec: spec.clone() },
         DataOp::DeleteHidden => RecipeOp::DeleteHidden,
+        DataOp::DeleteNotShown { keep_first } => RecipeOp::DeleteNotShown {
+            keep_first: *keep_first,
+        },
         DataOp::MapValues { spec, from: None } => RecipeOp::MapValues { spec: spec.clone() },
         DataOp::MapValues { .. } => {
             return Logged::LeftOut("changing values from a list in another tab".into())
@@ -1605,6 +1611,7 @@ fn recipe_data_op(s: RecipeOp, now: f64) -> DataOp {
         RecipeOp::BlankRepeats { spec } => DataOp::BlankRepeats { spec },
         RecipeOp::Breaks { spec } => DataOp::Breaks { spec },
         RecipeOp::DeleteHidden => DataOp::DeleteHidden,
+        RecipeOp::DeleteNotShown { keep_first } => DataOp::DeleteNotShown { keep_first },
         RecipeOp::MapValues { spec } => DataOp::MapValues { spec, from: None },
         RecipeOp::GroupCalc { spec } => DataOp::GroupCalc { spec },
         RecipeOp::Arrange { spec } => DataOp::Arrange { spec },
@@ -7276,7 +7283,7 @@ impl Docs {
             DataOp::FillBlanks { .. } => "Filling blanks",
             DataOp::CountRepeats { .. } | DataOp::BlankRepeats { .. } => "Looking for repeats",
             DataOp::Breaks { .. } => "Adding breaks",
-            DataOp::DeleteHidden => "Deleting hidden rows",
+            DataOp::DeleteHidden | DataOp::DeleteNotShown { .. } => "Deleting hidden rows",
             DataOp::MapValues { .. } => "Changing values",
             DataOp::GroupCalc { .. } => "Working out group figures",
             DataOp::Arrange { .. } => "Arranging columns",
@@ -7585,6 +7592,9 @@ impl Docs {
                 DataOp::BlankRepeats { spec } => Planned::Rows(d.plan_blank_repeats(spec, p)?),
                 DataOp::Breaks { spec } => Planned::Rows(d.plan_breaks(spec, p)?),
                 DataOp::DeleteHidden => Planned::Rows(d.plan_delete_hidden()?),
+                DataOp::DeleteNotShown { keep_first } => {
+                    Planned::Rows(d.plan_delete_not_shown(*keep_first)?)
+                }
                 DataOp::MapValues { spec, .. } => {
                     let mut spec = spec.clone();
                     if let Some(pairs) = &pairs {

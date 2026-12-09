@@ -25,6 +25,7 @@ const NOT_WRITES = [
   "onDropCells",
   "onSelectDoc",
   "duplicateDoc",
+  "copySelectionDoc",
   "encryptedCopy",
   "exampleLearn",
   "examplePreview",

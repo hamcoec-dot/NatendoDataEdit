@@ -1319,6 +1319,7 @@ export type DataOp =
   | { op: "blank_repeats"; spec: Duplicates }
   | { op: "breaks"; spec: Breaks }
   | { op: "delete_hidden" }
+  | { op: "delete_not_shown"; keep_first: boolean }
   | { op: "map_values"; spec: MapValues; from?: MapFrom | null }
   | { op: "group_calc"; spec: GroupCalc }
   | { op: "arrange"; spec: Arrange }
@@ -2099,6 +2100,9 @@ export interface Backend {
   newDocument(): Promise<DocInfo>;
   /** An unsaved copy of tab `doc` (edits, sort, filter included) in a new tab called `title`; runs as a job on `doc`. */
   duplicateDoc(doc: number, title: string): Promise<DocInfo>;
+  /** The shown rows `rows` ([first, count]) and columns `cols` in a new, unsaved tab; the title row
+   *  first with `header`. No cell limit. */
+  copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean): Promise<DocInfo>;
   /** The tab is a Duplicate of a tab from an encrypted file (Save offers encryption first). */
   encryptedCopy(doc: number): Promise<boolean>;
   closeDocument(doc: number): Promise<void>;
@@ -2758,6 +2762,9 @@ class TauriBackend implements Backend {
   }
   duplicateDoc(doc: number, title: string) {
     return call<DocInfo>("duplicate_doc", { doc, title });
+  }
+  copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean) {
+    return call<DocInfo>("copy_selection_doc", { doc, rows, cols, header });
   }
   encryptedCopy(doc: number) {
     return call<boolean>("encrypted_copy", { doc });
