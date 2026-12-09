@@ -2356,10 +2356,6 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (fill) {
       const r = oneBlock(t);
       if (!r) return false;
-      if (cellCount(r) > MAX_CELLS_PER_CHANGE) {
-        say(`A formula fills at most ${MAX_CELLS_PER_CHANGE.toLocaleString()} cells at once. For a whole column use Data › Computed column.`);
-        return false;
-      }
       const skip = new Set([...hiddenColsOf(t), ...(t.info.protected ?? [])]);
       for (let y = r.row; y < r.row + r.rows; y++)
         for (let x = r.col; x < r.col + r.cols; x++) if (!skip.has(x)) targets.push([y, x]);

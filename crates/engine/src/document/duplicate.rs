@@ -191,8 +191,10 @@ impl Document {
                 }
                 scan::write_field(reader.get(&buf, k), dialect, out);
             }
-            out.push_str("
-");
+            out.push_str(
+                "
+",
+            );
         };
         if let Some(id) = title {
             put(id, &mut out);
@@ -222,15 +224,18 @@ impl Document {
             encoding: Some(Encoding::Utf8),
             ..Default::default()
         };
-        let mut doc =
-            Document::from_source(Source::from_vec(out.into_bytes()), opts, Some("csv"))?;
+        let mut doc = Document::from_source(Source::from_vec(out.into_bytes()), opts, Some("csv"))?;
         // Indexed in parts, so Cancel is still heard.
         while !doc.index_step(INDEX_STEP)? {
             progress.step(0)?;
         }
         let types = cols
             .iter()
-            .map(|&c| self.phys(c).map(|p| self.column_types.get(p)).unwrap_or_default())
+            .map(|&c| {
+                self.phys(c)
+                    .map(|p| self.column_types.get(p))
+                    .unwrap_or_default()
+            })
             .collect();
         doc.set_column_types(crate::coltype::ColumnTypes::from_list(types));
         doc.mark_modified();

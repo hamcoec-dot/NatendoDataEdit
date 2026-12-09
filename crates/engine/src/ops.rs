@@ -13,10 +13,11 @@ use crate::fill::{format_number, FillMode, FillOrder, OrderBook, OrderMatch, Ser
 use crate::value::{self, ReadOptions};
 use crate::Error;
 
-/// Most cells one block write or fill may change.
-pub const MAX_BLOCK_CELLS: u64 = 5_000_000;
+/// Most cells one block write or fill may change: only an overflow ceiling
+/// (the app refuses a change that free memory cannot hold).
+pub const MAX_BLOCK_CELLS: u64 = 200_000_000;
 /// Most text one operation may create.
-pub const MAX_BLOCK_BYTES: usize = 256 << 20;
+pub const MAX_BLOCK_BYTES: usize = 2 << 30;
 /// Longest cell an operation may create (bytes).
 pub const MAX_CELL_BYTES: usize = 32 << 20;
 /// Most columns a split may add.
@@ -929,7 +930,9 @@ impl Document {
             return Err(Error::OutOfRange);
         }
         if spec.rows.saturating_mul(spec.cols as u64) > MAX_BLOCK_CELLS {
-            return Ok(Vec::new());
+            return Err(Error::Invalid(format!(
+                "at most {MAX_BLOCK_CELLS} cells can be filled at once"
+            )));
         }
         let mut m = OrderMatch::with_book(saved);
         let mut used = Vec::new();
@@ -1482,7 +1485,7 @@ impl Document {
                 return Ok(None);
             }
             if made.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed) + out.len()
-                > MAX_BLOCK_BYTES * 4
+                > MAX_BLOCK_BYTES
             {
                 return Err(Error::Invalid(
                     "this merge would create too much text at once".into(),

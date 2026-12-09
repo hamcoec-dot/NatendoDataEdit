@@ -53,6 +53,7 @@ use natendo_engine::reshape::{
 };
 use natendo_engine::rows::{ShowRows, Totals};
 use natendo_engine::rulecard::{LearnReport, Outliers, Preview};
+use natendo_engine::shift::Shift;
 use natendo_engine::sort::SortSpec;
 use natendo_engine::stats::{ChartData, ChartSpec, ColType, SubtotalSpec, Summary};
 use natendo_engine::tools::{
@@ -95,7 +96,7 @@ pub const MAX_WRITE_CHARS: usize = 64 << 20;
 /// Most blocks one multi-block (Ctrl+click) request may carry.
 pub const MAX_AREAS: usize = 10_000;
 /// Rows inserted by one command.
-pub const MAX_INSERT_ROWS: u64 = 100_000;
+pub const MAX_INSERT_ROWS: u64 = 10_000_000;
 /// Cells copied to the clipboard at once.
 pub const MAX_COPY_CELLS: u64 = 1_000_000;
 /// Bytes of clipboard text produced at once.
@@ -3834,6 +3835,7 @@ impl Docs {
                 ),
             ));
         }
+        dup::bulk_guard(count, 0)?;
         let mut pos = None;
         let mut info = self.edit(id, |d| {
             pos = Some(d.insert_rows_at(at, vec![vec![String::new()]; count as usize])?);
@@ -5771,6 +5773,8 @@ impl Docs {
                     .unwrap_or_else(|p| p.into_inner())
                     .clone();
                 if !saved.orders().is_empty() {
+                    // Matching the orders reads the starting block.
+                    self.guard_bulk_op(id, &DataOp::Fill { spec: spec.clone() }, None)?;
                     let used =
                         self.get(id)?
                             .read()
@@ -7223,6 +7227,75 @@ impl Docs {
         done.map(|()| String::new())
     }
 
+    /// Refuse a paste, fill or shift that free memory cannot hold, sized
+    /// from what was asked (`grid`: the pasted cells).
+    fn guard_bulk_op(&self, id: u32, op: &DataOp, grid: Option<&[Vec<String>]>) -> CmdResult<()> {
+        let size =
+            |cells: u64, each: usize| dup::bulk_guard(cells, cells.saturating_mul(each as u64));
+        match op {
+            DataOp::Paste { text, .. } => {
+                let g = grid.unwrap_or_default();
+                let width = g.iter().map(Vec::len).max().unwrap_or(0) as u64;
+                dup::bulk_guard((g.len() as u64).saturating_mul(width), text.len() as u64)
+            }
+            DataOp::Fill { spec } => {
+                let n = self.get(id)?.read().row_count();
+                let (rows, cols) = (spec.rows.min(n), u64::from(spec.cols));
+                let rows_end = spec.row.saturating_add(spec.rows);
+                let cols_end = u64::from(spec.col) + cols;
+                let (count, lines) = match spec.dir {
+                    Dir::Down => (spec.count.min(n.saturating_sub(rows_end)), cols),
+                    Dir::Up => (spec.count.min(spec.row), cols),
+                    Dir::Right => {
+                        let room = (u64::from(natendo_engine::document::MAX_EDIT_COL) + 1)
+                            .saturating_sub(cols_end);
+                        (spec.count.min(room), rows)
+                    }
+                    Dir::Left => (spec.count.min(u64::from(spec.col)), rows),
+                };
+                let start = rows.saturating_mul(cols);
+                size(count.saturating_mul(lines).saturating_add(start), 0)
+            }
+            DataOp::FillRect { spec } => {
+                let e = self.get(id)?;
+                let d = e.read();
+                // Clearing whole columns to the end is quick and small.
+                if d.plan_clear_columns(spec)?.is_some() {
+                    return Ok(());
+                }
+                let cells = spec.rows.min(d.row_count()) * u64::from(spec.cols.min(d.col_count()));
+                size(cells, spec.value.len())
+            }
+            DataOp::ShiftCells { spec } => {
+                let e = self.get(id)?;
+                let d = e.read();
+                let (n, ncols) = (d.row_count(), d.col_count());
+                let (rows, cols) = match spec.shift {
+                    Shift::Up | Shift::Down => (n.saturating_sub(spec.row), u64::from(spec.cols)),
+                    Shift::Left | Shift::Right => (
+                        spec.rows.min(n),
+                        u64::from(ncols.saturating_sub(spec.col)) + u64::from(spec.cols),
+                    ),
+                };
+                size(rows.saturating_mul(cols), 0)
+            }
+            DataOp::FillSpecial { spec, value } => {
+                let e = self.get(id)?;
+                let d = e.read();
+                let most = spec
+                    .rows
+                    .min(d.row_count())
+                    .saturating_mul(spec.cols.len() as u64);
+                // The cells are counted only when the whole area would not fit.
+                if size(most, value.len()).is_ok() {
+                    return Ok(());
+                }
+                size(d.special_cells(spec, &Progress::new())?.total, value.len())
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn data_op_now(&self, id: u32, op: DataOp) -> CmdResult<OpReport> {
         if let DataOp::ShowProblems { spec, .. }
         | DataOp::SortProblems { spec, .. }
@@ -7238,9 +7311,12 @@ impl Docs {
                 if text.len() > MAX_WRITE_CHARS * 4 {
                     return Err(CmdError::new(
                         "too_large",
-                        "the clipboard holds too much text to paste at once",
+                        "the clipboard holds more than 256 MB of text, the most one paste takes: paste it in smaller parts, or open it as a file",
                     ));
                 }
+                // Reading the text into cells takes memory too.
+                let seps = text.matches(['\t', '\n']).count() as u64;
+                dup::bulk_guard(0, seps.saturating_mul(32))?;
                 let g = ops::parse_tsv(text, MAX_BLOCK_CELLS)?;
                 if g.iter().flatten().any(|c| c.len() > MAX_EDIT_CHARS * 4) {
                     return Err(CmdError::new(
@@ -7294,6 +7370,7 @@ impl Docs {
             DataOp::FillSpecial { .. } => "Filling",
             DataOp::ShiftCells { .. } => "Moving cells",
         };
+        self.guard_bulk_op(id, &op, grid.as_deref())?;
         if let DataOp::Clean { spec, now, .. } = &op {
             check_clean(spec, *now)?;
         }
@@ -8055,6 +8132,7 @@ impl Docs {
         // A job: a long fill shows progress and can be cancelled. The results
         // are written only if the table is still as it was read (see
         // `formula_plan`).
+        dup::bulk_guard(spec.targets.len().max(1) as u64, 0)?;
         let res = {
             let entry = self.get(id)?;
             let job = entry.start("Running the formula")?;
@@ -8066,7 +8144,14 @@ impl Docs {
         let info = if res.cells.is_empty() {
             self.info(id)?
         } else {
-            check_write(res.cells.len() as u64, res.cells.iter().map(|c| c.2.len()))?;
+            if res.cells.iter().any(|c| c.2.len() > MAX_EDIT_CHARS * 4) {
+                return Err(CmdError::new(
+                    "too_large",
+                    "a value is too long for one cell",
+                ));
+            }
+            let text: usize = res.cells.iter().map(|c| c.2.len()).sum();
+            dup::bulk_guard(res.cells.len() as u64, text as u64)?;
             let info = self.edit(id, |d| {
                 let plan = d.formula_plan(&res).map_err(|e| match e {
                     Error::Changed => Error::Invalid(
@@ -11326,7 +11411,7 @@ r7,x
     /// data operations of their own, one undo step each.
     #[test]
     fn fill_rect_and_shift_cells() {
-        use natendo_engine::shift::{RectFill, Shift, ShiftCells};
+        use natendo_engine::shift::{RectFill, ShiftCells};
         let p = tmp("fill-rect.csv", b"a,b\r\n1,2\r\n3,4\r\n5,6\r\n");
         let docs = Docs::default();
         let id = docs.open_path(&p, false).unwrap().id;
@@ -13340,6 +13425,15 @@ ca,California
                 .kind,
             "too_large"
         );
+        // One more than the old limits goes through.
+        let info = docs.insert_rows(id, 0, 100_001).unwrap();
+        assert_eq!(info.rows, 100_002);
+        let formula = CellFormula {
+            formula: "=1+1".into(),
+            targets: (0..100_001).map(|r| (r, 0)).collect(),
+            ..Default::default()
+        };
+        assert_eq!(docs.cell_formula(id, &formula).unwrap().written, 100_001);
         // Unknown ids are refused.
         assert_eq!(docs.info(9999).unwrap_err().kind, "no_document");
     }

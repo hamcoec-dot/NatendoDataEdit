@@ -304,6 +304,65 @@ mod tests {
         Document::from_bytes(b.as_bytes().to_vec(), OpenOptions::default(), Some("csv")).unwrap()
     }
 
+    #[test]
+    fn more_than_the_old_five_million_cells_is_allowed() {
+        use crate::ops::{parse_tsv, Dir, FillSpec, PasteSpec};
+        use crate::special::{SpecialKind, SpecialSpec};
+        let p = Progress::new();
+        let text = "\n".repeat(5_000_001);
+        assert_eq!(parse_tsv(&text, MAX_BLOCK_CELLS).unwrap().len(), 5_000_001);
+        // 1,001 rows of 5,001 empty cells.
+        let (rows, cols) = (1_001u64, 5_001u32);
+        let d = doc(&format!("{}\r\n", ",".repeat(cols as usize - 1)).repeat(rows as usize));
+        let hidden: Vec<u32> = (0..cols).collect();
+        // Over the old cell and text (256 MB) limits; hidden, so nothing is made.
+        let spec = RectFill {
+            row: 0,
+            rows,
+            col: 0,
+            cols,
+            value: "x".repeat(60),
+            skip_cols: hidden.clone(),
+        };
+        assert_eq!(d.plan_fill_rect(&spec, &p).unwrap().cells, 0);
+        let spec = FillSpec {
+            rows,
+            cols: 1,
+            count: 5_000,
+            dir: Dir::Right,
+            skip_cols: hidden,
+            ..Default::default()
+        };
+        assert_eq!(d.plan_fill(&spec, &p).unwrap().cells, 0);
+        let spec = PasteSpec {
+            skip_blanks: true,
+            ..Default::default()
+        };
+        let grid = vec![vec![String::new(); cols as usize]; rows as usize];
+        assert_eq!(d.plan_paste(&spec, grid, &p).unwrap().cells, 0);
+        for shift in [Shift::Up, Shift::Left] {
+            let spec = ShiftCells {
+                row: 0,
+                rows,
+                col: 0,
+                cols,
+                shift,
+            };
+            assert_eq!(d.plan_shift_cells(&spec, &p).unwrap().cells, 0);
+        }
+        let spec = SpecialSpec {
+            kind: SpecialKind::Blanks,
+            row: 0,
+            rows,
+            cols: (0..cols).collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            d.plan_fill_special(&spec, "x", &p).unwrap().cells,
+            rows * u64::from(cols)
+        );
+    }
+
     fn all(d: &Document) -> Vec<Vec<String>> {
         (0..d.row_count())
             .map(|r| d.row_values(r).unwrap())
@@ -406,7 +465,7 @@ mod tests {
         let Error::Invalid(m) = too_many(true) else {
             panic!("invalid")
         };
-        assert!(m.starts_with("At most 5,000,000 cells") && m.contains("whole columns"));
+        assert!(m.starts_with("At most 200,000,000 cells") && m.contains("whole columns"));
     }
 
     #[test]

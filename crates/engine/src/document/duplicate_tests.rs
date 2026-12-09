@@ -183,7 +183,9 @@ proptest! {
 
 #[test]
 fn a_copy_of_a_selection_takes_shown_rows_chosen_columns_and_titles() {
-    let mut d = doc("id,name,note\r\n1,ann,x\r\n2,bob,y\r\n3,\"c,\"\"d\"\"\",\"two\r\nlines\"\r\n4,dee,\r\n");
+    let mut d = doc(
+        "id,name,note\r\n1,ann,x\r\n2,bob,y\r\n3,\"c,\"\"d\"\"\",\"two\r\nlines\"\r\n4,dee,\r\n",
+    );
     d.hide_rows(2, 1).unwrap();
     // Rows 1..4 of what shows (the title row is outside the selection).
     let c = d

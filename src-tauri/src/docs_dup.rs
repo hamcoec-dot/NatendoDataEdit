@@ -13,17 +13,45 @@ const KEEP_FREE: u64 = 256 << 20;
 /// Refuse a copy of `need` bytes that would not leave [`KEEP_FREE`] of
 /// `free` (`None`: not known, so let the copy try).
 fn room_for(need: u64, free: Option<u64>) -> CmdResult<()> {
+    room("a copy", need, free)
+}
+
+fn room(what: &str, need: u64, free: Option<u64>) -> CmdResult<()> {
     match free {
         Some(free) if need.saturating_add(KEEP_FREE) > free => Err(CmdError::new(
             "too_large",
             format!(
-                "a copy needs about {} MB of memory and {} MB are free: close other files or programs first",
+                "{what} needs about {} MB of memory and {} MB are free: close other files or programs first",
                 need.div_ceil(1 << 20),
                 free >> 20
             ),
         )),
         _ => Ok(()),
     }
+}
+
+/// Memory a bulk edit takes per cell (the plan and its undo step).
+const CELL_COST: u64 = 120;
+
+/// Refuse an edit of `cells` cells holding `text_bytes` of new text that free
+/// memory cannot hold.
+pub(super) fn bulk_guard(cells: u64, text_bytes: u64) -> CmdResult<()> {
+    #[cfg(test)]
+    if let Some(free) = TEST_FREE.get() {
+        return bulk_room(cells, text_bytes, Some(free));
+    }
+    bulk_room(cells, text_bytes, natendo_engine::sysmem::available_bytes())
+}
+
+fn bulk_room(cells: u64, text_bytes: u64, free: Option<u64>) -> CmdResult<()> {
+    let need = cells.saturating_mul(CELL_COST).saturating_add(text_bytes);
+    room("this change", need, free)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The free memory a test pretends there is.
+    pub(super) static TEST_FREE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 impl Docs {
@@ -47,7 +75,10 @@ impl Docs {
             if !d.is_indexed() {
                 return Err(Error::StillLoading.into());
             }
-            room_for(d.duplicate_bytes(), natendo_engine::sysmem::available_bytes())?;
+            room_for(
+                d.duplicate_bytes(),
+                natendo_engine::sysmem::available_bytes(),
+            )?;
             d.duplicate(&job.progress)?
         };
         let nid = self.add_copy(entry, id, copy)?.id;
@@ -265,10 +296,14 @@ mod tests {
     fn a_selection_copy_is_a_new_unsaved_tab_and_keeps_private() {
         let docs = Docs::default();
         let p = dir().join("v.csv");
-        std::fs::write(&p, "id,city
+        std::fs::write(
+            &p,
+            "id,city
 1,Ames
 2,Bly
-").unwrap();
+",
+        )
+        .unwrap();
         let id = open(&docs, &p);
         let c = docs.copy_selection(id, &[(1, 2)], &[1], true).unwrap();
         assert_ne!(c.id, id);
@@ -289,11 +324,67 @@ mod tests {
     }
 
     #[test]
+    fn a_bulk_edit_with_no_room_is_refused() {
+        let free = Some(KEEP_FREE + 1_210);
+        assert!(bulk_room(10, 10, free).is_ok());
+        assert!(bulk_room(10, 10, None).is_ok());
+        assert!(bulk_room(u64::MAX, u64::MAX, None).is_ok());
+        let e = bulk_room(10, 11, free).unwrap_err();
+        assert_eq!(e.kind, "too_large");
+        assert!(e.message.starts_with("this change needs about 1 MB"));
+    }
+
+    #[test]
+    fn every_bulk_route_asks_for_room() {
+        let p = dir().join("room.csv");
+        std::fs::write(&p, "a,b\r\n1,2\r\n3,4\r\n").unwrap();
+        let docs = Docs::default();
+        let id = open(&docs, &p);
+        TEST_FREE.set(Some(KEEP_FREE));
+        let fill_rect = DataOp::FillRect {
+            spec: natendo_engine::shift::RectFill {
+                row: 1,
+                rows: 1,
+                col: 0,
+                cols: 1,
+                value: "x".into(),
+                ..Default::default()
+            },
+        };
+        let paste = DataOp::Paste {
+            spec: PasteSpec::default(),
+            text: "x".into(),
+        };
+        let fill = DataOp::Fill {
+            spec: FillSpec {
+                row: 1,
+                rows: 1,
+                cols: 1,
+                count: 1,
+                ..Default::default()
+            },
+        };
+        for op in [fill_rect, paste, fill] {
+            assert_eq!(docs.data_op(id, op).unwrap_err().kind, "too_large");
+        }
+        assert_eq!(docs.insert_rows(id, 0, 1).unwrap_err().kind, "too_large");
+        let formula = CellFormula {
+            formula: "=1".into(),
+            row: 1,
+            col: 0,
+            ..Default::default()
+        };
+        let e = docs.cell_formula(id, &formula).unwrap_err();
+        assert_eq!(e.kind, "too_large");
+        TEST_FREE.set(None);
+        assert_eq!(docs.info(id).unwrap().rows, 3);
+    }
+
+    #[test]
     fn a_copy_with_no_room_is_refused() {
         assert!(room_for(10, Some(KEEP_FREE + 10)).is_ok());
         assert!(room_for(10, None).is_ok());
         let e = room_for(11, Some(KEEP_FREE + 10)).unwrap_err();
         assert_eq!(e.kind, "too_large");
     }
-
 }

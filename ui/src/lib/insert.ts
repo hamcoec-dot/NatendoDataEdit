@@ -2,7 +2,7 @@
 // reaches the engine (which has the same limits).
 
 /** Most rows one insert adds (the engine refuses more). */
-export const MAX_INSERT_ROWS = 100_000;
+export const MAX_INSERT_ROWS = 10_000_000;
 /** Most columns one insert adds (the engine refuses more). */
 export const MAX_INSERT_COLS = 1_000;
 

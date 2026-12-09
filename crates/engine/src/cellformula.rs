@@ -20,12 +20,13 @@ use crate::ops::{check_cols, Cols};
 use crate::value::ReadOptions;
 use crate::Error;
 
-/// Cells one formula may fill at once.
-pub const MAX_FORMULA_CELLS: usize = 100_000;
+/// Cells one formula may fill at once: only an overflow ceiling (the app
+/// refuses a fill that free memory cannot hold).
+pub const MAX_FORMULA_CELLS: usize = 200_000_000;
 /// Referenced cells read for one formula, summed over the cells it fills.
 pub const MAX_FORMULA_READS: u64 = 20_000_000;
 /// Cells one formula may read for a single cell (its ranges together).
-pub const MAX_RANGE_CELLS: u64 = 1_000_000;
+pub const MAX_RANGE_CELLS: u64 = 20_000_000;
 /// Formulas remembered per table (beyond this, results are still written).
 pub const MAX_REMEMBERED: usize = 1_000_000;
 

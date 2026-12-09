@@ -6676,7 +6676,6 @@ export class MockBackend implements Backend {
     const names = cols.map((c) => (spec.keep_first ? this.value(d, 0, c) : "") || `Column ${c + 1}`);
     const src = spec.formula.replace(/^\s*=/, "");
     const targets = spec.targets.length ? spec.targets : [[spec.row, spec.col] as [number, number]];
-    if (targets.length > 100_000) throw err("invalid", "a formula fills at most 100000 cells at once; for a whole column use Data › Computed column");
     const at = (r: number, c: number) => this.value(d, r, c);
     const probe = rewriteA1(src, [spec.row, spec.col], [spec.row, spec.col], [nrows, ncols], at);
     if (!probe) throw err("invalid", "a cell reference in the formula is outside the table");
