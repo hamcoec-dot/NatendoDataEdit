@@ -9,10 +9,14 @@
 //! written the same way afterwards, so a crash mid-write leaves the last
 //! good copy. Copies are bounded: [`MAX_COPY_BYTES`] each and
 //! [`MAX_TOTAL_BYTES`] for the folder (bigger documents get no copy and the
-//! UI says so), at most [`MAX_ENTRIES`] are kept, and copies older than
-//! [`MAX_AGE_DAYS`] days are removed at start. Writing holds only the
-//! document's read lock, and any change to the document cancels a copy in
-//! progress, so autosave never makes the user wait. A copy is removed when
+//! UI says so; no copy is ever removed to make room), the drive keeps
+//! [`FREE_RESERVE`] free, at most [`MAX_ENTRIES`] are kept, and copies older
+//! than [`MAX_AGE_DAYS`] days are removed at start. Writing the text holds
+//! only the document's read lock ([`begin_copy`]), and any change to the
+//! document cancels a copy in progress; flushing it to disk and renaming it
+//! into place happen after the lock is let go ([`finish_copy`]), so autosave
+//! never makes the user wait. A recovered tab reads its copy from the disk
+//! ([`open`]) and owns that file until it closes. A copy is removed when
 //! its document is saved or closed, and every copy of the session is
 //! removed when the app is closed normally; what is left after a crash is
 //! offered back at the next start, opened as a new unsaved tab (the user
@@ -29,11 +33,12 @@
 //! The webview names entries by their place in the last listing, never by
 //! path.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use natendo_engine::Document;
@@ -42,9 +47,15 @@ use serde::{Deserialize, Serialize};
 use crate::docs::{CmdError, CmdResult, Layout};
 
 /// Largest recovery copy.
-pub const MAX_COPY_BYTES: u64 = 200 << 20;
+pub const MAX_COPY_BYTES: u64 = 4 << 30;
 /// All recovery copies together.
-pub const MAX_TOTAL_BYTES: u64 = 1 << 30;
+pub const MAX_TOTAL_BYTES: u64 = 12 << 30;
+/// Disk space a copy must leave free.
+pub const FREE_RESERVE: u64 = 5 << 30;
+/// Most bytes written between two looks for a waiting change.
+const WRITE_PIECE: usize = 256 << 10;
+/// Free disk space is looked at again after this many bytes.
+const SPACE_CHECK: u64 = 64 << 20;
 /// Recovery copies kept (and listed).
 pub const MAX_ENTRIES: usize = 64;
 /// Copies older than this are removed at start.
@@ -70,6 +81,44 @@ struct Store {
     listed: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// The last listing of earlier saves: (document, files).
     versions_listed: Mutex<(u32, Vec<PathBuf>)>,
+    state: Mutex<State>,
+}
+
+/// Held while a copy is put into place or removed, so a copy finished after
+/// its document was saved or closed is never put back.
+#[derive(Default)]
+struct State {
+    /// Counts removals of everything (or of a path's copies).
+    all: u64,
+    /// Counts removals per document.
+    docs: HashMap<u32, u64>,
+    /// The copy each recovered tab reads from, while it is still the tab's
+    /// recovery copy.
+    held: HashMap<u32, PathBuf>,
+}
+
+impl State {
+    fn mark(&self, doc: u32) -> (u64, u64) {
+        (self.all, self.docs.get(&doc).copied().unwrap_or(0))
+    }
+
+    /// The tab's recovered-from file stops being a recovery copy. The data
+    /// file stays while the tab still reads it (it cannot be removed then).
+    fn drop_held(&mut self, doc: u32) {
+        if let Some(data) = self.held.remove(&doc) {
+            remove_pair(&data);
+        }
+    }
+}
+
+fn state(s: &Store) -> MutexGuard<'_, State> {
+    s.state.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Remove a copy: its description first, then the data.
+fn remove_pair(data: &Path) {
+    let _ = fs::remove_file(data.with_extension(META_EXT));
+    let _ = fs::remove_file(data);
 }
 
 static STORE: OnceLock<Store> = OnceLock::new();
@@ -114,6 +163,7 @@ pub fn init(base: PathBuf) {
         session,
         listed: Mutex::new(Vec::new()),
         versions_listed: Mutex::new((0, Vec::new())),
+        state: Mutex::default(),
     });
 }
 
@@ -186,6 +236,8 @@ pub enum Autosaved {
     Unchanged,
     /// Too big for a recovery copy.
     TooLarge,
+    /// Not enough free disk space for a copy.
+    NoRoom,
     /// The recovery folder is full of copies left by earlier runs: the
     /// user opens or discards them (File > Recover unsaved work).
     Full,
@@ -235,12 +287,18 @@ fn write_small(target: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
-/// A writer that stops at a size cap or when cancelled.
+/// A writer that stops at a size cap, when cancelled or when the disk runs
+/// short.
 struct Capped<'a, W: Write> {
     inner: W,
     left: u64,
     cancel: &'a dyn Fn() -> bool,
     too_large: bool,
+    /// Free bytes on the drive, if known, and what must stay free.
+    free: &'a dyn Fn() -> Option<u64>,
+    reserve: u64,
+    unchecked: u64,
+    no_room: bool,
 }
 
 impl<W: Write> Write for Capped<'_, W> {
@@ -253,8 +311,18 @@ impl<W: Write> Write for Capped<'_, W> {
             self.too_large = true;
             return Err(io::Error::other("too large"));
         }
-        let n = self.inner.write(b)?;
+        if self.unchecked >= SPACE_CHECK {
+            self.unchecked = 0;
+            if (self.free)().is_some_and(|f| f < self.reserve) {
+                self.no_room = true;
+                return Err(io::Error::other("no room"));
+            }
+        }
+        // A piece at a time (`write_all` asks again), so a long run of
+        // unchanged rows never keeps a change waiting.
+        let n = self.inner.write(&b[..b.len().min(WRITE_PIECE)])?;
         self.left -= n as u64;
+        self.unchecked += n as u64;
         Ok(n)
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -275,66 +343,127 @@ fn used_bytes(s: &Store, except: &Path) -> u64 {
         .sum()
 }
 
-/// Write a recovery copy of `d` (open as document `doc` and called
-/// `title`); stops as soon as `cancel` returns true.
-pub fn write_copy(
+/// A temporary file, closed and removed when dropped (after it was renamed
+/// into place there is nothing left to remove).
+pub struct Temp {
+    path: PathBuf,
+    file: Option<fs::File>,
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        self.file = None;
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// What [`begin_copy`] left for [`finish_copy`]. Both variants are to be
+/// dropped (or finished) only after the document's lock is let go.
+pub enum Begun {
+    /// No copy; a half-written file is removed when this is dropped.
+    Stopped(Autosaved, #[allow(dead_code)] Option<Temp>),
+    /// Written, not yet flushed or in place.
+    Ready(Box<Pending>),
+}
+
+pub struct Pending {
+    temp: Temp,
+    meta: Meta,
+    mark: (u64, u64),
+}
+
+struct Limits {
+    copy: u64,
+    total: u64,
+    reserve: u64,
+}
+
+const LIMITS: Limits = Limits {
+    copy: MAX_COPY_BYTES,
+    total: MAX_TOTAL_BYTES,
+    reserve: FREE_RESERVE,
+};
+
+/// The part of a recovery copy that reads `d` (open as document `doc` and
+/// called `title`); stops as soon as `cancel` returns true.
+pub fn begin_copy(
     d: &Document,
     doc: u32,
     title: &str,
     cancel: &dyn Fn() -> bool,
-) -> CmdResult<Autosaved> {
+) -> CmdResult<Begun> {
+    let free = || natendo_engine::sysmem::disk_free(&store().ok()?.recovery);
+    begin_with(d, doc, title, cancel, &LIMITS, &free)
+}
+
+fn begin_with(
+    d: &Document,
+    doc: u32,
+    title: &str,
+    cancel: &dyn Fn() -> bool,
+    limits: &Limits,
+    free: &dyn Fn() -> Option<u64>,
+) -> CmdResult<Begun> {
+    let stopped = |r| Ok(Begun::Stopped(r, None));
     let Ok(s) = store() else {
-        return Ok(Autosaved::Off);
+        return stopped(Autosaved::Off);
     };
     // A file far past the cap would only be read to be thrown away.
-    if d.source_bytes() > MAX_COPY_BYTES + MAX_COPY_BYTES / 4 {
-        return Ok(Autosaved::TooLarge);
+    if d.source_bytes() > limits.copy + limits.copy / 4 {
+        return stopped(Autosaved::TooLarge);
     }
-    let (data, meta) = names(s, &s.session, doc);
-    let room = MAX_TOTAL_BYTES.saturating_sub(used_bytes(s, &data));
-    let budget = MAX_COPY_BYTES.min(room);
+    let mark = state(s).mark(doc);
+    let (data, _) = names(s, &s.session, doc);
+    let room = limits.total.saturating_sub(used_bytes(s, &data));
+    let budget = limits.copy.min(room);
     if (count_entries(s) >= MAX_ENTRIES && !data.exists()) || room == 0 {
-        return Ok(Autosaved::Full);
+        return stopped(Autosaved::Full);
     }
-    let (tmp, file) = temp_in(&s.recovery).map_err(io_err)?;
+    // The source as read (a spreadsheet's is its CSV text), or a byte a
+    // cell when rows were added to it.
+    let estimate = d
+        .source_bytes()
+        .max(d.total_rows().saturating_mul(u64::from(d.col_count())))
+        .min(limits.copy);
+    if free().is_some_and(|f| f < estimate.saturating_add(limits.reserve)) {
+        return stopped(Autosaved::NoRoom);
+    }
+    let (path, file) = temp_in(&s.recovery).map_err(io_err)?;
+    let temp = Temp {
+        path,
+        file: Some(file),
+    };
     let mut w = Capped {
-        inner: io::BufWriter::with_capacity(1 << 20, &file),
+        inner: io::BufWriter::with_capacity(1 << 20, temp.file.as_ref().expect("just made")),
         left: budget,
         cancel,
         too_large: false,
+        free,
+        reserve: limits.reserve,
+        unchecked: 0,
+        no_room: false,
     };
     let written = d.write_copy(&mut w).and_then(|n| {
         w.flush()?;
         Ok(n)
     });
-    let too_large = w.too_large;
+    let (too_large, no_room) = (w.too_large, w.no_room);
     drop(w);
-    let result = written.map_err(CmdError::from).and_then(|n| {
-        file.sync_all().map_err(io_err)?;
-        Ok(n)
-    });
-    drop(file);
-    let bytes = match result {
-        Ok(n) => n,
-        Err(_) => {
-            let _ = fs::remove_file(&tmp);
-            return Ok(if too_large && budget < MAX_COPY_BYTES {
-                // It would have fitted the per-copy limit: the folder is
-                // what is full.
-                Autosaved::Full
-            } else if too_large {
-                Autosaved::TooLarge
-            } else {
-                Autosaved::Skipped
-            });
-        }
+    let Ok(bytes) = written else {
+        let why = if no_room {
+            Autosaved::NoRoom
+        } else if too_large && budget < limits.copy {
+            // It would have fitted the per-copy limit: the folder is what
+            // is full.
+            Autosaved::Full
+        } else if too_large {
+            Autosaved::TooLarge
+        } else {
+            Autosaved::Skipped
+        };
+        return Ok(Begun::Stopped(why, Some(temp)));
     };
-    if let Err(e) = fs::rename(&tmp, &data) {
-        let _ = fs::remove_file(&tmp);
-        return Err(io_err(e));
-    }
-    let at = now_secs();
-    let m = Meta {
+    let meta = Meta {
         version: 1,
         session: s.session.clone(),
         doc,
@@ -345,15 +474,52 @@ pub fn write_copy(
             .and_then(|p| p.extension())
             .map(|e| e.to_string_lossy().chars().take(16).collect()),
         layout: Layout::of(&d.format().dialect, d.copy_layout().0),
-        saved: at,
+        saved: now_secs(),
         rows: d.total_rows(),
         bytes,
         tail: d.copy_layout().1,
         notes_off: !d.keeps_report_notes(),
     };
-    let json = serde_json::to_vec(&m).map_err(|e| CmdError::new("error", e.to_string()))?;
+    Ok(Begun::Ready(Box::new(Pending { temp, meta, mark })))
+}
+
+/// Flush what [`begin_copy`] wrote and put it in place, unless the copy was
+/// removed meanwhile (saved, closed, made private) or `wanted` says no.
+pub fn finish_copy(begun: Begun, wanted: &dyn Fn() -> bool) -> CmdResult<Autosaved> {
+    let mut p = match begun {
+        Begun::Stopped(r, _) => return Ok(r),
+        Begun::Ready(p) => p,
+    };
+    let s = store()?;
+    if p.temp.file.take().is_none_or(|f| f.sync_all().is_err()) {
+        return Ok(Autosaved::Skipped);
+    }
+    let doc = p.meta.doc;
+    let (data, meta) = names(s, &s.session, doc);
+    let json = serde_json::to_vec(&p.meta).map_err(|e| CmdError::new("error", e.to_string()))?;
+    let mut st = state(s);
+    if st.mark(doc) != p.mark || !wanted() {
+        return Ok(Autosaved::Skipped);
+    }
+    fs::rename(&p.temp.path, &data).map_err(io_err)?;
     write_small(&meta, &json).map_err(io_err)?;
-    Ok(Autosaved::Written { at, bytes })
+    // The newer copy replaces the one the tab was recovered from.
+    st.drop_held(doc);
+    Ok(Autosaved::Written {
+        at: p.meta.saved,
+        bytes: p.meta.bytes,
+    })
+}
+
+/// [`begin_copy`] and [`finish_copy`] in one.
+#[cfg(test)]
+fn write_copy(
+    d: &Document,
+    doc: u32,
+    title: &str,
+    cancel: &dyn Fn() -> bool,
+) -> CmdResult<Autosaved> {
+    finish_copy(begin_copy(d, doc, title, cancel)?, &|| true)
 }
 
 fn io_err(e: io::Error) -> CmdError {
@@ -373,9 +539,10 @@ fn count_entries(s: &Store) -> usize {
 /// Remove this session's copy of document `doc` (saved or closed).
 pub fn forget(doc: u32) {
     if let Ok(s) = store() {
-        let (data, meta) = names(s, &s.session, doc);
-        let _ = fs::remove_file(meta);
-        let _ = fs::remove_file(data);
+        let mut st = state(s);
+        *st.docs.entry(doc).or_default() += 1;
+        remove_pair(&names(s, &s.session, doc).0);
+        st.drop_held(doc);
     }
 }
 
@@ -502,6 +669,10 @@ pub fn count_path(target: &Path) -> (u64, u64) {
 /// Delete every earlier save and recovery copy (from any run) of files
 /// under `target`; only after the user said yes. Returns how many went.
 pub fn forget_path(target: &Path) -> u64 {
+    // A copy being finished now is not put in place.
+    if let Ok(s) = store() {
+        state(s).all += 1;
+    }
     let l = leftovers(target);
     let mut n = 0;
     for (dir, files) in l.versions {
@@ -521,6 +692,9 @@ pub fn forget_path(target: &Path) -> u64 {
 /// Remove every copy of this session (the app closed normally).
 pub fn forget_session() {
     let Ok(s) = store() else { return };
+    let mut st = state(s);
+    st.all += 1;
+    st.held.clear();
     let Ok(rd) = fs::read_dir(&s.recovery) else {
         return;
     };
@@ -623,38 +797,80 @@ fn listed(index: u32) -> CmdResult<(PathBuf, PathBuf)> {
         .ok_or_else(|| CmdError::new("bad_request", "list the recovery copies again"))
 }
 
-/// Read a listed copy: the document (unsaved, no file) and its title.
-pub fn open(index: u32) -> CmdResult<(Document, String)> {
-    let (data, meta) = listed(index)?;
-    let m = read_meta(&meta)
+/// A listed copy moved to a file of this run, being opened. Dropped without
+/// [`adopt`] it goes back where it was.
+pub struct Held {
+    data: PathBuf,
+    from: PathBuf,
+    from_meta: PathBuf,
+    adopted: bool,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.adopted && fs::rename(&self.data, &self.from).is_ok() {
+            let _ = fs::remove_file(self.data.with_extension(META_EXT));
+        }
+    }
+}
+
+/// The file a recovered tab reads from; removed when the tab is gone (drop it
+/// after the document).
+pub struct Owned(PathBuf);
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        remove_pair(&self.0);
+    }
+}
+
+/// Open a listed copy: the document (unsaved, no file, read from the disk as
+/// a file of its size would be) and its title. The copy is moved to a file of
+/// this run first, still described, so it is offered again if the app stops.
+pub fn open(index: u32) -> CmdResult<(Document, String, Held)> {
+    static OPENED: AtomicU64 = AtomicU64::new(0);
+    let s = store()?;
+    let (from, from_meta) = listed(index)?;
+    let mut m = read_meta(&from_meta)
         .ok_or_else(|| CmdError::new("error", "the recovery copy cannot be read"))?;
-    let bytes = read_capped(&data, MAX_COPY_BYTES)?;
-    let mut doc = document_from(bytes, &m.layout, m.ext.as_deref(), m.tail)?;
+    if fs::metadata(&from).map_err(io_err)?.len() > MAX_COPY_BYTES {
+        return Err(CmdError::new("too_large", "the copy is too large to open"));
+    }
+    let n = OPENED.fetch_add(1, Ordering::Relaxed);
+    let (data, meta) = names(s, &format!("{}-r{n}", s.session), 0);
+    m.session = s.session.clone();
+    let json = serde_json::to_vec(&m).map_err(|e| CmdError::new("error", e.to_string()))?;
+    write_small(&meta, &json).map_err(io_err)?;
+    if let Err(e) = fs::rename(&from, &data) {
+        let _ = fs::remove_file(&meta);
+        return Err(io_err(e));
+    }
+    // Declared before the document: on an error the file is closed first.
+    let held = Held {
+        data,
+        from,
+        from_meta,
+        adopted: false,
+    };
+    let opts = open_options(&m.layout, m.tail)?;
+    let mut doc = Document::open(&held.data, opts)?;
+    while !doc.index_step(64 << 20)? {}
+    doc.forget_path();
     if m.notes_off {
         doc.set_keep_notes(false);
     }
-    Ok((doc, format!("{} (recovered)", m.title)))
+    Ok((doc, format!("{} (recovered)", m.title), held))
 }
 
-/// After a recovered copy was opened as document `doc`: the copy becomes
-/// that document's own recovery copy (so it is still there if the app
-/// stops again before the next autosave).
-pub fn adopt(index: u32, doc: u32) {
-    let (Ok(s), Ok((data, meta))) = (store(), listed(index)) else {
-        return;
-    };
-    let (to_data, to_meta) = names(s, &s.session, doc);
-    if fs::rename(&data, &to_data).is_ok() {
-        if let Some(mut m) = read_meta(&meta) {
-            m.session = s.session.clone();
-            m.doc = doc;
-            if let Ok(json) = serde_json::to_vec(&m) {
-                let _ = write_small(&to_meta, &json);
-            }
-        }
+/// The opened copy is document `doc` now, and stays its recovery copy until a
+/// newer one is written or the tab is saved or closed.
+pub fn adopt(mut held: Held, doc: u32) -> Owned {
+    held.adopted = true;
+    let _ = fs::remove_file(&held.from_meta);
+    if let Ok(s) = store() {
+        state(s).held.insert(doc, held.data.clone());
     }
-    let _ = fs::remove_file(meta);
-    let _ = fs::remove_file(data);
+    Owned(held.data.clone())
 }
 
 /// Throw a listed copy away.
@@ -675,19 +891,17 @@ fn read_capped(p: &Path, cap: u64) -> CmdResult<Vec<u8>> {
     Ok(buf)
 }
 
-fn document_from(
-    bytes: Vec<u8>,
-    layout: &Layout,
-    ext: Option<&str>,
-    tail: usize,
-) -> CmdResult<Document> {
-    let opts = natendo_engine::OpenOptions {
+fn open_options(layout: &Layout, tail: usize) -> CmdResult<natendo_engine::OpenOptions> {
+    Ok(natendo_engine::OpenOptions {
         dialect: Some(layout.dialect()?),
         skip_lines: Some(layout.skip_lines),
         tail_bytes: (tail > 0).then_some(tail),
         ..Default::default()
-    };
-    let mut d = Document::from_bytes(bytes, opts, ext)?;
+    })
+}
+
+fn document_from(bytes: Vec<u8>, layout: &Layout, ext: Option<&str>) -> CmdResult<Document> {
+    let mut d = Document::from_bytes(bytes, open_options(layout, 0)?, ext)?;
     while !d.index_step(64 << 20)? {}
     Ok(d)
 }
@@ -918,7 +1132,7 @@ pub fn open_version(
             .ok_or_else(|| CmdError::new("bad_request", "list the earlier saves again"))?
     };
     let bytes = read_capped(&path, MAX_VERSION_BYTES)?;
-    document_from(bytes, layout, ext, 0)
+    document_from(bytes, layout, ext)
 }
 
 #[cfg(test)]
@@ -983,18 +1197,19 @@ mod tests {
         let items = list().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "t.csv");
-        let (rd, title) = open(0).unwrap();
+        let (rd, title, held) = open(0).unwrap();
         assert_eq!(title, "t.csv (recovered)");
         assert_eq!(rd.cell(1, 1).as_deref(), Some("two"));
         assert!(rd.path().is_none());
-        adopt(0, 9);
+        let own = adopt(held, 9);
         assert!(!od.exists() && !om.exists());
-        assert!(names(s, &s.session, 9).0.exists());
+        // Still a described copy: offered again if the app stops now.
+        assert!(own.0.exists() && own.0.with_extension(META_EXT).exists());
         // Closing and quitting remove the session's copies.
         forget(7);
         assert!(!data.exists() && !meta.exists());
         forget_session();
-        assert!(!names(s, &s.session, 9).0.exists());
+        assert!(!own.0.exists() && !own.0.with_extension(META_EXT).exists());
 
         // Report notes (C4): set-aside rows are only in the notes, so the copy
         // holds them (even with the save switch off) and the recovered tab has
@@ -1025,7 +1240,10 @@ mod tests {
         fs::write(&om, serde_json::to_vec(&m).unwrap()).unwrap();
         fs::remove_file(&meta).unwrap();
         assert_eq!(list().unwrap().len(), 1);
-        let (mut rd, _) = open(0).unwrap();
+        // An open that is not adopted puts the copy back.
+        drop(open(0).unwrap());
+        assert!(od.exists() && om.exists());
+        let (mut rd, _, held) = open(0).unwrap();
         assert_eq!(rd.total_rows(), 2);
         let n = rd.note_counts();
         assert_eq!((n.above_file, n.below_file, n.keep), (1, 1, false));
@@ -1037,7 +1255,64 @@ mod tests {
         })
         .unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), report);
-        discard(0).unwrap();
+        // Closing the tab removes the file it was recovered from.
+        let own = adopt(held, 12);
+        let file = own.0.clone();
+        drop(own);
+        assert!(!file.exists() && !file.with_extension(META_EXT).exists());
+        assert!(list().unwrap().is_empty());
+
+        // Size rules, with made-up limits and free space.
+        let d = doc("a,b\n1,2\n");
+        let never = || false;
+        let limits = |copy, total| Limits {
+            copy,
+            total,
+            reserve: 100,
+        };
+        let run = |l: &Limits, free: u64| {
+            let b = begin_with(&d, 901, "s.csv", &never, l, &move || Some(free)).unwrap();
+            finish_copy(b, &|| true).unwrap()
+        };
+        assert_eq!(run(&limits(7, 1 << 20), 1 << 20), Autosaved::TooLarge);
+        assert_eq!(run(&limits(1 << 20, 1 << 20), 107), Autosaved::NoRoom);
+        assert!(matches!(
+            run(&limits(1 << 20, 1 << 20), 108),
+            Autosaved::Written { .. }
+        ));
+        // A full folder refuses a new copy and removes nobody's.
+        let (other, _) = names(s, &s.session, 901);
+        let full = limits(1 << 20, 1);
+        let b = begin_with(&d, 902, "f.csv", &never, &full, &|| None).unwrap();
+        assert_eq!(finish_copy(b, &|| true).unwrap(), Autosaved::Full);
+        assert!(other.exists() && other.with_extension(META_EXT).exists());
+
+        // Saved or closed between writing and renaming: no copy is left.
+        let b = begin_copy(&d, 901, "s.csv", &never).unwrap();
+        forget(901);
+        assert_eq!(finish_copy(b, &|| true).unwrap(), Autosaved::Skipped);
+        assert!(!other.exists() && !other.with_extension(META_EXT).exists());
+        let b = begin_copy(&d, 901, "s.csv", &never).unwrap();
+        assert_eq!(finish_copy(b, &|| false).unwrap(), Autosaved::Skipped);
+        assert!(!other.exists());
+
+        // A crash mid-write leaves a temporary file; the last good copy stays
+        // and the next start removes the left-over.
+        assert!(matches!(
+            write_copy(&d, 903, "c.csv", &never).unwrap(),
+            Autosaved::Written { .. }
+        ));
+        let (data, meta) = names(s, &s.session, 903);
+        let Begun::Ready(mut p) = begin_copy(&d, 903, "c.csv", &never).unwrap() else {
+            panic!("not written");
+        };
+        p.temp.file = None;
+        let left = p.temp.path.clone();
+        std::mem::forget(p);
+        assert!(left.exists());
+        prune_old(&s.recovery);
+        assert!(!left.exists() && data.exists() && meta.exists());
+        forget(903);
 
         // Earlier saves: none while the switch is off...
         let file = base.join("data.csv");
@@ -1070,10 +1345,34 @@ mod tests {
             left: 4,
             cancel: &never,
             too_large: false,
+            free: &|| None,
+            reserve: 0,
+            unchecked: 0,
+            no_room: false,
         };
         assert!(w.write_all(b"abc").is_ok());
         assert!(w.write_all(b"de").is_err());
         assert!(w.too_large);
+    }
+
+    #[test]
+    fn capped_writer_goes_in_pieces_and_watches_the_disk() {
+        let never = || false;
+        let mut w = Capped {
+            inner: io::sink(),
+            left: u64::MAX,
+            cancel: &never,
+            too_large: false,
+            free: &|| Some(9),
+            reserve: 10,
+            unchecked: 0,
+            no_room: false,
+        };
+        let big = vec![0u8; WRITE_PIECE * 3];
+        assert_eq!(w.write(&big).unwrap(), WRITE_PIECE);
+        w.unchecked = SPACE_CHECK;
+        assert!(w.write_all(&big).is_err());
+        assert!(w.no_room);
     }
 }
 

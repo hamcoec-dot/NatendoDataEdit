@@ -28,6 +28,9 @@ use rayon::prelude::*;
 
 /// Rows serialized together in parallel before being written in order.
 const SAVE_CHUNK: usize = 1 << 14;
+/// Unchanged rows are gathered into writes of about this many bytes, so the
+/// writer is asked (and can say stop) all along a big file.
+const RUN_BYTES: usize = 4 << 20;
 
 /// A rewritten row made ahead of the write (see `Document::write_rows`).
 struct Made {
@@ -397,7 +400,7 @@ impl Document {
                         if pre.is_none() && brk == own {
                             let (a, b) = self.index.row_range(id as u64).expect("original row");
                             run = match run {
-                                Some((s, e)) if e == a => Some((s, b)),
+                                Some((s, e)) if e == a && e - s < RUN_BYTES => Some((s, b)),
                                 other => {
                                     if let Some((s, e)) = other {
                                         w.write_all(&data[s..e])?;

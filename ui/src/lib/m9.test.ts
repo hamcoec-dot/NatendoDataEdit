@@ -143,6 +143,12 @@ describe("autosave and suggestions", () => {
     expect(autosaveDue(10 * 60_000, 0, 2, false, true)).toBe(false);
     expect(autosaveDue(10 * 60_000, 0, 2, true, false)).toBe(false);
     expect(autosaveDue(5, null, 2, true, true)).toBe(true);
+    // Big copies: at most every 10 minutes, or less often when so set.
+    const big = 250 * 1024 * 1024;
+    expect(autosaveDue(9 * 60_000, 0, 2, true, true, big)).toBe(false);
+    expect(autosaveDue(10 * 60_000, 0, 2, true, true, big)).toBe(true);
+    expect(autosaveDue(10 * 60_000, 0, 15, true, true, big)).toBe(false);
+    expect(autosaveDue(3 * 60_000, 0, 2, true, true, big - 1)).toBe(true);
   });
   it("words suggestions", () => {
     const d = describeSuggestion({ kind: "spaces", col: 1, count: 3, examples: [" a"], fix: { fix: "clean", cols: [1], step: { tool: "spaces", how: "trim" } } }, () => "Name");

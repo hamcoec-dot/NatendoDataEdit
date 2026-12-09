@@ -267,7 +267,10 @@ everything is also in command search.
   and line breaks.
 - **Never lose work:** automatic recovery copies after a crash, a list of
   earlier saves to go back to, Revert, and saves written to a temporary file
-  first and then moved into place.
+  first and then moved into place. Big files get recovery copies too, up to
+  4 GB each (12 GB in all). Copies of 250 MB or more are made at most every
+  10 minutes. A copy is only made when the drive has room for its estimated
+  size plus 5 GB free; if not, the status bar says so.
 - **Outside changes:** when another program saves, deletes or moves an open
   file, a banner under the tabs says so (the app looks when you come back to
   it, switch tabs, and every 20 seconds). **Reload** reads the file again and

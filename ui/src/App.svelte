@@ -145,7 +145,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import { fillOrders, orderFromCells, unchangedTabs, type FromCells, type ScaleKind, type ToolKind } from "./lib/m10";
   import { buildHtml, HTML_CELL_CHARS, MAX_HTML_CELLS } from "./lib/cliphtml";
   import { copiedCols, heldCols, leftOutCols, widenRows, insertLabel, insertOffer, isInsertCopiedKey, type ClipNow, type CopyRec } from "./lib/clipinsert";
-  import { autosaveDue, type RecoveryItem, type Suggestion, type Suggestions, type VersionItem } from "./lib/m9";
+  import { autosaveDue, BIG_COPY_BYTES, type RecoveryItem, type Suggestion, type Suggestions, type VersionItem } from "./lib/m9";
   import { BASIC_KEYS, cleanFormat, defaultFormat, describeFormat, displayFor, formatSteps, keyGroups, leftNote, MAX_ROW_LINES, type DisplayFormat, type FormatKind } from "./lib/m9";
   import { hidingCode } from "./lib/numfmt";
   import { canvasMeasure, defaultPage, FIT_SAMPLE_ROWS, measureWidths, newCheck, printBlock, printFit, printHtml, PRINT_MAX_CELLS, PRINT_MAX_ROWS, type PrintView } from "./lib/m8";
@@ -265,6 +265,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   let recovery = $state<{ mode: "recover" | "versions"; items: (RecoveryItem | VersionItem)[] | null; doc: number; name: string } | null>(null);
   /** When each tab last got a recovery copy, or first had unsaved changes (ms). */
   const autosavedAt = new Map<number, number>();
+  /** The size of each tab's last recovery copy. */
+  const copyBytes = new Map<number, number>();
   let autosaveNote = $state("");
   /** Clean-up suggestions: what the last scan found (null while scanning). */
   let suggest = $state<{ found: Suggestions | null; busy: boolean } | null>(null);
@@ -7151,15 +7153,21 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       }
       // The first unsaved change starts the clock.
       if (!autosavedAt.has(t.id)) autosavedAt.set(t.id, now);
-      if (!autosaveDue(now, autosavedAt.get(t.id) ?? null, prefs.data.autosaveMinutes, t.info.modified, t.info.indexed && !t.busy)) continue;
+      if (!autosaveDue(now, autosavedAt.get(t.id) ?? null, prefs.data.autosaveMinutes, t.info.modified, t.info.indexed && !t.busy, copyBytes.get(t.id))) continue;
       try {
         const r = await backend().autosave(t.id);
-        if (r.kind === "written" || r.kind === "unchanged") autosavedAt.set(t.id, Date.now());
+        if (r.kind === "written") copyBytes.set(t.id, r.bytes);
+        // "unchanged" does not put off a big copy's next turn by another 10 minutes.
+        if (r.kind === "written" || (r.kind === "unchanged" && (copyBytes.get(t.id) ?? 0) < BIG_COPY_BYTES)) autosavedAt.set(t.id, Date.now());
         if (r.kind === "written" && t === tab) autosaveNote = `Recovery copy kept ${new Date(r.at * 1000).toLocaleTimeString(undefined, { timeStyle: "short" })}`;
         if (r.kind === "too_large") {
           // Asked again only after the usual wait.
           autosavedAt.set(t.id, Date.now());
           if (t === tab) autosaveNote = "Too large for a recovery copy";
+        }
+        if (r.kind === "no_room") {
+          autosavedAt.set(t.id, Date.now());
+          if (t === tab) autosaveNote = "No recovery copy: not enough free disk space";
         }
         if (r.kind === "full") {
           autosavedAt.set(t.id, Date.now());

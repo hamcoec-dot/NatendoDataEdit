@@ -570,16 +570,21 @@ export type Autosaved =
   | { kind: "written"; at: number; bytes: number }
   | { kind: "unchanged" }
   | { kind: "too_large" }
+  | { kind: "no_room" }
   | { kind: "full" }
   | { kind: "skipped" }
   | { kind: "off" };
 
 /** Whether a tab is due a recovery copy: unsaved changes, loaded, nothing
  *  running, and `minutes` since its last copy (or since it changed first). */
-export function autosaveDue(now: number, last: number | null, minutes: number, modified: boolean, ready: boolean): boolean {
+export function autosaveDue(now: number, last: number | null, minutes: number, modified: boolean, ready: boolean, lastBytes = 0): boolean {
   if (!modified || !ready) return false;
-  return last === null || now - last >= Math.max(1, minutes) * 60_000;
+  const wait = lastBytes >= BIG_COPY_BYTES ? Math.max(10, minutes) : Math.max(1, minutes);
+  return last === null || now - last >= wait * 60_000;
 }
+
+/** Recovery copies this big are made at most every 10 minutes, to spare the disk. */
+export const BIG_COPY_BYTES = 250 * 1024 * 1024;
 
 // ---- colours of custom codes ([Red] and the rest) ----------------------------------
 

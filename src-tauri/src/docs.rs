@@ -516,6 +516,9 @@ pub struct Entry {
     updates: Mutex<Option<UpdatesKept>>,
     /// Notes and flags (loaded from beside the file when first asked).
     notes: Mutex<Option<natendo_engine::notes::NoteBook>>,
+    /// The file a recovered tab reads from. Keep it after `doc`: fields are
+    /// dropped in order, so the file is closed before it is removed.
+    recovered: Mutex<Option<crate::recovery::Owned>>,
 }
 
 /// One encoding of the picker.
@@ -2274,6 +2277,7 @@ impl Docs {
             matched: Mutex::new(None),
             updates: Mutex::new(None),
             notes: Mutex::new(None),
+            recovered: Mutex::new(None),
             too_large: AtomicU64::new(0),
             copy_cancelled: AtomicBool::new(false),
             pivots: Mutex::new(Vec::new()),
@@ -2651,7 +2655,13 @@ impl Docs {
             .map(|n| n.to_string_lossy().into_owned())
             .or(title)
             .unwrap_or_else(|| "Untitled".into());
-        let r = crate::recovery::write_copy(&d, id, &name, &|| entry.change_waiting())?;
+        let begun = crate::recovery::begin_copy(&d, id, &name, &|| entry.change_waiting())?;
+        // Flushing and renaming take a while for a big copy: changes must not
+        // wait for them.
+        drop(d);
+        let r = crate::recovery::finish_copy(begun, &|| {
+            !entry.closed.load(Ordering::SeqCst) && !entry.private.load(Ordering::SeqCst)
+        })?;
         match r {
             Autosaved::Written { .. } => {
                 entry.autosaved.store(rev, Ordering::Relaxed);
@@ -2673,10 +2683,14 @@ impl Docs {
 
     /// Open a recovery copy left by an earlier run as a new unsaved tab.
     pub fn recovery_open(&self, index: u32) -> CmdResult<DocInfo> {
-        let (mut doc, title) = crate::recovery::open(index)?;
-        doc.mark_modified();
+        let (doc, title, held) = crate::recovery::open(index)?;
+        let rev = doc.revision();
         let info = self.insert_titled(doc, Some(title))?;
-        crate::recovery::adopt(index, info.id);
+        let entry = self.get(info.id)?;
+        *entry.recovered.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some(crate::recovery::adopt(held, info.id));
+        // The file it reads from is its copy until something changes.
+        entry.autosaved.store(rev, Ordering::Relaxed);
         Ok(info)
     }
 
@@ -11056,6 +11070,185 @@ mod tests {
         panic!("indexing did not finish");
     }
 
+    /// A made-up CSV of about `bytes` bytes.
+    fn big_csv(path: &Path, bytes: u64) {
+        use std::io::Write;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        w.write_all(b"id,name,city,note,amount\r\n").unwrap();
+        let (mut n, mut done) = (0u64, 0u64);
+        while done < bytes {
+            let line = format!(
+                "{n:09},Person Number {n:09},Madeup Town {:03},{:-<40},{:07}.00\r\n",
+                n % 997,
+                "x",
+                n % 100_000
+            );
+            w.write_all(line.as_bytes()).unwrap();
+            done += line.len() as u64;
+            n += 1;
+        }
+        w.flush().unwrap();
+    }
+
+    // Run alone: cargo test --release -p natendo-data-edit --lib big_copy_never_stalls -- --ignored --nocapture
+    #[test]
+    #[ignore = "writes a 1 GB file"]
+    fn big_copy_never_stalls_typing() {
+        use std::time::{Duration, Instant};
+        let base = crate::testdir::path("nde-recovery-stall");
+        std::fs::create_dir_all(&base).unwrap();
+        crate::recovery::init(base.clone());
+        let p = base.join("big.csv");
+        big_csv(&p, 1 << 30);
+        let docs = Docs::default();
+        let id = docs.open_path(&p, false).unwrap().id;
+        while !docs.info(id).unwrap().indexed {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let e = docs.get(id).unwrap();
+        let mut n = 0u64;
+        let mut edit = || {
+            n += 1;
+            let t = Instant::now();
+            docs.set_cells(id, vec![(1 + n * 1000, 1, format!("edit {n}"))])
+                .unwrap();
+            t.elapsed()
+        };
+        let copy = || {
+            e.changed_at.store(0, Ordering::Relaxed);
+            e.autosaved.store(u64::MAX, Ordering::Relaxed);
+            docs.autosave(id).unwrap()
+        };
+        edit();
+        let t = Instant::now();
+        assert!(matches!(copy(), Autosaved::Written { .. }));
+        println!("whole copy: {:?}", t.elapsed());
+
+        // An edit every 200 ms while copies are being made.
+        let stop = AtomicBool::new(false);
+        let (mut worst, mut stopped) = (Duration::ZERO, 0u32);
+        std::thread::scope(|sc| {
+            let copier = sc.spawn(|| {
+                let mut stopped = 0;
+                while !stop.load(Ordering::SeqCst) {
+                    match copy() {
+                        Autosaved::Skipped => stopped += 1,
+                        Autosaved::Written { .. } => {}
+                        other => panic!("{other:?}"),
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                stopped
+            });
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(200));
+                worst = worst.max(edit());
+            }
+            stop.store(true, Ordering::SeqCst);
+            stopped = copier.join().unwrap();
+        });
+        println!("worst edit while writing: {worst:?} ({stopped} copies stopped)");
+
+        // Edits while a finished copy is being flushed and renamed.
+        let mut flushing = Duration::ZERO;
+        for _ in 0..3 {
+            edit();
+            let len = std::fs::metadata(&p).unwrap().len();
+            std::thread::scope(|sc| {
+                let copier = sc.spawn(copy);
+                let full = || {
+                    std::fs::read_dir(base.join("recovery"))
+                        .unwrap()
+                        .flatten()
+                        .any(|f| {
+                            f.path().extension().is_some_and(|x| x == "tmp")
+                                && std::fs::metadata(f.path()).is_ok_and(|m| m.len() >= len)
+                        })
+                };
+                while !full() && !copier.is_finished() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                flushing = flushing.max(edit());
+                println!("copy edited at the end: {:?}", copier.join().unwrap());
+            });
+        }
+        println!("worst edit while flushing: {flushing:?}");
+        assert!(worst < Duration::from_millis(100), "{worst:?}");
+        assert!(flushing < Duration::from_millis(100), "{flushing:?}");
+        docs.close(id);
+        drop(e);
+        crate::recovery::forget_session();
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // Run alone: cargo test --release -p natendo-data-edit --lib recovering_big -- --ignored --nocapture
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes a 300 MB file and measures this process's memory"]
+    fn recovering_big_copy_costs_what_opening_does() {
+        let peak = || -> u64 {
+            let ask = format!("(Get-Process -Id {}).PeakWorkingSet64", std::process::id());
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &ask])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+        };
+        let base = crate::testdir::path("nde-recovery-memory");
+        std::fs::create_dir_all(&base).unwrap();
+        crate::recovery::init(base.clone());
+        let p = base.join("big.csv");
+        big_csv(&p, 300 << 20);
+        let doc = Document::open_indexed(&p, OpenOptions::default(), None).unwrap();
+        let opened = peak();
+        let t = std::time::Instant::now();
+        let begun = crate::recovery::begin_copy(&doc, 1, "big.csv", &|| false).unwrap();
+        let r = crate::recovery::finish_copy(begun, &|| true).unwrap();
+        assert!(matches!(r, Autosaved::Written { .. }), "{r:?}");
+        println!("copy: {:?}", t.elapsed());
+        drop(doc);
+        // The copy as one left by an earlier run.
+        let dir = base.join("recovery");
+        for f in std::fs::read_dir(&dir).unwrap().flatten() {
+            let ext = f.path().extension().unwrap().to_string_lossy().into_owned();
+            let to = dir.join(format!("dead-1.{ext}"));
+            std::fs::rename(f.path(), &to).unwrap();
+            if ext == "json" {
+                let text = std::fs::read_to_string(&to).unwrap();
+                let mut m: serde_json::Value = serde_json::from_str(&text).unwrap();
+                m["session"] = "dead".into();
+                std::fs::write(&to, m.to_string()).unwrap();
+            }
+        }
+        assert_eq!(crate::recovery::list().unwrap().len(), 1);
+        let t = std::time::Instant::now();
+        let docs = Docs::default();
+        let id = docs.recovery_open(0).unwrap().id;
+        let recovered = peak();
+        println!(
+            "recover: {:?}; peak opening {} MB, after recovering {} MB",
+            t.elapsed(),
+            opened >> 20,
+            recovered >> 20
+        );
+        assert!(recovered <= opened + opened / 10);
+        // Byte for byte.
+        let out = base.join("out.csv");
+        docs.get(id)
+            .unwrap()
+            .read()
+            .write_copy(&mut std::fs::File::create(&out).unwrap())
+            .unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), std::fs::read(&p).unwrap());
+        docs.close(id);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(left, 0, "the tab's file goes when it closes");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn autosave_waits_and_readers_give_way() {
         let p = tmp(
@@ -11104,6 +11297,13 @@ mod tests {
         assert!(docs
             .selection_totals(id, 0, 2, 0, 2, ReadOptions::default(), false)
             .is_ok());
+        // None while a job runs on the document, or while it is private.
+        let job = e.start("Testing").unwrap();
+        assert_eq!(docs.autosave(id).unwrap(), Autosaved::Skipped);
+        drop(job);
+        docs.set_private(id, true).unwrap();
+        assert_eq!(docs.autosave(id).unwrap(), Autosaved::Skipped);
+        docs.set_private(id, false).unwrap();
         // One copy at a time.
         e.changed_at.store(0, Ordering::Relaxed);
         e.autosaving.store(true, Ordering::SeqCst);
