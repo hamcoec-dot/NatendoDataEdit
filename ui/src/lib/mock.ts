@@ -1655,6 +1655,7 @@ export class MockBackend implements Backend {
     d.info.total_rows = this.totalRows(d);
     d.info.filtered = d.shown !== null || d.hidden !== null;
     d.info.hidden_rows = d.hidden?.size ?? 0;
+    d.info.first_row_hidden = d.hidden?.has(d.order ? (d.order[0] ?? 0) : 0) ?? false;
     d.info.has_filter = d.shown !== null;
     d.info.filter_cols = d.filter?.columns.map((c) => c.col) ?? [];
     d.info.cols = this.colCount(d);

@@ -1051,6 +1051,12 @@ impl Document {
         self.view.as_ref().is_some_and(View::filters)
     }
 
+    /// Whether the user hid the first row (the title row, when there is one).
+    pub fn first_row_hidden(&self) -> bool {
+        self.id_of_pos(0)
+            .is_some_and(|id| self.view.as_ref().is_some_and(|v| v.is_hidden(id)))
+    }
+
     /// Rows the user hid that are still in the document.
     pub fn hidden_rows(&self) -> u64 {
         let Some(v) = &self.view else { return 0 };

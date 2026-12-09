@@ -1916,6 +1916,8 @@ pub struct DocInfo {
     pub seq: u64,
     /// Rows the user hid (still saved).
     pub hidden_rows: u64,
+    /// The user hid the first row (the title row, when there is one).
+    pub first_row_hidden: bool,
     /// Protected columns (changes pass them over).
     pub protected: Vec<u32>,
     /// Cells the last change left alone in protected columns.
@@ -10755,6 +10757,7 @@ fn describe(id: u32, d: &Document, line_by_line: bool, error: Option<String>) ->
         stale: false,
         seq: INFO_SEQ.fetch_add(1, Ordering::SeqCst) + 1,
         hidden_rows: d.hidden_rows(),
+        first_row_hidden: d.first_row_hidden(),
         protected: d.protected_cols(),
         protected_skipped: d.protected_skipped(),
         has_filter: d.has_filter(),

@@ -77,6 +77,8 @@ export interface DocInfo {
   read_only: boolean;
   /** Rows the user hid (still saved). */
   hidden_rows: number;
+  /** The user hid the first row (the title row, when there is one). */
+  first_row_hidden?: boolean;
   /** Protected columns (changes pass them over). */
   protected?: number[];
   /** Cells the last change left alone in protected columns. */

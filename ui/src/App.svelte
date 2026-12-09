@@ -6297,7 +6297,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     // The title row stays even when it is not showing.
     if (t.header && n > 0 && (await backend().shownRowsAt(t.id, [0]).catch(() => [0]))[0] === null) {
       n--;
-      if (byHand > 0) byHand--;
+      // Only a title hidden by hand is among the hand-hidden count.
+      if (byHand > 0 && t.info.first_row_hidden) byHand--;
     }
     if (n <= 0) {
       say("No rows are hidden, so there is nothing to delete.");
