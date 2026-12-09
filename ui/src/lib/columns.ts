@@ -21,6 +21,18 @@ export interface ColSnap {
   aligns?: [number, Align][];
   clips?: number[];
   totals?: [number, TotalChoice][];
+  filtered?: number[];
+}
+
+/** Sorted column numbers as ranges (first, past the last). */
+export function rangesOf(cols: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const c of cols) {
+    const last = out[out.length - 1];
+    if (last && last[1] === c) last[1] = c + 1;
+    else out.push([c, c + 1]);
+  }
+  return out;
 }
 
 export class Columns {
@@ -35,6 +47,9 @@ export class Columns {
   clips = new Set<number>();
   /** What the totals row shows per column (others: suggested). */
   totals = new Map<number, TotalChoice>();
+  /** The columns Filter columns hid (not the ones hidden by hand). Showing
+   *  one by any other way takes it out. */
+  filtered = new Set<number>();
   /** Widths of hidden columns before they were hidden, so showing them
    *  again gives them back (only those not at the default width). */
   private hiddenWas = new Map<number, number>();
@@ -83,6 +98,7 @@ export class Columns {
     const was = this.widths.get(c);
     if (width === 0 && was !== undefined && was !== 0) this.hiddenWas.set(c, was);
     else if (width !== 0) this.hiddenWas.delete(c);
+    if (width !== 0) this.filtered.delete(c);
     if (width === this.defaultWidth) {
       if (!this.widths.delete(c)) return;
     } else {
@@ -108,6 +124,7 @@ export class Columns {
         changed = true;
       }
       this.hiddenWas.delete(c);
+      this.filtered.delete(c);
     }
     if (changed) this.rebuild();
   }
@@ -123,7 +140,7 @@ export class Columns {
       if (i === undefined) seen.set(j, (i = seen.size));
       return [c, i];
     });
-    return JSON.stringify([this.defaultWidth, [...this.widths], [...this.hiddenWas], [...seen.keys()], f, [...this.wraps], [...this.aligns], [...this.clips], [...this.totals]]);
+    return JSON.stringify([this.defaultWidth, [...this.widths], [...this.hiddenWas], [...seen.keys()], f, [...this.wraps], [...this.aligns], [...this.clips], [...this.totals], [...this.filtered]]);
   }
 
   /** The formats, sorted, with one copy of each distinct format shared by its columns. */
@@ -150,6 +167,7 @@ export class Columns {
       aligns: [...this.aligns].sort((a, b) => a[0] - b[0]),
       clips: [...this.clips].sort((a, b) => a - b),
       totals: [...this.totals].sort((a, b) => a[0] - b[0]),
+      filtered: [...this.filtered].sort((a, b) => a - b),
     };
   }
 
@@ -163,6 +181,7 @@ export class Columns {
     this.aligns = new Map(s.aligns ?? []);
     this.clips = new Set(s.clips ?? []);
     this.totals = new Map(s.totals ?? []);
+    this.filtered = new Set(s.filtered ?? []);
     this.rebuild();
   }
 
@@ -175,6 +194,7 @@ export class Columns {
     this.aligns.clear();
     this.clips.clear();
     this.totals.clear();
+    this.filtered.clear();
     this.rebuild();
   }
 
@@ -224,6 +244,7 @@ export class Columns {
       if (to !== null) was.set(to, w);
     }
     this.hiddenWas = was;
+    this.filtered = new Set([...this.filtered].map(move).filter((c) => c !== null));
     this.rebuild();
   }
 
@@ -244,6 +265,7 @@ export class Columns {
     this.clips = new Set([...this.clips].map(place));
     this.totals = new Map([...this.totals].map(([c, t]) => [place(c), t]));
     this.hiddenWas = new Map([...this.hiddenWas].map(([c, w]) => [place(c), w]));
+    this.filtered = new Set([...this.filtered].map(place));
     this.rebuild();
   }
 
@@ -347,6 +369,29 @@ export class Columns {
     if (was === undefined) this.widths.delete(c);
     else this.widths.set(c, was);
     this.hiddenWas.delete(c);
+    this.filtered.delete(c);
+  }
+
+  /** Filter columns: show what the last run hid, then hide these ranges
+   *  (first, past the last). Columns hidden by hand are not taken over. One
+   *  rebuild, however many columns. */
+  setFiltered(ranges: [number, number][]): void {
+    for (const c of [...this.filtered]) this.unhide(c);
+    for (const [from, to] of ranges) {
+      for (let c = from; c < to; c++) {
+        const was = this.widths.get(c);
+        if (was === 0) continue;
+        if (was !== undefined) this.hiddenWas.set(c, was);
+        this.widths.set(c, 0);
+        this.filtered.add(c);
+      }
+    }
+    this.rebuild();
+  }
+
+  /** The columns Filter columns hid, as ranges. */
+  filteredRanges(): [number, number][] {
+    return rangesOf([...this.filtered].sort((a, b) => a - b));
   }
 
   /** Whether any column in from..to (to not included) is hidden. */

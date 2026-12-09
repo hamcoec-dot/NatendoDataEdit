@@ -3,7 +3,7 @@
 
 import { placeCheck, placeTableCheck, shiftChecks, shiftTableChecks } from "./m8";
 import type { DiskNote } from "./disk";
-import type { Check, FindSpec, HistoryKept, TableCheck } from "./backend";
+import type { Check, ColumnQuery, FindSpec, HistoryKept, TableCheck } from "./backend";
 import type { Highlight } from "./views";
 import type { ColumnScale } from "./m10";
 import type { SortSpec } from "./backend";
@@ -443,6 +443,10 @@ export class Tab {
    *  rules, colour scales, checks, the filter and sort as last run) back and
    *  forth with the columns. As many as the engine keeps undo steps. */
   private colMoves: { pos: number; at: number; count: number; to: number }[] = [];
+  /** Filter columns as last run, for the status bar's "Run again". */
+  columnQuery: ColumnQuery | null = null;
+  /** The last Undo or Redo changed how many columns there are. */
+  private colsReshaped = false;
   /** What Cut (Ctrl+X) marked, waiting for Paste to move it; dropped by
    *  Esc, another cut or copy, or any change (`pos` is the undo position). */
   cut = $state<{ kind: "cols" | "rows" | "cells"; rect: Rect; pos: number; clip: string; inside: boolean } | null>(null);
@@ -758,7 +762,12 @@ export class Tab {
    *  back too; data checks follow the rename rules instead). */
   restoreView(s: ViewSnap, engine: boolean): void {
     const l = s.look;
+    // Filter columns is not an Undo step: it stays as it is now, unless
+    // columns come back or go (then the kept look says which were hidden).
+    const filtered = engine && this.colsReshaped ? null : this.columns.filteredRanges();
+    this.colsReshaped = false;
     this.columns.restore(l.cols);
+    if (filtered) this.columns.setFiltered(filtered);
     this.highlights = structuredClone(l.highlights);
     this.highlightVersion++;
     this.scales = structuredClone(l.scales);
@@ -821,6 +830,8 @@ export class Tab {
     if (!info.has_filter) this.filter = null;
     const before = this.info.history_pos;
     const after = info.history_pos;
+    if (after < before || (after > before && this.redoing > 0)) this.colsReshaped ||= info.cols !== this.info.cols;
+    else if (after > before) this.colsReshaped = false;
     // Several blocks stand for rows and columns as they were: other rows
     // (a filter, undo, redo) or a changed shape make them stale.
     if (this.extra.length && (structural || after < before || this.redoing > 0 || info.has_filter !== this.info.has_filter || info.hidden_rows !== this.info.hidden_rows)) this.extra = [];

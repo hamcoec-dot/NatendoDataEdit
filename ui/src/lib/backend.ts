@@ -826,6 +826,17 @@ export interface ColumnFilter {
   name?: string | null;
 }
 export type ChipCombine = "and" | "or";
+/** What makes a column show in Filter columns (as `colfilter.rs`). */
+export type ColumnTest =
+  | { type: "name"; rule: Rule }
+  | { type: "values"; rule: Rule; every?: boolean }
+  | { type: "not_empty" }
+  | { type: "varied" };
+export interface ColumnQuery {
+  test: ColumnTest;
+  keep_first: boolean;
+}
+
 export interface FilterSpec {
   columns: ColumnFilter[];
   keep_first: boolean;
@@ -2243,6 +2254,8 @@ export interface Backend {
   /** Switch, invert, rename or remove a chip, Match all/any, Invert all (one undo step). */
   filterChange(doc: number, change: ChipChange): Promise<DocInfo>;
   filterValues(doc: number, col: number, spec: FilterSpec, search: string | null): Promise<ValueList>;
+  /** Filter columns: one answer per column (the job "Filtering columns", so it has progress and Cancel). */
+  columnsMatching(doc: number, query: ColumnQuery): Promise<boolean[]>;
   findNext(doc: number, spec: FindSpec, from: [number, number] | null, backward: boolean): Promise<Found | null>;
   findAll(doc: number, spec: FindSpec): Promise<FindAll>;
   /** Count matches ("3 of 1,204"); a newer count or a change cancels it
@@ -3042,6 +3055,9 @@ class TauriBackend implements Backend {
   }
   filterChange(doc: number, change: ChipChange) {
     return call<DocInfo>("filter_change", { doc, change });
+  }
+  columnsMatching(doc: number, query: ColumnQuery) {
+    return call<boolean[]>("columns_matching", { doc, query });
   }
   filterValues(doc: number, col: number, spec: FilterSpec, search: string | null) {
     return call<ValueList>("filter_values", { doc, col, spec, search });

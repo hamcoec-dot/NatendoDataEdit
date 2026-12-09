@@ -193,6 +193,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "search a whole folder": ["tools.searchFolder"],
   "sort by several columns numbers": ["data.sort", "data.orderFromCells", "data.sortAsc", "data.sortDesc", "tools.flip", "data.shuffle", "data.sortColsAsc", "data.sortColsDesc"],
   "quick filter a filter builder": ["data.filter", "data.filterMenu", "data.filterBySel", "data.clearFilter"],
+  "filter columns": ["data.filterColumns", "tools.deleteHiddenCols"],
   "saved views": ["view.saveView", "view.applyView", "view.saveViewFile", "view.openViewFile"],
   "find duplicate rows and remove": ["data.removeDuplicates", "data.showDuplicates"],
   "column lists start empty": ["data.removeDuplicates", "data.showDuplicates", "data.mergeRows", "data.subtotals", "data.group", "tools.fillBlanks"],

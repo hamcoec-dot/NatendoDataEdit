@@ -914,6 +914,20 @@ everything is also in command search.
   move. A recipe or saved view that sorts by a custom order holds its values.
 - Quick filter, a filter builder for more complex rules, and largest or
   smallest N (rows or percent).
+- **Filter columns:** Data > Filter columns… (also on a column heading's
+  right-click menu) shows only the columns that match and hides the rest. Look
+  at the column **names** (the column letters when there is no title row) or
+  at their **values** in the rows showing now (title row left out), where a
+  column shows when **any** value matches or **every** value does (empty cells
+  count too), with one or two of the row filter's conditions. Or leave out
+  empty columns, or columns with one value only. The dialog counts the matches
+  first. The status bar then says "Columns filtered: 12 of 40" (12 columns
+  match), with **Run again** (after edits or a new row filter; it does not
+  re-run by itself) and **Clear**, which shows only what the column filter
+  hid: columns you hid yourself stay hidden. Only the view changes, so it is
+  **not an Undo step** (Ctrl+Z skips it) and recipes and saved views do not
+  keep it. The hidden columns behave like any hidden columns: Copy leaves them
+  out and Delete hidden columns removes them.
 - **Saved views:** filters, column layout, highlight rules and checks saved
   under a name and applied to other files (columns are matched by title; one
   not found is offered from the same place, and the view asks first).

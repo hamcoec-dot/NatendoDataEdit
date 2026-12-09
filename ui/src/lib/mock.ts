@@ -14,6 +14,7 @@ import { joinPreview } from "./repair";
 import { mockDrill, mockItems, mockPivot, type ItemList, type PivotField, type PivotGrid, type PivotSpec } from "./pivot";
 import { isIsoDate, shapeRegex } from "./lint";
 import { shapeOf } from "./insights";
+import { colLetters } from "./goto";
 import type { XferDone, Wider } from "./backend";
 import type { ChipChange, ChipInfo, Explode, ExplodeDetect, ExplodePreview, ExplodeReport, ExplodeScan, FillOrder, FilterChips } from "./backend";
 import type { DropArea, DropNotice, DropOutcome, OtherTab, PasteSpec, TabRect } from "./backend";
@@ -46,6 +47,7 @@ import type {
   ExportOptions,
   ExportReport,
   FilterSpec,
+  ColumnQuery,
   ImportFormat,
   ImportInfo,
   ImportOptions,
@@ -2757,6 +2759,24 @@ export class MockBackend implements Backend {
 
   async filterSpec(doc: number): Promise<FilterSpec | null> {
     return this.get(doc).filter;
+  }
+
+  /** As the engine's colfilter.rs: shown rows, the title row left out. */
+  async columnsMatching(doc: number, query: ColumnQuery): Promise<boolean[]> {
+    const d = this.get(doc);
+    return this.oneJob(doc, "Filtering columns", "columns", async () => {
+      const shown = this.visible(d) ?? Array.from({ length: this.totalRows(d) }, (_, p) => p);
+      const rows = query.keep_first && shown[0] === 0 ? shown.slice(1) : shown;
+      const t = query.test;
+      return Array.from({ length: this.colCount(d) }, (_, c) => {
+        if (t.type === "name") return testRule(t.rule, query.keep_first ? this.valueAt(d, 0, c) : colLetters(c));
+        const at = (p: number) => this.valueAt(d, p, c);
+        if (t.type === "not_empty") return rows.some((p) => at(p) !== "");
+        if (t.type === "varied") return rows.some((p) => at(p) !== at(rows[0]!));
+        const hit = (p: number) => testRule(t.rule, at(p));
+        return t.every ? rows.every(hit) : rows.some(hit);
+      });
+    });
   }
 
   async filterValues(doc: number, col: number, spec: FilterSpec, search: string | null): Promise<ValueList> {

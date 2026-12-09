@@ -8,7 +8,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { namesFromText } from "./lib/columnNames";
   import { onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
-  import { backend, writeGuard, errorText, isCmdError, missingNote, type DropNotice, type OtherTab, type TabRect, type HandOver, type ModifiedReport, type AppInfo, type Change, type DocInfo, type Layout, type Checkpoint, type EncodingChoice, type DateScan } from "./lib/backend";
+  import { backend, writeGuard, errorText, isCmdError, missingNote, type DropNotice, type OtherTab, type TabRect, type HandOver, type ModifiedReport, type AppInfo, type Change, type DocInfo, type Layout, type Checkpoint, type EncodingChoice, type DateScan, type ColumnQuery } from "./lib/backend";
   import { Tab, exportHandTab, importHandTab, type HandTab, type RowMap } from "./lib/tab.svelte";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
@@ -36,6 +36,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import Dialog, { type DialogRequest, type DialogButton } from "./lib/Dialog.svelte";
   import FilterMenu from "./lib/FilterMenu.svelte";
   import FilterChipsBar from "./lib/FilterChips.svelte";
+  import ColumnFilterDialog from "./lib/ColumnFilterDialog.svelte";
+  import { COLUMN_FILTER_JOB, hideRanges } from "./lib/colfilter";
   import SortDialog from "./lib/SortDialog.svelte";
   import FindPanel from "./lib/FindPanel.svelte";
   import { FIND_DEFAULTS, describeRule, ruleFor, withRule, type FindOptions } from "./lib/filters";
@@ -178,6 +180,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   let gotoInput = $state<HTMLInputElement>();
   let cellBarInput = $state<HTMLTextAreaElement>();
   let filterMenu = $state<{ col: number; x: number; y: number } | null>(null);
+  let columnFilterFor = $state<Tab | null>(null);
   let sortDialog = $state<SortKey[] | null>(null);
   /** The Sort dialog opens with a new order from these cells. */
   let sortFromCells = $state<FromCells | null>(null);
@@ -6338,6 +6341,48 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     return words.length ? `${words.slice(0, 6).join("; ")}${more > 0 ? `; and ${more} more` : ""}${chips?.invert ? " (inverted)" : ""}` : "";
   }
 
+  /** Hide the columns that did not match. Only the view changes, and it is not an Undo step. */
+  function applyColumnFilter(t: Tab, query: ColumnQuery, matches: boolean[]): void {
+    const cols = t.columns;
+    if (!matches.some((m, c) => m && (!cols.isHidden(c) || cols.filtered.has(c)))) {
+      say("No column that matches would be showing, so the columns were left as they were.");
+      return;
+    }
+    t.recordView();
+    t.columnQuery = query;
+    cols.setFiltered(hideRanges(matches));
+    t.baseline();
+    if (t === tab && cols.isHidden(t.cell.col)) grid?.select({ row: t.cell.row, col: cols.firstVisible(0) });
+    t.bump();
+    const n = cols.filtered.size;
+    say(n ? `Hid ${plural(n, "column")}. Nothing in the file changed; Clear in the status bar shows them again.` : "Every column matches, so none were hidden.");
+  }
+
+  async function runColumnFilterAgain(): Promise<void> {
+    const t = tab;
+    const query = t?.columnQuery;
+    if (!t || !query || !ready()) return;
+    const q = { ...query, keep_first: t.header };
+    try {
+      const matches = await runJob(COLUMN_FILTER_JOB, () => backend().columnsMatching(t.id, q));
+      if (matches) applyColumnFilter(t, q, matches);
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  function clearColumnFilter(): void {
+    const t = tab;
+    if (!t) return;
+    const n = t.columns.filtered.size;
+    t.recordView();
+    t.columns.setFiltered([]);
+    t.baseline();
+    t.bump();
+    say(`Showed the ${plural(n, "column")} the column filter hid.`);
+    void tick().then(() => grid?.focus());
+  }
+
   async function deleteHiddenCols(): Promise<void> {
     const t = tab;
     if (!t) return;
@@ -8150,6 +8195,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   // ---- sort and filter ---------------------------------------------------------------
+  const columnPill = $derived.by(() => {
+    const t = tab;
+    if (!t) return null;
+    void t.version;
+    const hid = t.columns.filtered.size;
+    return hid ? { shown: t.info.cols - hid, total: t.info.cols, again: !!t.columnQuery } : null;
+  });
   function columnTitle(t: Tab, c: number): string {
     const v = t.header ? t.cache.get(0, c) : undefined;
     if (v) return v.replace(/[\r\n\t]+/g, " ").slice(0, 60);
@@ -8824,6 +8876,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "data.orderFromCells", label: "New custom &order from the selected cells…", run: () => void newOrderFromCells(), enabled: ready },
     { id: "data.filter", label: "&Filter", keys: ["Ctrl+Shift+L"], run: toggleFilterButtons, enabled: ready, checked: () => !!tab && (tab.filterButtons || tab.info.has_filter) },
     { id: "data.filterMenu", label: "Filter &menu for this column", run: () => openFilterMenu(), enabled: ready },
+    { id: "data.filterColumns", label: "Filter colum&ns…", run: () => { columnFilterFor = tab ?? null; }, enabled: ready },
     { id: "edit.pickList", label: "Pick from a list of the column's values", keys: ["Alt+ArrowDown"], run: () => void altDown(), enabled: ready },
     { id: "format.hideRows", label: "Hide &rows", keys: ["Ctrl+9"], run: () => void hideRows(), enabled: ready, repeatable: true },
     { id: "format.showRows", label: "Unhide rows in the selection", keys: ["Ctrl+Shift+9", "Ctrl+Shift+("], run: () => void showRows(false), enabled: () => ready() && !!tab?.info.hidden_rows },
@@ -9045,7 +9098,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       label: "&Data",
       items: [
         "data.sortAsc", "data.sortDesc", "data.sort", "data.orderFromCells", "data.sortColsAsc", "data.sortColsDesc", "data.shuffle", "-",
-        "data.filter", "data.filterMenu", "data.filterBySel", "data.filterFormula", "view.panelFilters", "data.clearFilter", "data.reapply", "-",
+        "data.filter", "data.filterMenu", "data.filterColumns", "data.filterBySel", "data.filterFormula", "view.panelFilters", "data.clearFilter", "data.reapply", "-",
         "data.removeDuplicates", "data.showDuplicates", "data.removeBlankRows", "data.removeBlankCols", "data.repairRow", "data.ragged", "data.raggedShort", "data.raggedLong", "-",
         "data.headersStartHere", "data.setAsideFoot", "data.findTotalRow", "data.putBackNotes", "file.keepNotes", "view.panelNotes", "-",
         "data.splitColumn", "data.mergeColumns", "data.splitRows", "data.mergeRows", "data.explode", "-",
@@ -9091,7 +9144,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     cell: ["data.countsShow", "data.countsHide", "-", "edit.cut", "edit.copy", "edit.copyWithNames", "edit.paste", "edit.pasteNames", "edit.moveCut", "edit.cancelCut", "edit.pasteSpecial", "format.pasteLook", "edit.copyToTab", "edit.moveToTab", "edit.clear", "-", "edit.cell", "edit.pickList", "edit.note", "edit.gotoSpecial", "view.panelRecord", "data.repairRow", "data.checkDates", "data.reviewDates", "data.nextDate", "data.dateMarksOff", "data.nextLeftBlank", "data.fillMarksOff", "edit.checkpoint", "edit.sinceCheckpoint", "-", "find.thisValue", "find.replaceValue", "find.allInColumn", "find.ghosts", "-", "data.filterBySel", "data.sortAsc", "data.sortDesc", "data.orderFromCells", "data.gaps", "clean.matrixHere", "view.totalsRow", "-", "insert.cellsAsk", "insert.copied", "edit.deleteCellsAsk", "-", "insert.rowsAbove", "insert.rowsBelow", "edit.deleteRows", "-", "insert.colsLeft", "insert.colsRight", "edit.deleteCols", "-", "format.hideRows", "format.hideCols", "-", "edit.fillDown", "edit.fillRight", "-", "view.showEdits", "edit.changes", "-", "data.nextProblem", "data.diffNext", "data.diffPrev", "data.diffClear", "-", "file.printSel"],
     row: ["edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "-", "view.panelRecord", "-", "insert.rowsAbove", "insert.rowsBelow", "insert.rowsMany", "insert.copied", "edit.deleteRows", "-", "edit.moveRowsUp", "edit.moveRowsDown", "edit.copyToTab", "edit.moveToTab", "-", "format.hideRows", "format.showRows", "tools.deleteHidden", "-", "format.rowHeightSet", "format.rowHeightFit", "format.rowHeightReset", "-", "data.shuffle", "data.repairRow", "data.ragged", "-", "format.makeHeader", "data.headersStartHere", "data.setAsideFoot", "-", "edit.clear"],
     type: ["col.typeAuto", "col.typeText", "col.typeNumber", "col.typeDate", "col.typeDateDmy", "col.typeDateMdy", "col.typeId"],
-    col: ["format.renameCol", "format.tidyTitles", "format.askHeaderAgain", "-", "edit.copyNames", "edit.pasteNames", "-", "edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "-", "col.typeAuto", "col.typeText", "col.typeNumber", "col.typeDate", "col.typeDateDmy", "col.typeDateMdy", "col.typeId", "-", "data.sortAsc", "data.sortDesc", "data.filterMenu", "data.filterFormula", "data.counts", "data.profile", "data.checkDates", "data.reviewDates", "data.gaps", "clean.matrixHere", "data.values", "data.valuesLookalikes", "data.explode", "-", "data.changeFormula", "-", "insert.colsLeft", "insert.colsRight", "insert.colsMany", "insert.copied", "edit.deleteCols", "-", "edit.moveColsLeft", "edit.moveColsRight", "edit.copyToTab", "edit.moveToTab", "-", "format.display", "format.copyLook", "format.pasteLook", "format.wrap", "format.autofit", "format.colWidth", "format.hideCols", "format.showCols", "-", "format.protectCols", "data.compareCols", "data.compareLists", "data.relations", "data.uniqueTogether", "data.existsCheck", "data.tableChecks", "-", "view.autoSumCol", "view.panelSummary", "-", "edit.clear"],
+    col: ["format.renameCol", "format.tidyTitles", "format.askHeaderAgain", "-", "edit.copyNames", "edit.pasteNames", "-", "edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "-", "col.typeAuto", "col.typeText", "col.typeNumber", "col.typeDate", "col.typeDateDmy", "col.typeDateMdy", "col.typeId", "-", "data.sortAsc", "data.sortDesc", "data.filterMenu", "data.filterColumns", "data.filterFormula", "data.counts", "data.profile", "data.checkDates", "data.reviewDates", "data.gaps", "clean.matrixHere", "data.values", "data.valuesLookalikes", "data.explode", "-", "data.changeFormula", "-", "insert.colsLeft", "insert.colsRight", "insert.colsMany", "insert.copied", "edit.deleteCols", "-", "edit.moveColsLeft", "edit.moveColsRight", "edit.copyToTab", "edit.moveToTab", "-", "format.display", "format.copyLook", "format.pasteLook", "format.wrap", "format.autofit", "format.colWidth", "format.hideCols", "format.showCols", "-", "format.protectCols", "data.compareCols", "data.compareLists", "data.relations", "data.uniqueTogether", "data.existsCheck", "data.tableChecks", "-", "view.autoSumCol", "view.panelSummary", "-", "edit.clear"],
     pill: ["data.patternMatch", "data.patternOdd", "data.patternOddBlanks", "-", "data.patternCheck", "data.patternCopy"],
     corner: ["edit.selectAll", "edit.copy", "edit.copyNames", "edit.copyWithNames", "edit.pasteNames", "-", "format.header", "format.askHeaderAgain", "format.forgetHeader", "format.showAllCols"],
   };
@@ -9257,7 +9310,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
   function onKeyDown(e: KeyboardEvent): void {
     onBrushKey(e);
-    if (dialog || sortDialog || filterMenu || opDialog || formRow !== null || symbols || saveAsReq || exportOpen || importing || joinKind) return;
+    if (dialog || sortDialog || filterMenu || columnFilterFor || opDialog || formRow !== null || symbols || saveAsReq || exportOpen || importing || joinKind) return;
     if (cleanTool || splitNameOpen || insertAsk || search !== null || shortcutsOpen || highlightOpen || subtotalOpen || batchOpen || pivotDoc !== null || prompt) return;
     if ((openMenu !== null || context) && menuKey(e)) return;
     altAlone = e.key === "Alt";
@@ -11149,6 +11202,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       {#if status.filter}
         <button type="button" class="small filtered" title={`Filter: ${status.filter}. Click to show all rows.`} onclick={() => void clearFilter()}>Filtered ✕</button>
       {/if}
+      {#if columnPill}
+        <span class="col-pill" role="group" aria-label="Column filter" data-testid="column-filter-pill">
+          <span role="status">Columns filtered: {columnPill.shown.toLocaleString()} of {columnPill.total.toLocaleString()}</span>
+          {#if columnPill.again}<button type="button" class="small" aria-label="Run the column filter again" onclick={() => void runColumnFilterAgain()}>Run again</button>{/if}
+          <button type="button" class="small filtered" aria-label="Clear the column filter" title="Show the columns the column filter hid. Columns you hid yourself stay hidden." onclick={clearColumnFilter}>Clear</button>
+        </span>
+      {/if}
       {#if tab?.info.read_only}<button type="button" class="small" title="Locked: cells cannot change. Click to unlock." onclick={() => void toggleReadOnly()}>Locked</button>{/if}
       <span>{status.size}</span>
       <button type="button" class="small" data-testid="encoding-button" title="Change how the file is read (encoding). Click, then use the arrow keys to see the first rows in each one." onclick={() => (encodingOpen = !!tab?.info.path)}>{status.format}</button>
@@ -11211,6 +11271,16 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     onApply={(rule) => { const col = fm.col; filterMenu = null; void setRule(col, rule); grid?.focus(); }}
     onSort={(desc) => { const col = fm.col; filterMenu = null; sortByColumn(desc, col); grid?.focus(); }}
     onClose={() => { filterMenu = null; grid?.focus(); }}
+  />
+{/if}
+
+{#if columnFilterFor && columnFilterFor === tab}
+  {@const t = columnFilterFor}
+  <ColumnFilterDialog
+    doc={t.id}
+    header={t.header}
+    onApply={(query, matches) => { columnFilterFor = null; applyColumnFilter(t, query, matches); void tick().then(() => grid?.focus()); }}
+    onClose={() => { columnFilterFor = null; grid?.focus(); }}
   />
 {/if}
 

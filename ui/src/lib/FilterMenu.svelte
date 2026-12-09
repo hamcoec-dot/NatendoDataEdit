@@ -4,7 +4,8 @@
   import { onMount, untrack } from "svelte";
   import { backend, errorText, type Rule, type ValueList } from "./backend";
   import type { Tab } from "./tab.svelte";
-  import { OPS, conditionOf, emptyForm, formOf, ruleFor, withRule, type CondForm, type CondKind } from "./filters";
+  import { conditionOf, emptyForm, formOf, ruleFor, withRule, type CondForm } from "./filters";
+  import CondEditor from "./CondEditor.svelte";
 
   interface Props {
     tab: Tab;
@@ -140,41 +141,7 @@
 
   const left = $derived(Math.max(4, Math.min(x, window.innerWidth - 324)));
   const top = $derived(Math.max(4, Math.min(y, window.innerHeight - 470)));
-
-  function setKind(f: CondForm, k: CondKind): void {
-    f.kind = k;
-    f.op = OPS[k][0]![0];
-  }
 </script>
-
-{#snippet condEditor(f: CondForm)}
-  <div class="cond">
-    <select aria-label="Kind of rule" value={f.kind} onchange={(e) => setKind(f, (e.currentTarget as HTMLSelectElement).value as CondKind)}>
-      <option value="text">Text</option>
-      <option value="number">Number</option>
-      <option value="date">Date</option>
-      <option value="blank">Empty</option>
-      <option value="pattern">Pattern</option>
-      <option value="top">Largest / smallest</option>
-    </select>
-    <select aria-label="Comparison" bind:value={f.op}>
-      {#each OPS[f.kind] as [v, label] (v)}<option value={v}>{label}</option>{/each}
-    </select>
-    {#if f.kind !== "blank"}
-      <input aria-label="Value" bind:value={f.a} placeholder={f.kind === "date" ? "e.g. 2026-11-12" : f.kind === "pattern" ? (f.patternKind === "regex" ? "regular expression" : "e.g. A*-?") : f.kind === "top" ? "how many, e.g. 10" : ""} />
-      {#if f.op === "between"}<span>and</span><input aria-label="Second value" bind:value={f.b} />{/if}
-    {/if}
-    {#if f.kind === "pattern"}
-      <select aria-label="Pattern kind" bind:value={f.patternKind}>
-        <option value="wildcard">wildcards (* ?)</option>
-        <option value="regex">regular expression</option>
-      </select>
-    {/if}
-    {#if f.kind === "text" || f.kind === "pattern"}
-      <label><input type="checkbox" bind:checked={f.matchCase} /> Match case</label>
-    {/if}
-  </div>
-{/snippet}
 
 <div class="fmenu" role="dialog" aria-label="Filter {title}" tabindex="-1" bind:this={box} style:left="{left}px" style:top="{top}px" onkeydown={onKey}>
   <div class="sorts">
@@ -208,14 +175,14 @@
     {#if list && !list.complete}<div class="muted small">This column has more than 10,000 different values; not all are listed. Search, or use a condition.</div>{/if}
   {:else}
     <div class="conds">
-      {@render condEditor(first)}
+      <CondEditor bind:f={first} />
       {#if second}
         <div class="join">
           <label><input type="radio" name="join" checked={!or} onchange={() => (or = false)} /> And</label>
           <label><input type="radio" name="join" checked={or} onchange={() => (or = true)} /> Or</label>
           <button type="button" class="link" onclick={() => (second = null)}>Remove</button>
         </div>
-        {@render condEditor(second)}
+        <CondEditor bind:f={second} />
       {:else}
         <button type="button" class="link" onclick={() => (second = emptyForm())}>+ Add a second condition</button>
       {/if}
@@ -267,7 +234,6 @@
     font-weight: 600;
   }
   button,
-  select,
   input {
     font: inherit;
     color: var(--text);
@@ -332,16 +298,6 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-  }
-  .cond {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    align-items: center;
-  }
-  .cond input:not([type="checkbox"]) {
-    flex: 1;
-    min-width: 90px;
   }
   .muted {
     color: var(--muted);

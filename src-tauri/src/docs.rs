@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuar
 use crate::recovery::Autosaved;
 use natendo_engine::cellformula::CellFormula;
 use natendo_engine::clean::{CleanMatrix, CleanPreview, CleanSpec, MatrixPreview, SplitName};
+use natendo_engine::colfilter::{ColumnQuery, ColumnTest};
 use natendo_engine::coltotals::{ColumnTotal, MAX_COLUMN_TOTALS};
 use natendo_engine::disk::DiskMark;
 use natendo_engine::document::repair::{Repair, RowText, SameShape};
@@ -36,7 +37,7 @@ use natendo_engine::example::{ExampleSpec, Program};
 use natendo_engine::export::{ExportFormat, ExportOptions, ExportReport};
 use natendo_engine::expr::Lookups;
 use natendo_engine::expr::{ComputePreview, ComputeSpec};
-use natendo_engine::filter::{FilterSpec, Rule, ValueList};
+use natendo_engine::filter::{ColumnFilter, FilterSpec, Rule, ValueList};
 use natendo_engine::find::{Change, FindAll, FindCount, FindSpec, Matcher, Pattern, ReplacePlan};
 use natendo_engine::highlight::{Highlight, Mark};
 use natendo_engine::join::{
@@ -4962,6 +4963,20 @@ impl Docs {
                 |d, plan| d.apply_filter(plan),
             )
         })
+    }
+
+    /// Which columns match, for Filter columns (the page hides the others).
+    pub fn columns_matching(&self, id: u32, query: ColumnQuery) -> CmdResult<Vec<bool>> {
+        if let ColumnTest::Name { rule } | ColumnTest::Values { rule, .. } = &query.test {
+            check_filter(&FilterSpec {
+                columns: vec![ColumnFilter::new(0, rule.clone())],
+                ..Default::default()
+            })?;
+        }
+        let entry = self.get(id)?;
+        let job = entry.start("Filtering columns")?;
+        let d = entry.read();
+        Ok(d.columns_matching(&query, &job.progress)?.matches)
     }
 
     /// A column's values for its header menu.

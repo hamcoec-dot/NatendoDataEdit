@@ -23,6 +23,7 @@ pub mod checkfile;
 pub mod chips;
 pub mod clean;
 pub mod colcompare;
+pub mod colfilter;
 pub mod coltotals;
 pub mod coltype;
 pub mod combine;

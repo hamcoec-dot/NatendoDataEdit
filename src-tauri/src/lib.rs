@@ -4382,6 +4382,16 @@ async fn filter_change(
 }
 
 #[tauri::command]
+async fn columns_matching(
+    docs: DocsState<'_>,
+    doc: u32,
+    query: natendo_engine::colfilter::ColumnQuery,
+) -> CmdResult<Vec<bool>> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.columns_matching(doc, query)).await
+}
+
+#[tauri::command]
 async fn filter_values(
     docs: DocsState<'_>,
     doc: u32,
@@ -6210,6 +6220,7 @@ pub fn run() {
             filter_chip_counts_stop,
             filter_change,
             filter_values,
+            columns_matching,
             find_next,
             find_all,
             find_count,

@@ -90,7 +90,7 @@ impl ColumnTypes {
 
 /// How the cells of ONE column are read: the options and the column's type. Cheap to copy; hot loops ask
 /// the context for one per column and call it for every cell.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reader {
     opts: ReadOptions,
     ty: ColumnType,
