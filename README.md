@@ -2178,8 +2178,10 @@ request must carry the key. Requests are one JSON object per line:
 - PDF output prints Chinese, Japanese and Korean only with the fonts Windows
   installs for them; a font whose licence does not allow a subset is not used.
 - Dragging a block of cells (in a file or onto another file's tab) has no cell
-  limit, only free memory. Cutting cells goes through the clipboard, which
-  takes up to 1,000,000 cells at once.
+  limit, only free memory. Copy, Cut and Paste have no cell limit either: the
+  clipboard takes up to 256 MB of text, when enough memory is free (about three
+  times the text). Over 200,000 cells a copy shows progress with Cancel, and
+  has no e-mail table.
 - Undo does not cover: saving (it is not a step, and changes to the data
   made before a save cannot be undone after it, as the file is rewritten;
   changes to the look still can), opening, closing and moving tabs, scrolling, zoom and the

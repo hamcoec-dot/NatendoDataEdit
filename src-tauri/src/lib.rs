@@ -3656,6 +3656,86 @@ async fn copy_cells(
     blocking(move || docs.copy_skipping(doc, row, rows, col, cols, &skip)).await
 }
 
+/// A large copy, put on the clipboard here (see [`docs::Docs::copy_big`]). Gives the clipboard's change count.
+#[tauri::command]
+async fn copy_to_clipboard(
+    docs: DocsState<'_>,
+    doc: u32,
+    areas: Vec<natendo_engine::areas::Area>,
+    side: bool,
+    skip: Option<Vec<u32>>,
+    names: Option<Vec<u32>>,
+) -> CmdResult<Option<u32>> {
+    let docs = docs.inner().clone();
+    let skip = skip.unwrap_or_default();
+    blocking(move || {
+        docs.copy_big(doc, &areas, side, &skip, names.as_deref(), |text| {
+            clip::set_text(text).map_err(|e| CmdError::new("clipboard", e))
+        })?;
+        Ok(clip::sequence())
+    })
+    .await
+}
+
+/// What the clipboard's text would paste as, without sending it to the window.
+#[derive(serde::Serialize)]
+struct ClipShape {
+    seq: u32,
+    rows: u64,
+    cols: u64,
+}
+
+/// The size of the clipboard's text, or `None` when it holds none or fewer than `min_chars` (the window then
+/// reads it itself, as for any small paste).
+#[tauri::command]
+async fn clipboard_shape(min_chars: u64) -> CmdResult<Option<ClipShape>> {
+    blocking(move || {
+        let Some(seq) = clip::sequence() else {
+            return Ok(None);
+        };
+        let shape = clip::with_text(|units| {
+            (units.len() as u64 >= min_chars).then(|| natendo_engine::ops::tsv_shape(units))
+        });
+        Ok(shape
+            .ok()
+            .flatten()
+            .map(|(rows, cols)| ClipShape { seq, rows, cols }))
+    })
+    .await
+}
+
+fn read_clipboard() -> CmdResult<String> {
+    clip::with_text(docs::clip_text).map_err(|e| CmdError::new("clipboard", e))?
+}
+
+/// The clipboard's text (Insert copied after a large copy).
+#[tauri::command]
+async fn clipboard_text() -> CmdResult<String> {
+    blocking(read_clipboard).await
+}
+
+/// A large paste: the text is read here. Refused when the clipboard changed since `seq` was taken.
+#[tauri::command]
+async fn paste_clipboard(
+    docs: DocsState<'_>,
+    doc: u32,
+    spec: natendo_engine::ops::PasteSpec,
+    seq: u32,
+) -> CmdResult<OpReport> {
+    let docs = docs.inner().clone();
+    blocking(move || {
+        let text = read_clipboard()?;
+        if clip::sequence() != Some(seq) {
+            return Err(CmdError::new(
+                "clipboard",
+                "the clipboard changed, so nothing was pasted: paste again",
+            ));
+        }
+        docs.data_op(doc, docs::DataOp::Paste { spec, text })
+    })
+    .await
+}
+
 // ---- cells dropped on a tab in the other window (gap #6) ----
 
 /// The other window's label.
@@ -6101,6 +6181,10 @@ pub fn run() {
             hidden_between,
             move_cells,
             copy_cells,
+            copy_to_clipboard,
+            clipboard_shape,
+            clipboard_text,
+            paste_clipboard,
             set_tab_strip,
             tab_at,
             other_window_tabs,

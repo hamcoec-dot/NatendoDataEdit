@@ -39,7 +39,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import SortDialog from "./lib/SortDialog.svelte";
   import FindPanel from "./lib/FindPanel.svelte";
   import { FIND_DEFAULTS, describeRule, ruleFor, withRule, type FindOptions } from "./lib/filters";
-  import type { Pattern, Rule, SortKey, SortSpec, DataOp, Dir, FillSpec, OpReport, TableOp, ChipInfo, Wider, XferDone } from "./lib/backend";
+  import type { Pattern, Rule, SortKey, SortSpec, DataOp, Dir, FillSpec, OpReport, TableOp, ChipInfo, Wider, XferDone, ClipShape } from "./lib/backend";
   import OpDialog, { type OpKind } from "./lib/OpDialog.svelte";
   import FormView from "./lib/FormView.svelte";
   import SymbolPicker from "./lib/SymbolPicker.svelte";
@@ -154,7 +154,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import { cleanColour, copyName, namedView, rememberable, tabLabel, TAB_COLOURS } from "./lib/tabcolour";
 
   const DEFAULT_COL_WIDTH = 130;
-  /** Past this many cells a fill or move runs as an engine job (progress, Cancel); also the most Copy takes over several blocks. */
+  /** Past this many cells a fill or move runs as an engine job (progress, Cancel); */
   const MAX_CELLS_PER_CHANGE = 100_000;
 
   let info = $state<AppInfo | null>(null);
@@ -2587,21 +2587,21 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       say("Copy needs the blocks to line up: all with the same rows (side by side) or all with the same columns (one under the other). Select blocks that line up, or copy one block at a time.");
       return;
     }
-    if (cellCountAreas(areas) > MAX_CELLS_PER_CHANGE) {
-      say(`Copy works on up to ${MAX_CELLS_PER_CHANGE.toLocaleString()} cells over several blocks. Select fewer cells.`);
-      return;
-    }
     const ordered = [...areas].sort((a, b) => (sameRows ? a.col - b.col : a.row - b.row));
     try {
       if (cellCountAreas(areas) >= LARGE_COPY && !(await privacyGate("The copy goes to the clipboard, where other programs can read it.", [Math.min(...ordered.map((a) => a.col)), Math.max(...ordered.map((a) => a.col + a.cols)) - Math.min(...ordered.map((a) => a.col))]))) return;
-      const texts = await Promise.all(ordered.map(async (a) => parseTsv(await backend().copyCells(t.id, a.row, a.rows, a.col, a.cols, hiddenColsOf(t)))));
-      const rows: string[][] = sameRows
-        ? texts[0]!.map((_, i) => texts.flatMap((g) => g[i] ?? []))
-        : texts.flat();
-      await navigator.clipboard.writeText(toTsv(rows));
+      if (cellCountAreas(areas) > BIG_COPY) {
+        if ((await bigCopy(t, ordered, sameRows, null)) === null) return;
+      } else {
+        const texts = await Promise.all(ordered.map(async (a) => parseTsv(await backend().copyCells(t.id, a.row, a.rows, a.col, a.cols, hiddenColsOf(t)))));
+        const rows: string[][] = sameRows
+          ? texts[0]!.map((_, i) => texts.flatMap((g) => g[i] ?? []))
+          : texts.flat();
+        await navigator.clipboard.writeText(toTsv(rows));
+        noteOurClip();
+      }
       copiedFrom = t.id;
       copyRec = null;
-      noteOurClip();
     } catch (e) {
       say(errorText(e));
       return;
@@ -2662,9 +2662,17 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         // The columns in the text, kept for Insert copied (columns may be hidden or shown before it runs).
         const hidden = hiddenColsOf(t);
         if (shape !== "cells") held = copiedCols(r, hidden);
-        clip = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hidden);
-        clipNote = await writeClip(t, r, clip);
-        gen = noteOurClip();
+        if (cellCount(r) > BIG_COPY) {
+          const made = await bigCopy(t, [r], false, null);
+          if (made === null) return;
+          clip = made;
+          gen = clipGen;
+          if (prefs.data.copyTable) clipNote = NO_TABLE;
+        } else {
+          clip = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hidden);
+          clipNote = await writeClip(t, r, clip);
+          gen = noteOurClip();
+        }
         copiedFrom = t.id;
       } catch (e) {
         say(errorText(e));
@@ -2768,7 +2776,21 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     return true;
   }
 
-  async function pasteText(text: string): Promise<void> {
+  /** Paste text this app never holds: its own large copy, or very long clipboard text. The engine reads the
+   *  clipboard itself. `text`: what the window was handed (Ctrl+V), pasted as usual when neither applies.
+   *  Returns false when nothing was done. */
+  async function pasteLarge(text: string | null): Promise<boolean> {
+    const now = await readClipNow();
+    const own = now === true && bigSeq !== null;
+    // (A small copy made here, still on the clipboard, went through the window already: its cut stays known.)
+    const shape = now !== true || own ? await backend().clipboardShape(own ? 0 : BIG_PASTE_CHARS).catch(() => null) : null;
+    if (shape) await pasteText(bigMark(shape.seq), shape);
+    else if (text !== null) await pasteText(text);
+    else return false;
+    return true;
+  }
+
+  async function pasteText(text: string, big: ClipShape | null = null): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
     // Names this app copied as a line of text (split by commas or the
@@ -2783,6 +2805,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     // Several blocks selected: one value goes into every one of them; a bigger
     // block of text has no single place to land.
     if (t.extra.length) {
+      if (big) return say("Paste of more than one value works on one block. Click once to select a single block. (One value pastes into every selected block.)");
       const grid1 = parseTsv(text.replace(/\r?\n$/, ""));
       if (grid1.length === 1 && grid1[0]!.length === 1) await fillAreasValue(t, grid1[0]![0] ?? "", "pasting");
       else say("Paste of more than one value works on one block. Click once to select a single block. (One value pastes into every selected block.)");
@@ -2809,22 +2832,23 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       }
       afterPaste = `Pasted a copy here. The cut cells in ${other.info.name} stay where they were.`;
     }
-    let rows = parseTsv(text);
-    if (rows.length === 0) return;
+    const rows = big ? [] : parseTsv(text);
+    const tall = big ? big.rows : rows.length;
+    if (tall === 0) return;
     const r = oneBlock(t);
     if (!r) return;
-    let width = widest(rows);
+    let width = big ? big.cols : widest(rows);
     // A block pasted into a bigger selection that it fits a whole number of
     // times repeats to fill it (as in Excel and Google Sheets).
     // Hidden columns are passed over, so only the shown ones count.
     const shownCols = shownColsIn(t, r);
     const across = shownCols % width === 0 ? shownCols / width : 1;
-    const down = r.rows % rows.length === 0 ? r.rows / rows.length : 1;
+    const down = r.rows % tall === 0 ? r.rows / tall : 1;
     // (The engine does the repeating: the text goes to it once.)
-    const repeats = (across > 1 || down > 1) && (rows.length > 1 || width > 1);
-    const height = repeats ? rows.length * down : rows.length;
+    const repeats = (across > 1 || down > 1) && (tall > 1 || width > 1);
+    const height = repeats ? tall * down : tall;
     if (repeats) width *= across;
-    if (height === 1 && width === 1 && cellCount(r) > 1) {
+    if (!big && height === 1 && width === 1 && cellCount(r) > 1) {
       t.keepCopied = keepOutline;
       await commitCell(r.row, r.col, rows[0]![0] ?? "", true, "pasting").finally(() => (t.keepCopied = false));
       if (afterPaste) say(afterPaste);
@@ -2842,7 +2866,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const rowsBefore = t.info.rows;
     const skip_cols = own && r.col === own.rect.col ? leftOutCols(own) : undefined;
     t.keepCopied = keepOutline;
-    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols, ...(repeats ? { fill_rows: r.rows, fill_cols: shownCols } : {}) }, text }, "Pasting").finally(() => (t.keepCopied = false));
+    const done = await runOp({ op: "paste", spec: { row: r.row, col: r.col, op: "none", skip_blanks: false, transpose: false, stop_at_end: fit === "stop", skip_cols, ...(repeats ? { fill_rows: r.rows, fill_cols: shownCols } : {}) }, text }, "Pasting", undefined, big ? (o) => backend().pasteClipboard(t.id, (o as Extract<DataOp, { op: "paste" }>).spec, big.seq) : undefined).finally(() => (t.keepCopied = false));
     if (done) {
       const shown = Math.min(height, rowsBefore - r.row);
       const added = fit === "add" ? height - shown : 0;
@@ -2869,7 +2893,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     afterPaste = null;
     // One line that went into one cell but holds the file's delimiter (or
     // commas): offer to split it across columns (as one more undo step).
-    if (done && height === 1 && width === 1) void offerSplit(t, r.row, r.col, text.replace(/\r?\n$/, ""));
+    if (done && !big && height === 1 && width === 1) void offerSplit(t, r.row, r.col, text.replace(/\r?\n$/, ""));
   }
 
   /** After a one-cell paste of a delimited line: a "Split into columns"
@@ -2929,6 +2953,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   async function pasteFromMenu(): Promise<void> {
+    if (await pasteLarge(null)) return;
     let text: string;
     try {
       text = await navigator.clipboard.readText();
@@ -3894,6 +3919,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   function noteOurClip(): number {
     const gen = ++clipGen;
     ourSeq = null;
+    bigSeq = null;
     void backend()
       .clipboardSeq()
       .catch(() => null)
@@ -3936,7 +3962,16 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const offer = insertOffer(rec, now);
     if (!rec || !offer.ok) return say(`${offer.ok ? "" : offer.why}. Copy whole rows or columns here (Ctrl+C) to insert them.`);
     // Nothing changed the clipboard since the copy, so it holds exactly what was copied.
-    const text = rec.clip;
+    // (A large copy's text is read from the clipboard only now.)
+    let text = rec.clip;
+    if (text.startsWith(BIG_MARK)) {
+      if (now !== true) return say("The clipboard can't be checked, so nothing was inserted. Copy again (Ctrl+C).");
+      try {
+        text = await backend().clipboardText();
+      } catch (e) {
+        return say(errorText(e));
+      }
+    }
     const r = oneBlock(t);
     if (!r) return;
     const src = tabs.find((x) => x.id === rec.from) ?? null;
@@ -4869,7 +4904,30 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     return `below its row ${(dst.cell.row + 1).toLocaleString()}`;
   }
 
+  // ---- large copies: the engine builds the text and puts it on the clipboard ----
+  /** Past this many cells a copy is made by the engine (a job), and its text never comes to the window. */
+  const BIG_COPY = 200_000;
+  /** Clipboard text this long is pasted by the engine, from the clipboard itself. */
+  const BIG_PASTE_CHARS = 8_000_000;
+  /** The clipboard's change count after a large copy, until this app's next write. */
+  let bigSeq: number | null = null;
+  /** Stands for a large copy's text, which the window does not have. */
+  const BIG_MARK = "\u0001clipboard:";
+  const bigMark = (seq: number | null): string => `${BIG_MARK}${seq}`;
+  /** Copy blocks of `t` on to the clipboard in the engine; the mark for the text, or null when cancelled. */
+  async function bigCopy(t: Tab, areas: Rect[], side: boolean, names: number[] | null): Promise<string | null> {
+    const hidden = hiddenColsOf(t);
+    const blocks = areas.map(({ row, rows, col, cols }) => ({ row, rows, col, cols }));
+    const done = await runJob("Copying", async () => ({ seq: await backend().copyToClipboard(t.id, blocks, side, hidden, names) }), t.id);
+    if (!done) return null;
+    clipGen++;
+    ourSeq = done.seq;
+    bigSeq = done.seq;
+    return bigMark(done.seq);
+  }
+
   // ---- the table a Copy also puts on the clipboard (for e-mail and Word) ----
+  const NO_TABLE = " (Too many cells for an e-mail table: only the text is on the clipboard.)";
   /** The HTML table for a copied block, or null (option off, a private or encrypted tab, too big, a cell too long).
    *  `note` is said with the copy's message when there is no table because it was too big. Counted before anything
    *  is read: over the cap no table work happens at all. */
@@ -4879,7 +4937,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (!prefs.data.copyTable) return none;
     const shown = shownColsIn(t, r);
     if (!shown) return none;
-    if (r.rows * shown > MAX_HTML_CELLS) return { html: null, note: ` (Too many cells for an e-mail table: only the text is on the clipboard.)` };
+    if (r.rows * shown > MAX_HTML_CELLS) return { html: null, note: NO_TABLE };
     if (await sensitive(t)) return none;
     const hidden = new Set(hiddenColsOf(t));
     const cols: number[] = [];
@@ -5810,17 +5868,23 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const pos = t.info.history_pos;
     let clipNote = "";
     try {
-      const names = await backend().columnNamesLine(t.id, cols, "\t");
-      const body = await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hiddenColsOf(t));
+      const big = cellCount(r) > BIG_COPY;
+      const names = big ? "" : await backend().columnNamesLine(t.id, cols, "\t");
+      const body = big ? "" : await backend().copyCells(t.id, r.row, r.rows, r.col, r.cols, hiddenColsOf(t));
       // The source's titles are read only when a table will really be built.
       const titles = async () => {
         const first = await backend().firstRowNames(t.id).catch(() => [] as string[]);
         return cols.map((c) => first[c] ?? "");
       };
-      clipNote = await writeClip(t, r, `${names}\r\n${body}`, titles);
+      if (big) {
+        if ((await bigCopy(t, [r], false, cols)) === null) return;
+        if (prefs.data.copyTable) clipNote = NO_TABLE;
+      } else {
+        clipNote = await writeClip(t, r, `${names}\r\n${body}`, titles);
+        noteOurClip();
+      }
       copiedFrom = t.id;
       copyRec = null;
-      noteOurClip();
     } catch (e) {
       say(errorText(e));
       return;
@@ -9389,7 +9453,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const text = e.clipboardData?.getData("text/plain");
     if (text === undefined) return;
     e.preventDefault();
-    void pasteText(text);
+    if (bigSeq === null && text.length < BIG_PASTE_CHARS) void pasteText(text);
+    else void pasteLarge(text);
   }
 
   // Development builds only: let browser tests inspect state.

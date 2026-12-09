@@ -282,6 +282,13 @@ export function errorText(e: unknown): string {
 }
 
 /** A block of cells (gap #6 drops), in shown positions. */
+/** The size of the text on the clipboard, and the clipboard's change count then. */
+export interface ClipShape {
+  seq: number;
+  rows: number;
+  cols: number;
+}
+
 export interface DropArea {
   row: number;
   rows: number;
@@ -2160,6 +2167,15 @@ export interface Backend {
   insertCopiedCols(doc: number, at: number, text: string, titles: string[], keepFirst: boolean, src: number | null): Promise<XferDone>;
   /** The clipboard's change count (any program's change; null where unknown), so the window need not read it. */
   clipboardSeq(): Promise<number | null>;
+  /** A large copy, built and put on the clipboard by the engine (a job); gives the change count after it. Blocks
+   *  go side by side (`side`) or one under the other; `names`: those columns' names on top. */
+  copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null): Promise<number | null>;
+  /** The size of the clipboard's text, or null when it holds none or fewer than `minChars`. */
+  clipboardShape(minChars: number): Promise<ClipShape | null>;
+  /** The clipboard's text, read by the shell. */
+  clipboardText(): Promise<string>;
+  /** Paste the clipboard's text, read by the shell; refused when the clipboard changed since `seq`. */
+  pasteClipboard(doc: number, spec: PasteSpec, seq: number): Promise<OpReport>;
   /** C10 rule card: the rule fill by example would use (spec.program when given), or the example that breaks it. */
   exampleLearn(doc: number, spec: ExampleSpec): Promise<LearnReport>;
   /** C10: the first empty cells a rule fills (the first 1,000 rows looked at). */
@@ -2872,6 +2888,18 @@ class TauriBackend implements Backend {
   }
   clipboardSeq() {
     return call<number | null>("clipboard_seq");
+  }
+  copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null) {
+    return call<number | null>("copy_to_clipboard", { doc, areas, side, skip, names });
+  }
+  clipboardShape(minChars: number) {
+    return call<ClipShape | null>("clipboard_shape", { minChars });
+  }
+  clipboardText() {
+    return call<string>("clipboard_text");
+  }
+  pasteClipboard(doc: number, spec: PasteSpec, seq: number) {
+    return call<OpReport>("paste_clipboard", { doc, spec, seq });
   }
   exampleLearn(doc: number, spec: ExampleSpec) {
     return call<LearnReport>("example_learn", { doc, spec });
@@ -3814,6 +3842,7 @@ export const WRITE_METHODS: readonly string[] = [
   "replaceAll",
   "batchConfirm",
   "dataOp",
+  "pasteClipboard",
   "tidyTitles",
   "setFirstRowCell",
   "setColumnNames",

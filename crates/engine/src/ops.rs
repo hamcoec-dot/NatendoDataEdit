@@ -276,6 +276,53 @@ fn combine(dest: &str, src: &str, op: PasteOp, read: ReadOptions) -> Outcome {
     Outcome::Write(format_number(v, read.decimal_comma))
 }
 
+/// How many rows [`parse_tsv`] would give for this clipboard text (UTF-16),
+/// and how many cells its widest row has, without building them.
+pub fn tsv_shape(units: &[u16]) -> (u64, u64) {
+    let (mut rows, mut widest, mut width) = (0u64, 0u64, 0u64);
+    // `filled`: the cell being read holds something.
+    let (mut at_start, mut quoted, mut filled) = (true, false, false);
+    let mut i = 0;
+    while i < units.len() {
+        let (u, next) = (units[i], units.get(i + 1).copied());
+        i += 1;
+        if quoted {
+            if u != u16::from(b'"') {
+                filled = true;
+            } else if next == Some(u) {
+                i += 1;
+                filled = true;
+            } else {
+                quoted = false;
+            }
+            continue;
+        }
+        match u {
+            0x22 if at_start => (quoted, at_start) = (true, false),
+            0x09 => {
+                width += 1;
+                (at_start, filled) = (true, false);
+            }
+            0x0D | 0x0A => {
+                if u == 0x0D && next == Some(0x0A) {
+                    i += 1;
+                }
+                rows += 1;
+                widest = widest.max(width + 1);
+                width = 0;
+                (at_start, filled) = (true, false);
+            }
+            _ => (at_start, filled) = (false, true),
+        }
+    }
+    // A last line with no line break.
+    if filled || width > 0 || quoted {
+        rows += 1;
+        widest = widest.max(width + 1);
+    }
+    (rows, widest)
+}
+
 /// Tab-separated text as the clipboard holds it: tabs between cells, line
 /// breaks between rows, `"` quoting for cells with tabs, quotes or line
 /// breaks (doubled `""` inside). A last empty line is dropped.
@@ -2460,5 +2507,32 @@ a,5
         let plan = d.plan_sort_columns(0, 0, false).unwrap();
         d.set_cell(1, 0, "3".into()).unwrap();
         assert!(matches!(d.apply_cols(plan), Err(Error::Changed)));
+    }
+
+    #[test]
+    fn tsv_shape_agrees_with_parse_tsv() {
+        // Every text of up to 6 of these characters.
+        let alphabet = ['a', '\t', '\r', '\n', '"', 'é'];
+        let mut texts = vec![String::new()];
+        let mut from = 0;
+        for _ in 0..6 {
+            let end = texts.len();
+            for i in from..end {
+                for c in alphabet {
+                    let t = format!("{}{c}", texts[i]);
+                    texts.push(t);
+                }
+            }
+            from = end;
+        }
+        for t in texts {
+            let g = parse_tsv(&t, 1_000).unwrap();
+            let want = (
+                g.len() as u64,
+                g.iter().map(Vec::len).max().unwrap_or(0) as u64,
+            );
+            let units: Vec<u16> = t.encode_utf16().collect();
+            assert_eq!(tsv_shape(&units), want, "{t:?}");
+        }
     }
 }

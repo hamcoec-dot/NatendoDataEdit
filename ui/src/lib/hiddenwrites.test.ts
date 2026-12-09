@@ -6,6 +6,7 @@ import { WRITE_METHODS } from "./backend";
 
 /** Rows a filter or the person hid are left as they were. */
 const RESPECTS_THE_VIEW: Record<string, string> = {
+  pasteClipboard: "dataOp's paste, with the text read by the shell: shown rows only",
   setCells: "audit: set_cells",
   fillCells: "audit: fill_rect",
   fillAreas: "audit: fill_areas",

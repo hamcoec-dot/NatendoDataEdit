@@ -48,6 +48,21 @@ fn bulk_room(cells: u64, text_bytes: u64, free: Option<u64>) -> CmdResult<()> {
     room("this change", need, free)
 }
 
+/// Refuse a clipboard copy of `held` bytes of text (already built) that free
+/// memory cannot put on the clipboard: it takes twice that again.
+pub(super) fn copy_guard(held: usize) -> CmdResult<()> {
+    // A small copy is never refused, however little is free.
+    if held < 1 << 20 {
+        return Ok(());
+    }
+    let need = (held as u64).saturating_mul(2);
+    #[cfg(test)]
+    if let Some(free) = TEST_FREE.get() {
+        return room("this copy", need, Some(free));
+    }
+    room("this copy", need, natendo_engine::sysmem::available_bytes())
+}
+
 #[cfg(test)]
 thread_local! {
     /// The free memory a test pretends there is.

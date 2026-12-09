@@ -1456,6 +1456,34 @@ export class MockBackend implements Backend {
   async clipboardSeq(): Promise<number | null> {
     return countClipWrites() ? clipWrites.n : null;
   }
+  /** The stand-in's last large copy (it only ever knows the clipboard text it wrote itself). */
+  private bigClip: { seq: number | null; text: string } | null = null;
+  async copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null) {
+    this.calls.push("copyToClipboard");
+    countClipWrites();
+    const parts = await Promise.all(areas.map(async (a) => parseTsv(await this.copyCells(doc, a.row, a.rows, a.col, a.cols, skip))));
+    const rows = side && areas.length > 1 ? parts[0]!.map((_, i) => parts.flatMap((g) => g[i] ?? [])) : parts.flat();
+    const top = names ? [names.map((c) => this.value(this.get(doc), 0, c))] : [];
+    const text = toTsv([...top, ...rows]);
+    await navigator.clipboard.writeText(text);
+    const seq = await this.clipboardSeq();
+    this.bigClip = { seq, text };
+    return seq;
+  }
+  async clipboardShape(minChars: number) {
+    const c = this.bigClip;
+    if (!c || c.seq === null || c.seq !== (await this.clipboardSeq()) || c.text.length < minChars) return null;
+    const rows = parseTsv(c.text);
+    return { seq: c.seq, rows: rows.length, cols: rows.reduce((n, r) => Math.max(n, r.length), 0) };
+  }
+  async clipboardText() {
+    return this.bigClip?.text ?? "";
+  }
+  async pasteClipboard(doc: number, spec: PasteSpec, seq: number) {
+    this.calls.push("pasteClipboard");
+    if (this.bigClip?.seq !== seq) throw err("clipboard", "the clipboard changed, so nothing was pasted: paste again");
+    return this.dataOp(doc, { op: "paste", spec, text: this.bigClip.text });
+  }
   private insertGuard(dst: number, src: number | null): void {
     const t = this.get(dst).info;
     const shut = (d: number) => {
@@ -1926,7 +1954,6 @@ export class MockBackend implements Backend {
 
   async copyCells(doc: number, row: number, rows: number, col: number, cols: number, skip: number[] = []) {
     const d = this.get(doc);
-    if (rows * cols > 1_000_000) throw err("too_large", "copying is limited to 1,000,000 cells at once");
     const hide = new Set(skip);
     const out: string[][] = [];
     for (let r = row; r < Math.min(row + rows, this.rowCount(d)); r++) {

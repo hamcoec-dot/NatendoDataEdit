@@ -7,8 +7,8 @@ use super::*;
 use crate::drops::Area;
 use natendo_engine::xfer::{Wider, XferReport};
 
-/// Cells the clipboard can hold for an insert (the same limit as Copy).
-const MAX_COPY_CELLS: u64 = super::MAX_COPY_CELLS;
+/// Cells an insert of copied rows or columns takes (as many as a paste).
+const MAX_INSERT_CELLS: u64 = natendo_engine::ops::MAX_BLOCK_CELLS;
 
 /// What a cross-tab copy or move did.
 #[derive(Debug, Clone, Serialize)]
@@ -320,7 +320,7 @@ impl Docs {
         wider: Wider,
     ) -> CmdResult<XferDone> {
         self.insert_copied_checks(dst, src)?;
-        let grid = natendo_engine::ops::parse_tsv(text, MAX_COPY_CELLS)?;
+        let grid = natendo_engine::ops::parse_tsv(text, MAX_INSERT_CELLS)?;
         if grid.is_empty() {
             return Err(CmdError::new("invalid", "the clipboard holds no rows"));
         }
@@ -367,7 +367,7 @@ impl Docs {
                 "this file has a filter on or rows hidden: show every row first, so you can see where the values go",
             ));
         }
-        let grid = natendo_engine::ops::parse_tsv(text, MAX_COPY_CELLS)?;
+        let grid = natendo_engine::ops::parse_tsv(text, MAX_INSERT_CELLS)?;
         if grid.is_empty() {
             return Err(CmdError::new("invalid", "the clipboard holds no columns"));
         }

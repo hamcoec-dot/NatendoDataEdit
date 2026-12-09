@@ -4,7 +4,7 @@
 //! - It never names a file. Paths come only from native file dialogs shown by
 //!   this process (see `lib.rs`); the webview refers to documents by id.
 //! - Every read is capped: viewports by cell count and characters per cell,
-//!   single-cell reads at [`MAX_EDIT_CHARS`], copies by cells and bytes.
+//!   single-cell reads at [`MAX_EDIT_CHARS`], copies by bytes and free memory.
 //! - Every write is capped: cells per call, characters per value and in total.
 //!
 //! Indexing runs on a background thread in steps, releasing the document's
@@ -97,10 +97,9 @@ pub const MAX_WRITE_CHARS: usize = 64 << 20;
 pub const MAX_AREAS: usize = 10_000;
 /// Rows inserted by one command.
 pub const MAX_INSERT_ROWS: u64 = 10_000_000;
-/// Cells copied to the clipboard at once.
-pub const MAX_COPY_CELLS: u64 = 1_000_000;
-/// Bytes of clipboard text produced at once.
-pub const MAX_COPY_BYTES: usize = 64 << 20;
+/// Bytes of clipboard text produced at once, and the most one paste takes, so
+/// anything copied can be pasted. No cell count: free memory decides too.
+pub const MAX_COPY_BYTES: usize = 256 << 20;
 /// Cells read per step while copying.
 pub const COPY_BAND_CELLS: u64 = 1024;
 /// Characters read per step while copying, all cells together (bounds the
@@ -3647,81 +3646,87 @@ impl Docs {
         cols: u32,
         skip: &[u32],
     ) -> CmdResult<String> {
-        let n = rows.saturating_mul(cols as u64);
-        if n > MAX_COPY_CELLS {
-            return Err(CmdError::new(
-                "too_large",
-                format!(
-                    "copying is limited to {} cells at once",
-                    group(MAX_COPY_CELLS)
-                ),
-            ));
-        }
+        check_copy_width(cols)?;
         let entry = self.get(id)?;
         let d = entry.read();
-        let r1 = row.saturating_add(rows).min(d.row_count());
-        let mut out = String::new();
-        // Read in small bands, each with a character budget shared by its
-        // cells, so one step never holds more than about 64 MB however long
-        // the cells are. A cell over its share is refused, not cut.
-        let band = (COPY_BAND_CELLS / cols.max(1) as u64).max(1);
-        let band_cells = (band * cols.max(1) as u64).min(n.max(1)) as usize;
-        let per_cell = (COPY_BAND_CHARS / band_cells).clamp(1, MAX_EDIT_CHARS);
-        if cols > natendo_engine::viewport::MAX_CELLS as u32 {
-            return Err(CmdError::new(
-                "too_large",
-                "too many columns to copy at once",
-            ));
-        }
         // Which columns to leave out, worked out once (not per cell).
         let hidden: Vec<bool> = (0..cols).map(|c| skip.contains(&(col + c))).collect();
-        let mut r = row;
-        while r < r1 {
-            let end = (r + band).min(r1);
-            let v = d.viewport(r..end, col..col.saturating_add(cols), per_cell)?;
-            for i in 0..v.rows {
-                let mut first = true;
-                for c in 0..v.cols {
-                    if hidden[c as usize] {
-                        continue;
-                    }
-                    let k = (i * v.cols + c) as usize;
-                    if !first {
-                        out.push('\t');
-                    }
-                    first = false;
-                    if v.truncated[k] {
-                        // Over its share of the band: read this cell alone.
-                        let (rr, cc) = (r + i as u64, col + c);
-                        let one = d.viewport(rr..rr + 1, cc..cc + 1, MAX_EDIT_CHARS)?;
-                        if one.truncated.first().copied().unwrap_or(true) {
-                            return Err(CmdError::new(
-                                "too_large",
-                                "a cell is too long to copy as text",
-                            ));
-                        }
-                        push_tsv(&one.cells[0], &mut out);
-                    } else {
-                        push_tsv(&v.cells[k], &mut out);
-                    }
-                    if out.len() > MAX_COPY_BYTES {
-                        return Err(CmdError::new(
-                            "too_large",
-                            "the selection is too large to copy",
-                        ));
+        let mut out = String::new();
+        copy_block(&d, &mut out, row, rows, col, &hidden, &Progress::new())?;
+        Ok(out)
+    }
+
+    /// A large copy: the text is built here as a job (progress, Cancel) and
+    /// handed to `put` (the clipboard), never to the window. Blocks go side by
+    /// side (`side`: they share their rows) or one under the other; `names`:
+    /// those columns' names go on top. Nothing is put unless all of it was
+    /// built.
+    #[allow(clippy::too_many_arguments)]
+    pub fn copy_big(
+        &self,
+        id: u32,
+        areas: &[natendo_engine::areas::Area],
+        side: bool,
+        skip: &[u32],
+        names: Option<&[u32]>,
+        put: impl FnOnce(&str) -> CmdResult<()>,
+    ) -> CmdResult<()> {
+        let Some(first) = areas.first() else {
+            return Err(CmdError::new("invalid", "nothing is selected"));
+        };
+        if areas.len() > MAX_AREAS {
+            return Err(CmdError::new("too_large", "too many blocks to copy"));
+        }
+        let entry = self.get(id)?;
+        let job = entry.start("Copying")?;
+        let mut out = match names {
+            Some(cols) => self.column_names_line(id, cols, '\t')? + "\r\n",
+            None => String::new(),
+        };
+        let left = skip
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<u32>>();
+        {
+            let d = entry.read();
+            if side {
+                // One pass over the span of the blocks: columns between them
+                // are left out as hidden ones are.
+                let col = areas.iter().map(|a| a.col).min().unwrap_or(0);
+                let end = areas.iter().map(|a| a.col.saturating_add(a.cols)).max();
+                let cols = end.unwrap_or(col) - col;
+                check_copy_width(cols)?;
+                let mut hidden = vec![true; cols as usize];
+                for a in areas {
+                    for c in a.col..a.col.saturating_add(a.cols) {
+                        hidden[(c - col) as usize] = left.contains(&c);
                     }
                 }
-                out.push_str("\r\n");
-                if out.len() > MAX_COPY_BYTES {
-                    return Err(CmdError::new(
-                        "too_large",
-                        "the selection is too large to copy",
-                    ));
+                job.progress.start(first.rows.min(d.row_count()));
+                copy_block(
+                    &d,
+                    &mut out,
+                    first.row,
+                    first.rows,
+                    col,
+                    &hidden,
+                    &job.progress,
+                )?;
+            } else {
+                job.progress
+                    .start(areas.iter().map(|a| a.rows.min(d.row_count())).sum());
+                for a in areas {
+                    check_copy_width(a.cols)?;
+                    let hidden: Vec<bool> = (a.col..a.col.saturating_add(a.cols))
+                        .map(|c| left.contains(&c))
+                        .collect();
+                    copy_block(&d, &mut out, a.row, a.rows, a.col, &hidden, &job.progress)?;
                 }
             }
-            r = end;
         }
-        Ok(out)
+        dup::copy_guard(out.len())?;
+        job.progress.step(0)?;
+        put(&out)
     }
 
     /// Move the cells of a rectangle so its top-left cell lands on
@@ -7259,7 +7264,7 @@ impl Docs {
         }
         let grid = match &op {
             DataOp::Paste { text, .. } => {
-                if text.len() > MAX_WRITE_CHARS * 4 {
+                if text.len() > MAX_COPY_BYTES {
                     return Err(CmdError::new(
                         "too_large",
                         "the clipboard holds more than 256 MB of text, the most one paste takes: paste it in smaller parts, or open it as a file",
@@ -10577,6 +10582,113 @@ pub(crate) fn group(n: u64) -> String {
         out.push(ch);
     }
     out
+}
+
+/// Clipboard text (UTF-16) as a paste takes it, refused past the limit or
+/// when free memory cannot hold it.
+pub fn clip_text(units: &[u16]) -> CmdResult<String> {
+    let big = || {
+        CmdError::new(
+            "too_large",
+            "the clipboard holds more than 256 MB of text, the most one paste takes: paste it in smaller parts, or open it as a file",
+        )
+    };
+    if units.len() > MAX_COPY_BYTES {
+        return Err(big());
+    }
+    dup::bulk_guard(0, units.len() as u64 * 2)?;
+    let text = String::from_utf16_lossy(units);
+    if text.len() > MAX_COPY_BYTES {
+        return Err(big());
+    }
+    Ok(text)
+}
+
+fn check_copy_width(cols: u32) -> CmdResult<()> {
+    if cols > natendo_engine::viewport::MAX_CELLS as u32 {
+        return Err(CmdError::new(
+            "too_large",
+            "too many columns to copy at once",
+        ));
+    }
+    Ok(())
+}
+
+/// Append shown rows `row..row + rows` of the columns from `col` on to `out`
+/// as clipboard text, leaving out those marked in `hidden` (one flag each).
+fn copy_block(
+    d: &Document,
+    out: &mut String,
+    row: u64,
+    rows: u64,
+    col: u32,
+    hidden: &[bool],
+    progress: &Progress,
+) -> CmdResult<()> {
+    let cols = hidden.len() as u32;
+    let r1 = row.saturating_add(rows).min(d.row_count());
+    // Read in small bands, each with a character budget shared by its
+    // cells, so one step never holds more than about 64 MB however long
+    // the cells are. A cell over its share is refused, not cut.
+    let band = (COPY_BAND_CELLS / cols.max(1) as u64).max(1);
+    let n = rows.saturating_mul(cols as u64);
+    let band_cells = (band * cols.max(1) as u64).min(n.max(1)) as usize;
+    let per_cell = (COPY_BAND_CHARS / band_cells).clamp(1, MAX_EDIT_CHARS);
+    let too_large = || {
+        CmdError::new(
+            "too_large",
+            "the selection is more than 256 MB of text, too large to copy: copy fewer cells, or export it to a file",
+        )
+    };
+    // Free memory is looked at again each time the text has grown this much.
+    const LOOK_EVERY: usize = 8 << 20;
+    let mut look_at = (out.len() / LOOK_EVERY + 1) * LOOK_EVERY;
+    let mut r = row;
+    while r < r1 {
+        let end = (r + band).min(r1);
+        let v = d.viewport(r..end, col..col.saturating_add(cols), per_cell)?;
+        for i in 0..v.rows {
+            let mut first = true;
+            for c in 0..v.cols {
+                if hidden[c as usize] {
+                    continue;
+                }
+                let k = (i * v.cols + c) as usize;
+                if !first {
+                    out.push('\t');
+                }
+                first = false;
+                if v.truncated[k] {
+                    // Over its share of the band: read this cell alone.
+                    let (rr, cc) = (r + i as u64, col + c);
+                    let one = d.viewport(rr..rr + 1, cc..cc + 1, MAX_EDIT_CHARS)?;
+                    if one.truncated.first().copied().unwrap_or(true) {
+                        return Err(CmdError::new(
+                            "too_large",
+                            "a cell is too long to copy as text",
+                        ));
+                    }
+                    push_tsv(&one.cells[0], out);
+                } else {
+                    push_tsv(&v.cells[k], out);
+                }
+                if out.len() > MAX_COPY_BYTES {
+                    return Err(too_large());
+                }
+            }
+            out.push_str("\r\n");
+            if out.len() > MAX_COPY_BYTES {
+                return Err(too_large());
+            }
+        }
+        if out.len() >= look_at {
+            dup::copy_guard(out.len())?;
+            look_at = (out.len() / LOOK_EVERY + 1) * LOOK_EVERY;
+        }
+        progress.step(end - r)?;
+        r = end;
+    }
+    Ok(())
 }
 
 fn push_tsv(v: &str, out: &mut String) {
@@ -15610,6 +15722,134 @@ B,y
         for copy in [false, true] {
             assert!(docs.move_cells(id, 0, 60_000, 0, 1, 0, 1, copy).is_err());
         }
+    }
+
+    /// A large copy as the app makes it: the text the clipboard would get.
+    fn big_copy(
+        docs: &Docs,
+        id: u32,
+        areas: &[natendo_engine::areas::Area],
+        side: bool,
+        names: Option<&[u32]>,
+    ) -> CmdResult<String> {
+        let mut got = None;
+        docs.copy_big(id, areas, side, &[], names, |t| {
+            got = Some(t.to_string());
+            Ok(())
+        })?;
+        Ok(got.expect("put on the clipboard"))
+    }
+
+    /// Copy and paste past the old 1,000,000-cell and 64 MB limits, up to
+    /// 4,000,000 cells, with the text unchanged; one undo step.
+    #[test]
+    fn clipboard_copies_and_pastes_past_the_old_limits() {
+        use natendo_engine::areas::Area;
+        // Made-up values: quotes, a tab, line breaks, accents.
+        const ROWS: u64 = 400_000;
+        const LINE: &str = "\"say \"\"hi\"\"\"\t\"a\tb\"\t\"two\nlines\"\t\"cr\r\nlf\"\tRené\t007\t\t x \tplain\t1.50\r\n";
+        let docs = Docs::default();
+        let open = |name: &str, line: &str| {
+            let p = tmp(name, line.repeat(ROWS as usize).as_bytes());
+            let id = docs.open_path(&p, false).unwrap().id;
+            wait(&docs, id);
+            id
+        };
+        let src = open("clip4m.csv", "a,b,c,d,e,f,g,h,i,j\r\n");
+        let dst = open("clip4mdst.csv", ",,,,,,,,,\r\n");
+        // Long enough that 4,000,000 cells are past the old 64 MB.
+        let line = LINE.replace("plain", &"y".repeat(120));
+        let units: Vec<u16> = line.repeat(ROWS as usize).encode_utf16().collect();
+        let text = clip_text(&units).unwrap();
+        assert_eq!(natendo_engine::ops::tsv_shape(&units), (ROWS, 10));
+        let spec = natendo_engine::ops::PasteSpec {
+            row: 0,
+            col: 0,
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        let done = docs
+            .data_op(
+                src,
+                DataOp::Paste {
+                    spec,
+                    text: text.clone(),
+                },
+            )
+            .unwrap();
+        println!("paste of 4,000,000 cells: {:?}", t.elapsed());
+        assert_eq!(done.cells, ROWS * 10);
+        let whole = |rows| Area {
+            row: 0,
+            rows,
+            col: 0,
+            cols: 10,
+        };
+        // One cell past the old limit.
+        let over = big_copy(&docs, src, &[whole(100_001)], false, None).unwrap();
+        assert!(text.starts_with(&over) && over.len() > line.len() * 100_000);
+        assert!(text.len() > 64 << 20);
+        let t = std::time::Instant::now();
+        let all = big_copy(&docs, src, &[whole(ROWS)], false, None).unwrap();
+        println!(
+            "copy of 4,000,000 cells: {:?}, {} bytes",
+            t.elapsed(),
+            all.len()
+        );
+        assert!(all == text, "the copy is not the text that was pasted");
+        docs.data_op(
+            dst,
+            DataOp::Paste {
+                spec: natendo_engine::ops::PasteSpec::default(),
+                text: all,
+            },
+        )
+        .unwrap();
+        assert!(docs.copy(dst, 0, ROWS, 0, 10).unwrap() == text);
+        docs.undo(dst).unwrap();
+        assert_eq!(
+            docs.copy(dst, 0, 1, 0, 10).unwrap(),
+            "\t\t\t\t\t\t\t\t\t\r\n"
+        );
+    }
+
+    #[test]
+    fn large_copy_blocks_names_and_no_memory() {
+        use natendo_engine::areas::Area;
+        let docs = Docs::default();
+        let long = "x".repeat(2_000);
+        let body = format!("a,b,c\r\n1,{long},3\r\n").replace("\r\n1", "\r\n1")
+            + &format!("4,{long},6\r\n").repeat(1_000);
+        let p = tmp("clipblocks.csv", body.as_bytes());
+        let id = docs.open_path(&p, false).unwrap().id;
+        wait(&docs, id);
+        let a = |row, rows, col, cols| Area {
+            row,
+            rows,
+            col,
+            cols,
+        };
+        assert_eq!(
+            big_copy(&docs, id, &[a(0, 1, 0, 1), a(0, 1, 2, 1)], true, None).unwrap(),
+            "a\tc\r\n"
+        );
+        assert_eq!(
+            big_copy(&docs, id, &[a(0, 1, 0, 1), a(2, 1, 0, 1)], false, None).unwrap(),
+            "a\r\n4\r\n"
+        );
+        assert_eq!(
+            big_copy(&docs, id, &[a(2, 1, 2, 1)], false, Some(&[2])).unwrap(),
+            "c\r\n6\r\n"
+        );
+        // Almost no free memory: refused, and nothing reaches the clipboard.
+        dup::TEST_FREE.set(Some(1 << 20));
+        let r = docs.copy_big(id, &[a(0, 1_002, 0, 3)], false, &[], None, |_| {
+            panic!("nothing may be put on the clipboard")
+        });
+        dup::TEST_FREE.set(None);
+        let e = r.unwrap_err();
+        assert_eq!(e.kind, "too_large");
+        assert!(e.message.contains("memory"), "{}", e.message);
     }
 
     /// One more than the old limits (100,000 filled or copied, 50,000
