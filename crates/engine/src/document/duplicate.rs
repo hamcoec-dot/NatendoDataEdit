@@ -191,10 +191,7 @@ impl Document {
                 }
                 scan::write_field(reader.get(&buf, k), dialect, out);
             }
-            out.push_str(
-                "
-",
-            );
+            out.push_str("\r\n");
         };
         if let Some(id) = title {
             put(id, &mut out);

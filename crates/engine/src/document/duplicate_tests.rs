@@ -182,6 +182,7 @@ proptest! {
 }
 
 #[test]
+#[allow(clippy::single_range_in_vec_init)]
 fn a_copy_of_a_selection_takes_shown_rows_chosen_columns_and_titles() {
     let mut d = doc(
         "id,name,note\r\n1,ann,x\r\n2,bob,y\r\n3,\"c,\"\"d\"\"\",\"two\r\nlines\"\r\n4,dee,\r\n",
@@ -214,6 +215,7 @@ fn a_copy_of_a_selection_takes_shown_rows_chosen_columns_and_titles() {
 }
 
 #[test]
+#[allow(clippy::single_range_in_vec_init)]
 fn a_copy_of_a_selection_has_no_cell_limit_and_can_be_cancelled() {
     let text: String = (0..300_000).map(|i| format!("{i},a,b,c\n")).collect();
     let d = doc(&text);
