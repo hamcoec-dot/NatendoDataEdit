@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.3_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.4_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -392,6 +392,9 @@ everything is also in command search.
 
 ![Three separate blocks of cells selected with Ctrl+click, all tinted and outlined, with the totals of all of them in the status bar](docs/screenshots/multi-area.png)
 
+- **Selection to a new file:** Tools > Selection to a new tab (or drag the selection onto an empty new tab)
+  makes a new untitled file from the selected cells, with no cell limit: the shown rows, the selected shown
+  columns and the titles. Rows a filter or hiding leaves out are not copied.
 - **Drag cells onto another tab:** select a block, drag its outline onto the tab of another open file and let go: the block is copied there, with its top-left at that tab's selected cell (the file grows if it needs more rows). Hold Shift when you let go to move it instead (copied there first, then cleared here; each file has its own Ctrl+Z, and the message says so). The tab under the pointer is outlined, Esc stops the drag, and you stay on the file you dragged from (a Go to link takes you to the other one). No mouse? Edit > Copy selection to another file / Move selection to another file (or Alt+Q) lists the open files. Cells from a private or encrypted file are never put into a file that is not private; with hidden rows, the copy and the clear skip the same rows. **The other window too:** drag the block out of this window onto a tab of the other window (Move tab to a new window) and let go: the cells go in at that tab's selected cell the same way, Shift moves them, and each window says its half ("Put 4 cells from data.csv …" there; "Copied" or "Moved" here, with a Go to button that brings the other window to the front). A minimised or hidden window is never dropped on, and neither is any part of the other window that lies under this one. The program itself checks privacy and reads and pastes the cells, so they never pass between the windows, and nothing about them is logged. If the other window does not take the cells within 10 seconds (it is busy or not responding), nothing is put there and nothing is cleared here, and the message says so; if this file changed before the other one took them, a move becomes "Copied, not moved" and these cells stay. **Several blocks:** blocks that line up as for Copy (all with the same rows, side by side, or all with the same columns, one under the other) can be dragged by the active block's outline onto another file's tab, in this window or the other one; they go in packed, as Copy and Paste would put them, and Shift clears all of them here in one Ctrl+Z step, or none if any changed. Blocks that don't line up, and several blocks dropped within the same file, are refused with why (as in Excel and Google Sheets). Edit > Copy selection to another file / Move selection to another file list the other window's files too, marked "(other window)": the way to the other window without dragging, or if a drag out of the window does not reach it.
 - **Drag whole columns or rows onto another tab:** drag selected column headings (up, onto the tab bar) or row numbers onto another open file's tab. While you drag, the status bar says what will happen and where, for example "Drop to copy 2 columns into March.csv, after its column 3 (state) (Shift: move)", and it changes as you press or let go of Shift.
   - **Columns** are inserted to the right of that file's selected column, with their titles (left out when that file has no title row), their widths and their number or date display formats (Undo there takes those out with the columns). Highlights, colour scales and data checks stay in the file they came from, and the message says so. They carry every row, hidden ones too, and the message counts the hidden rows carried. They are lined up **by position**, and when the two files have different numbers of rows, or either is sorted, the message says so and points to Data › Join for lining them up by a key. A file with a filter on or rows hidden refuses them until every row is shown there, so you can see where the values go. If they are longer, that file grows.
@@ -1647,7 +1650,9 @@ preview:
 - **Group figures** in a new column: count, sum, average, smallest, largest,
   first, last, rank, running count, percent of group.
 - Remove blank rows and columns, delete hidden rows and columns, blank rows
-  between groups, a line at each change.
+  between groups, a line at each change. Delete hidden rows includes rows a
+  filter hides; the title row always stays. It asks first, and one undo puts
+  the rows back.
 - Fill blank cells (from above, below, or a text), count repeats, blank out
   repeats.
 - **Fill down by group**: Fill blank cells can stop at group edges, at rows
