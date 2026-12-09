@@ -142,6 +142,9 @@ enum RowPlace {
 /// What putting columns or rows into a document will do.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct XferReport {
+    /// Cells: source cells that did not arrive (past the shown rows, or a
+    /// protected column there). A move then takes nothing out.
+    pub left_out: u64,
     /// Columns inserted.
     pub cols: u32,
     /// Data rows written (columns) or inserted (rows).

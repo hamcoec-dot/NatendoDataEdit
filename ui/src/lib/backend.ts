@@ -322,7 +322,7 @@ export interface DropNotice {
   within_ms: number;
 }
 /** How a drop on the other window ended. */
-export type DropOutcome = { kind: "done"; rows: number; width: number; added: number } | { kind: "refused"; message: string } | { kind: "too_late" };
+export type DropOutcome = { kind: "done"; rows: number; width: number; added: number; left_out?: number } | { kind: "refused"; message: string } | { kind: "too_late" };
 
 export type Change =
   | { op: "insert_rows"; at: number; count: number }
@@ -1807,6 +1807,8 @@ export interface CountsSpec {
 /** Cross-tab moves: rows wider than the other file add columns there, or are cut. */
 export type Wider = "add_columns" | "cut";
 export interface XferReport {
+  /** Cells: source cells that did not arrive; a move then takes nothing out. */
+  left_out?: number;
   cols: number;
   rows: number;
   added_rows: number;

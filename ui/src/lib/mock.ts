@@ -1449,7 +1449,10 @@ export class MockBackend implements Backend {
     const info = (await this.dataOp(dst, { op: "paste", spec, text: toTsv(rows) })).info!;
     const report = { cols: Math.max(0, ...rows.map((r) => r.length)), rows: rows.length, added_rows: Math.max(0, info.rows - before), added_cols: 0, hidden_carried: 0, title_left_out: false, by_title: false, lengths_differ: false };
     const done: XferDone = { report, dst: info, src: null, kept: null };
-    if (mv) done.src = await this.fillAreas(src, areas, "", hidden);
+    // A move takes nothing out unless every cell arrived.
+    const over = spec.stop_at_end ? Math.max(0, rows.length - (before - spec.row)) : 0;
+    if (mv && over) Object.assign(done, { report: { ...report, left_out: over * report.cols }, kept: "not every cell could be put there (past the rows shown, or a protected column)" });
+    else if (mv) done.src = await this.fillAreas(src, areas, "", hidden);
     return done;
   }
   /** The browser stand-in: a count of clipboard writes, as Windows keeps one (it never reads the clipboard, so a

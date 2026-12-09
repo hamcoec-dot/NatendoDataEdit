@@ -56,7 +56,13 @@ pub struct DropNotice {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
     /// The cells are in the target: `rows` x `width` written, `added` rows added.
-    Done { rows: u64, width: u64, added: u64 },
+    Done {
+        rows: u64,
+        width: u64,
+        added: u64,
+        /// Cells that did not arrive: a move then clears nothing.
+        left_out: u64,
+    },
     /// The target said no (read-only, busy, Cancel, private): nothing written.
     Refused { message: String },
     /// Not taken before the deadline: nothing written, and it never will be.
@@ -343,6 +349,7 @@ mod tests {
                 rows: 2,
                 width: 2,
                 added: 0,
+                left_out: 0,
             },
         );
         assert_eq!(
@@ -350,7 +357,8 @@ mod tests {
             Outcome::Done {
                 rows: 2,
                 width: 2,
-                added: 0
+                added: 0,
+                left_out: 0,
             }
         );
         assert!(d.take(id, 2, now).is_err(), "forgotten");
@@ -427,6 +435,7 @@ mod tests {
                     rows: 1,
                     width: 1,
                     added: 1,
+                    left_out: 0,
                 },
             );
         });
@@ -435,7 +444,8 @@ mod tests {
             Outcome::Done {
                 rows: 1,
                 width: 1,
-                added: 1
+                added: 1,
+                left_out: 0,
             }
         );
         t.join().unwrap();

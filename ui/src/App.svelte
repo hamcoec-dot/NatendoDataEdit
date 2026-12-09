@@ -5345,6 +5345,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     };
     messageAction = null;
     if (!move) say(`Copied ${plural(written, "cell")} to ${dst.info.name}${added}. Undo there with Ctrl+Z.`);
+    else if (done.report.left_out) say(`Copied to ${dst.info.name}, but nothing was taken out of ${src.info.name}: ${done.kept}.`);
     else say(movedWords(done.src ? "cleared" : done.kept?.includes("changed meanwhile") ? "changed" : "failed", written, dst.info.name, src, added));
     messageAction = { label: `Go to ${dst.info.name}`, run: goTo };
   }
@@ -5380,6 +5381,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const written = out.rows * out.width;
     const added = out.added > 0 ? `, added ${plural(out.added, "row")}` : "";
     if (!move) say(`Copied ${plural(written, "cell")} to ${dstName} (in the other window)${added}. Undo there with Ctrl+Z.`);
+    else if (out.left_out) say(`Copied to ${dstName} (in the other window), but not every cell could be put there (past the rows shown, or a protected column), so nothing was taken out of ${src.info.name}.`);
     else say(movedWords(await clearDropped(src, b, key), written, `${dstName} (in the other window)`, src, added));
     messageAction = goTo;
   }

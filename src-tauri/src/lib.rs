@@ -3991,9 +3991,13 @@ async fn drop_paste(
     blocking(move || {
         let before = d.info(dst).map(|i| i.rows).unwrap_or(0);
         let (rows, width) = drops::packed_size(&source.areas, source.side_by_side);
+        let mut left_out = 0;
         let result = d
             .paste_blocks(source.doc, &source.areas, &source.hidden, dst, spec)
-            .map(|(report, ..)| report);
+            .map(|(report, xfer, _)| {
+                left_out = xfer.left_out;
+                report
+            });
         drops.finish(
             id,
             match &result {
@@ -4004,6 +4008,7 @@ async fn drop_paste(
                         .info
                         .as_ref()
                         .map_or(0, |i| i.rows.saturating_sub(before)),
+                    left_out,
                 },
                 Err(e) => drops::Outcome::Refused {
                     message: e.message.clone(),
@@ -6630,6 +6635,7 @@ mod drop_tests {
                 rows: 2,
                 width: 2,
                 added: 1,
+                left_out: 0,
             },
         );
         assert_eq!(
@@ -6637,7 +6643,8 @@ mod drop_tests {
             drops::Outcome::Done {
                 rows: 2,
                 width: 2,
-                added: 1
+                added: 1,
+                left_out: 0,
             }
         );
         assert_eq!(

@@ -22,6 +22,10 @@ pub struct XferDone {
     pub kept: Option<String>,
 }
 
+/// Why a move kept its source: part of it is not in the target.
+pub const NOT_ALL_ARRIVED: &str =
+    "not every cell could be put there (past the rows shown, or a protected column)";
+
 /// Why a private or encrypted tab's cells don't go into one that is not (no names, no values).
 pub const PRIVATE_INTO: &str =
     "the cells come from a private or encrypted file and this one is not private: make it private first";
@@ -216,13 +220,15 @@ impl Docs {
         }
         let text: usize = grid.iter().flatten().map(String::len).sum();
         block_guard(cells, text as u64)?;
+        let grid_rows = grid.len() as u64;
         let mut report = XferReport {
-            rows: grid.len() as u64,
+            rows: grid_rows,
             cols: width as u32,
             ..Default::default()
         };
         let mut op = OpReport::default();
         let mut before = 0;
+        let mut left_out = 0;
         let auto = (cells >= BIG_PASTE_CELLS as u64).then(|| "a big paste".to_string());
         let info = self.recorded_auto(dst, Logged::LeftOut("a paste".into()), auto, || {
             self.edit(dst, |d| {
@@ -231,11 +237,20 @@ impl Docs {
                 op.hidden_rows = plan.hidden_rows;
                 check_width(d, u64::from(plan.widest()))?;
                 before = d.row_count();
-                d.apply_cells(plan)
+                let fit = before.saturating_sub(spec.row);
+                let over = if spec.stop_at_end {
+                    (grid_rows.saturating_sub(fit)).saturating_mul(width as u64)
+                } else {
+                    0
+                };
+                d.apply_cells(plan)?;
+                left_out = over + d.protected_skipped();
+                Ok(())
             })
         })?;
         drop(job);
         self.inherit_private(dst, &[src], &[]);
+        report.left_out = left_out;
         report.added_rows = info.rows.saturating_sub(before);
         op.info = Some(info);
         Ok((op, report, revision))
@@ -260,7 +275,9 @@ impl Docs {
             src: None,
             kept: None,
         };
-        if mv {
+        if mv && done.report.left_out > 0 {
+            done.kept = Some(NOT_ALL_ARRIVED.into());
+        } else if mv {
             let blocks: Vec<natendo_engine::areas::Area> = areas
                 .iter()
                 .map(|a| natendo_engine::areas::Area {
@@ -547,6 +564,33 @@ mod tests {
             .xfer_cells(a, &blocks, &[], b, at(1, 0), false)
             .unwrap_err();
         assert_eq!(e.kind, "private");
+    }
+
+    #[test]
+    fn a_move_keeps_its_source_when_not_every_cell_arrives() {
+        let docs = Docs::default();
+        let a = open(&docs, "a.csv", "x,y\r\n1,2\r\n3,4\r\n5,6\r\n");
+        let b = open(&docs, "b.csv", "p,q\r\no,o\r\n");
+        let before = cells(&docs, a);
+        let all = [block(1, 3, 0, 2)];
+        // Two rows do not fit and are left out.
+        let stop = PasteSpec {
+            stop_at_end: true,
+            ..at(1, 0)
+        };
+        let done = docs.xfer_cells(a, &all, &[], b, stop, true).unwrap();
+        assert_eq!(done.report.left_out, 4);
+        assert_eq!(done.kept.as_deref(), Some(NOT_ALL_ARRIVED));
+        assert!(done.src.is_none());
+        assert_eq!(cells(&docs, a), before);
+        // A protected column there takes nothing.
+        docs.set_protected(b, vec![1]).unwrap();
+        let done = docs.xfer_cells(a, &all, &[], b, at(1, 0), true).unwrap();
+        // (New rows at the end take every column; only the existing row's cell is skipped.)
+        assert_eq!(done.report.left_out, 1);
+        assert_eq!(cells(&docs, b)[1..], ["1,2", "3,4", "5,6"]);
+        assert!(done.src.is_none());
+        assert_eq!(cells(&docs, a), before);
     }
 
     /// 4,000,000 made-up cells copied, then moved, to another file.
