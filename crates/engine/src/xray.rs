@@ -286,6 +286,8 @@ pub struct XrayReport {
     pub kinds: Vec<(GremlinKind, u64)>,
     /// Columns with gremlins, most cells first (at most [`MAX_REPORT_COLS`]).
     pub columns: Vec<ColumnXray>,
+    /// Columns with gremlins in all.
+    pub columns_total: u64,
     /// Row ids that hold one (one bit each), for "show these rows".
     #[serde(skip)]
     pub failing: Vec<u64>,
@@ -416,6 +418,7 @@ impl Document {
         report
             .columns
             .sort_by(|a, b| b.cells.cmp(&a.cells).then(a.col.cmp(&b.col)));
+        report.columns_total = report.columns.len() as u64;
         report.columns.truncate(MAX_REPORT_COLS);
         report.kinds = KINDS
             .iter()

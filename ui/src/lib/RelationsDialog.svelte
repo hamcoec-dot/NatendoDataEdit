@@ -4,9 +4,12 @@
   import { tick as drawn, untrack } from "svelte";
   import AllNone from "./AllNone.svelte";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
+  import { relationRows } from "./report";
   import { breaks, cautions, copyText, findingText, MAX_RELATION_COLS, type Finding, type RelationsReport, type RelationsSpec } from "./relations";
 
   interface Props {
+    doc: number;
     titles: string[];
     hidden: number[];
     header: boolean;
@@ -19,7 +22,7 @@
     onCopy: (text: string) => void;
     onClose: () => void;
   }
-  let { titles, hidden, header, onRun, onCancelRun, onExceptions, onMakeCheck, onCopy, onClose }: Props = $props();
+  let { doc, titles, hidden, header, onRun, onCancelRun, onExceptions, onMakeCheck, onCopy, onClose }: Props = $props();
   const init = untrack(() => ({ header }));
   let cols = $state<number[]>([]);
   let percent = $state(95);
@@ -112,6 +115,9 @@
     </section>
   {/if}
   {#snippet buttons()}
+    {#if report && !busy && !stale && report.findings.length}
+      <ReportTabButton what="relationships" ask={() => relationRows(doc, report!, title)} />
+    {/if}
     <button type="button" onclick={close}>Close</button>
     <button type="button" disabled={busy || stale || !report?.findings.length} onclick={() => report && onCopy(copyText(report, title))}>Copy</button>
     <button type="button" class="primary" bind:this={findButton} disabled={busy || !ready} onclick={() => void find()}>Find</button>

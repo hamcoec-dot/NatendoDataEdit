@@ -398,6 +398,16 @@ impl Document {
         spec: &ProfileSpec,
         progress: &Progress,
     ) -> Result<Profile, Error> {
+        self.column_profile_listing(spec, TOP_SHAPES, progress)
+    }
+
+    /// [`Document::column_profile`] listing up to `max_shapes` shapes.
+    pub fn column_profile_listing(
+        &self,
+        spec: &ProfileSpec,
+        max_shapes: usize,
+        progress: &Progress,
+    ) -> Result<Profile, Error> {
         self.ready_for_bulk()?;
         check_cols(self, &[spec.col])?;
         let reader = Cols::new(self, &[spec.col]);
@@ -454,7 +464,7 @@ impl Document {
         };
         rare_shapes
             .sort_unstable_by(|a, b| a.count.cmp(&b.count).then_with(|| a.shape.cmp(&b.shape)));
-        shapes.truncate(TOP_SHAPES);
+        shapes.truncate(max_shapes);
 
         // What the histogram shows: numbers or dates when most filled cells
         // are, else text lengths.

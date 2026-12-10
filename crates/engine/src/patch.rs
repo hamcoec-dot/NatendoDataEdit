@@ -657,6 +657,9 @@ pub struct PatchReport {
     pub keys: Vec<String>,
     pub lines: Vec<PatchLine>,
     pub lines_total: u64,
+    /// Lines kept past [`MAX_PATCH_LINES`] (a list asked for in full).
+    #[serde(skip)]
+    keep: usize,
 }
 
 impl PatchReport {
@@ -678,7 +681,7 @@ impl PatchReport {
             Outcome::MissingColumn => self.missing_column += 1,
         }
         self.lines_total += 1;
-        if self.lines.len() < MAX_PATCH_LINES {
+        if self.lines.len() < MAX_PATCH_LINES.max(self.keep) {
             self.lines.push(PatchLine {
                 outcome,
                 kind,
@@ -753,6 +756,16 @@ impl Document {
         patch: &Patch,
         progress: &Progress,
     ) -> Result<(RowPlan, PatchReport), Error> {
+        self.plan_patch_listing(patch, MAX_PATCH_LINES, progress)
+    }
+
+    /// [`Document::plan_patch`] keeping up to `lines` report lines.
+    pub fn plan_patch_listing(
+        &self,
+        patch: &Patch,
+        lines: usize,
+        progress: &Progress,
+    ) -> Result<(RowPlan, PatchReport), Error> {
         self.ready_for_bulk()?;
         patch.check()?;
         if self.row_count() == 0 {
@@ -774,6 +787,7 @@ impl Document {
             })
             .collect::<Result<_, _>>()?;
         let mut report = PatchReport {
+            keep: lines,
             keys: patch.keys.clone(),
             missing: (0..place.len())
                 .filter(|&i| place[i].is_none())

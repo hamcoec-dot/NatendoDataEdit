@@ -4,6 +4,8 @@
   // back, never a value. A click shows only the rows that have one, or opens Sanitize.
   import { backend, errorText, type DocInfo, type XrayReport } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
+  import { xrayAllColumns, xrayRows } from "./report";
 
   interface Props {
     doc: number;
@@ -93,6 +95,9 @@
     {/if}
   </div>
   {#snippet buttons()}
+    {#if report && report.cells > 0}
+      <ReportTabButton what="x-ray" disabled={busy} ask={async () => xrayRows(doc, await xrayAllColumns(report!, cols, titles.length, (c) => backend().xrayReport(doc, c, header)), name, (k) => KIND_NAME[k] ?? k)} />
+    {/if}
     {#if report && report.cells > 0}
       <button type="button" class="primary" disabled={busy} onclick={() => void show()}>Show only these rows</button>
       <button type="button" disabled={busy} onclick={onSanitize}>Sanitize…</button>

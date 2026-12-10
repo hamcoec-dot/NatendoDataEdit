@@ -30,6 +30,8 @@ export interface Finding {
   few_per_value: boolean;
 }
 export interface RelationsReport {
+  /** Findings in all (only the best are listed). */
+  found?: number;
   findings: Finding[];
   left_out: [number, "constant" | "unique"][];
   mostly_one: [number, number][];

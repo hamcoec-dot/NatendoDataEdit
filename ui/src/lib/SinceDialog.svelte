@@ -5,6 +5,7 @@
   // through inserts, deletes and moves.
   import { backend, errorText, type Checkpoint, type SinceCell, type SinceView } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
   import { guardNote } from "./csvguard";
   import { prefs } from "./prefs.svelte";
 
@@ -107,6 +108,7 @@
   </div>
   {#snippet buttons()}
     <button type="button" class="primary" data-enter disabled={!view || !view.totals.entries || busy} onclick={() => void report()}>Save as a report…</button>
+    {#if view && view.totals.entries && !busy}<ReportTabButton what="since checkpoint" ask={() => ({ kind: "since", doc, checkpoint: checkpoint.id, header })} />{/if}
     <button type="button" onclick={() => { if (busy) onStop(); onClose(); }}>Close</button>
   {/snippet}
 </FormShell>

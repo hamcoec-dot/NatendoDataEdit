@@ -227,6 +227,7 @@ const NOT_WRITES = [
   "facetCounts",
   "facetForget",
   "columnProfile",
+  "reportTab",
   "columnInsights",
   "cellFormula",
   "cellFormulaOf",

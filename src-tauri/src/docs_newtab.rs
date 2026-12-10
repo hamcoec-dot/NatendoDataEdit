@@ -66,6 +66,11 @@ impl Docs {
     /// encrypted file) from the moment it is listed, so it never gets a
     /// recovery copy or an earlier save it should not.
     pub(super) fn add_derived(&self, doc: Document, from: &[u32]) -> CmdResult<u32> {
+        self.add_derived_marked(doc, from, (false, false))
+    }
+
+    /// Whether any of the tabs is (private, from an encrypted file).
+    pub(super) fn secret_of(&self, from: &[u32]) -> (bool, bool) {
         let (mut private, mut encrypted) = (false, false);
         for e in from.iter().filter_map(|&f| self.get(f).ok()) {
             private |= e.private.load(Ordering::SeqCst);
@@ -75,8 +80,24 @@ impl Docs {
                     .unwrap_or_else(|p| p.into_inner())
                     .is_some();
         }
-        let (id, _) = self.insert_with(doc, false, private || encrypted, encrypted)?;
+        (private, encrypted)
+    }
+
+    /// [`Docs::add_derived`] when a source is not a tab: `also` says it is
+    /// (private, encrypted).
+    pub(super) fn add_derived_marked(
+        &self,
+        doc: Document,
+        from: &[u32],
+        also: (bool, bool),
+    ) -> CmdResult<u32> {
+        let (p, e) = self.secret_of(from);
+        let (private, encrypted) = (p || also.0, e || also.1);
+        let (id, entry) = self.insert_with(doc, false, private || encrypted, encrypted)?;
         self.inherit_private(id, from, &[]);
+        if also.0 || also.1 {
+            entry.private_origin.store(true, Ordering::SeqCst);
+        }
         crate::recovery::forget(id);
         Ok(id)
     }

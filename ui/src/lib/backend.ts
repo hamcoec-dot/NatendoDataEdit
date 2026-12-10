@@ -1972,6 +1972,8 @@ export interface XrayReport {
   rows: number;
   kinds: [string, number][];
   columns: { col: number; cells: number; kinds: [string, number][] }[];
+  /** Columns with something in all (only the worst are listed). */
+  columns_total?: number;
 }
 
 export type ImportFormat = "spreadsheet" | "json" | "xml" | "html" | "markdown" | "delimited" | "fixed_width" | "pattern" | "dbf";
@@ -2521,7 +2523,9 @@ export interface Backend {
   /** Free the filter panel's counts for a tab. */
   facetForget(doc: number): Promise<void>;
   /** A column's profile (shapes, histogram, odd values). */
-  columnProfile(doc: number, spec: ProfileSpec): Promise<Profile>;
+  columnProfile(doc: number, spec: ProfileSpec, all?: boolean): Promise<Profile>;
+  /** A report as a new unsaved tab; the tabs it reads are not changed. */
+  reportTab(title: string, report: import("./report").ReportAsk): Promise<import("./report").ReportTab>;
   /** The column insight strip, from a sample of the shown rows. */
   columnInsights(doc: number, spec: InsightSpec): Promise<Insights>;
   /** Run a formula typed in a cell; its results are one undo step. */
@@ -3496,8 +3500,11 @@ class TauriBackend implements Backend {
   facetForget(doc: number) {
     return call<void>("facet_forget", { doc });
   }
-  columnProfile(doc: number, spec: ProfileSpec) {
-    return call<Profile>("column_profile", { doc, spec });
+  columnProfile(doc: number, spec: ProfileSpec, all?: boolean) {
+    return call<Profile>("column_profile", { doc, spec, all });
+  }
+  reportTab(title: string, report: import("./report").ReportAsk) {
+    return call<import("./report").ReportTab>("report_tab", { title, report });
   }
   columnInsights(doc: number, spec: InsightSpec) {
     return call<Insights>("column_insights", { doc, spec });

@@ -666,6 +666,16 @@ struct Part {
 impl Document {
     /// Run the checks over the shown rows.
     pub fn run_checks(&self, spec: &CheckSpec, progress: &Progress) -> Result<CheckReport, Error> {
+        self.run_checks_listing(spec, MAX_LISTED, progress)
+    }
+
+    /// [`Document::run_checks`] listing up to `limit` problems.
+    pub fn run_checks_listing(
+        &self,
+        spec: &CheckSpec,
+        limit: usize,
+        progress: &Progress,
+    ) -> Result<CheckReport, Error> {
         self.ready_for_bulk()?;
         let c = compile(self, spec)?;
         let n = spec.checks.len();
@@ -757,7 +767,7 @@ impl Document {
                             bad = true;
                             p.problems += 1;
                             p.per_check[i] += 1;
-                            if p.listed.len() < MAX_LISTED {
+                            if p.listed.len() < limit {
                                 let col = match c.tests[i] {
                                     Test::Expr(_) => None,
                                     _ => Some(c.reader_cols[c.at[i]]),
@@ -838,7 +848,7 @@ impl Document {
             for (a, b) in rep.per_check.iter_mut().zip(p.per_check) {
                 *a += b;
             }
-            let room = MAX_LISTED - rep.listed.len();
+            let room = limit - rep.listed.len();
             rep.listed.extend(p.listed.into_iter().take(room));
             for id in p.failing {
                 rep.failing[(id >> 6) as usize] |= 1 << (id & 63);

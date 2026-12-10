@@ -9,14 +9,14 @@ use natendo_engine::privacy::Secret;
 /// The last dry run on a tab.
 #[derive(Clone)]
 pub(super) struct PatchKept {
-    patch: Arc<Patch>,
-    report: Arc<PatchReport>,
+    pub(super) patch: Arc<Patch>,
+    pub(super) report: Arc<PatchReport>,
     /// The dry run's plan, for Apply (planned again if it is gone).
     plan: Arc<Mutex<Option<RowPlan>>>,
     /// The tab's revision at the dry run (`u64::MAX`: applied since).
-    revision: u64,
+    pub(super) revision: u64,
     /// The patch file was private, or protected with a phrase.
-    private: bool,
+    pub(super) private: bool,
 }
 
 /// A patch file written.

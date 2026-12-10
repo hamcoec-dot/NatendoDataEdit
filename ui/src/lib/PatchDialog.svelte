@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import { backend, errorText } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
   import { MIN_PASSWORD } from "./encrypt";
   import { leftCounts, OUTCOME_WORDS, PATCH_SHOWN, savedText, willText, type PatchPreview, type PatchSpec } from "./patch";
 
@@ -156,6 +157,7 @@
     {:else}
       <button type="button" class="primary" disabled={busy || !preview?.report.will_apply} onclick={applyIt}>Apply</button>
       <button type="button" disabled={busy || !preview} onclick={() => void work(async () => { note = await onSaveReport(); })}>Save report as CSV…</button>
+      {#if preview && preview.report.lines_total && apply}<ReportTabButton what="patch dry run" disabled={busy} ask={() => ({ kind: "patch", doc: apply!.doc })} />{/if}
     {/if}
     {#if busy}<button type="button" onclick={onCancelRun}>Cancel</button>{/if}
     <button type="button" onclick={() => { if (busy) onCancelRun(); onClose(); }}>Close</button>

@@ -137,6 +137,8 @@ pub enum LeftOut {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RelationsReport {
     pub findings: Vec<Finding>,
+    /// Findings in all (only the best [`MAX_FINDINGS`] are listed).
+    pub found: u64,
     /// Columns that cannot settle or be settled.
     pub left_out: Vec<(u32, LeftOut)>,
     /// Pairs that hold only because the second column is mostly one value.
@@ -585,6 +587,7 @@ impl Document {
             });
         };
         rank(&mut out.findings, looked);
+        let past = out.findings.len().saturating_sub(MAX_FINDINGS) as u64;
         out.findings.truncate(MAX_FINDINGS);
         for f in &mut out.findings {
             f.flag(looked);
@@ -592,6 +595,7 @@ impl Document {
         if !exact {
             self.verify_relations(spec, rows, &mut out, progress)?;
         }
+        out.found = out.findings.len() as u64 + past;
         Ok(out)
     }
 

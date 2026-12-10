@@ -6,6 +6,7 @@
   import { onDestroy, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import AllNone from "./AllNone.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
   import { FLAG_NAMES, type NoteMark } from "./notes";
   import { MAX_SAVED_SEARCHES, prefs, type SavedSearch } from "./prefs.svelte";
   import { cellDiff } from "./textDiff";
@@ -108,7 +109,7 @@
   let replacement = $state("");
   let status = $state("");
   /** Find all's matches, a group per tab searched. */
-  let results = $state<{ t: Tab; r: FindAll }[] | null>(null);
+  let results = $state<{ t: Tab; r: FindAll; s: FindSpec }[] | null>(null);
   /** The search Find all ran on the shown tab (for acting on the rows). */
   let resultsSpec: FindSpec | null = null;
   let resultsRev: number | undefined;
@@ -517,7 +518,7 @@
       return;
     }
     notes = null;
-    const groups: { t: Tab; r: FindAll }[] = [];
+    const groups: { t: Tab; r: FindAll; s: FindSpec }[] = [];
     const skipped: string[] = [];
     for (const t of targets()) {
       const s = specFor(t);
@@ -528,7 +529,7 @@
           resultsSpec = s;
           resultsRev = r.revision;
         }
-        if (r.cells > 0) groups.push({ t, r });
+        if (r.cells > 0) groups.push({ t, r, s });
       } catch (e) {
         if (!allTabs) {
           status = errorText(e);
@@ -1206,6 +1207,7 @@
         <span>{plural(totalCells, "cell")} match{totalCells === 1 ? "es" : ""}{results.length > 1 ? ` in ${plural(results.length, "tab")}` : ""}{listed < totalCells ? ` (first ${listed.toLocaleString()} listed)` : ""}</span>
         <span class="rbtns">
           <button type="button" title="Copy this list (row, column and cell) as tab-separated text" onclick={() => void copyList()}>Copy list</button>
+          <ReportTabButton what="find all" ask={() => ({ kind: "find", doc: tab.id, searches: results!.map((g) => ({ doc: g.t.id, spec: $state.snapshot(g.s) as FindSpec, header: g.t.header })) })} />
           <button type="button" class="x" aria-label="Close results" onclick={() => (results = null)}>✕</button>
         </span>
       </div>

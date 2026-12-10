@@ -635,6 +635,69 @@ impl Document {
         ))
     }
 
+    /// Every proposed change as a line for `put`: the kind, the row here,
+    /// the column, the value here and the newer one; at most `limit` lines.
+    /// Returns how many there are in all.
+    pub fn update_lines<E: From<Error>>(
+        &self,
+        ups: &Updates,
+        titles: &[String],
+        limit: u64,
+        mut put: impl FnMut(&[&str]) -> Result<(), E>,
+    ) -> Result<u64, E> {
+        if self.revision() != ups.revision {
+            return Err(Error::Changed.into());
+        }
+        let all = (ups.cells.len() + ups.added.len() + ups.removed.len()) as u64;
+        // Where the rows named are now.
+        let wanted: std::collections::HashSet<u32> = ups
+            .cells
+            .iter()
+            .map(|c| c.0)
+            .chain(ups.removed.iter().copied())
+            .collect();
+        let at: HashMap<u32, u64> = every_row(self, false)
+            .filter_map(|r| self.doc_id_at(r).map(|id| (id, r)))
+            .filter(|(id, _)| wanted.contains(id))
+            .collect();
+        let row = |id: u32| at.get(&id).map_or(String::new(), |r| (r + 1).to_string());
+        let cols: Vec<u32> = (0..self.col_count()).collect();
+        let reader = Cols::new(self, &cols);
+        let mut buf = Vec::new();
+        let mut left = limit;
+        for &(id, c, vr) in &ups.cells {
+            if left == 0 {
+                return Ok(all);
+            }
+            left -= 1;
+            reader.read(self, id, &mut buf);
+            let title = titles.get(c as usize).map_or("", String::as_str);
+            put(&[
+                "Cell changed",
+                &row(id),
+                title,
+                reader.get(&buf, c as usize),
+                ups.values.cell(vr as usize, c as usize),
+            ])?;
+        }
+        for &v in &ups.added {
+            if left == 0 {
+                return Ok(all);
+            }
+            left -= 1;
+            let values = ups.values.row(v as usize).join(" | ");
+            put(&["Row in the newer file only", "", "", "", &values])?;
+        }
+        for &id in &ups.removed {
+            if left == 0 {
+                return Ok(all);
+            }
+            left -= 1;
+            put(&["Row here only", &row(id), "", "", ""])?;
+        }
+        Ok(all)
+    }
+
     /// The accepted changes as one undo step: cells set, new rows added at
     /// the end, missing rows taken out.
     pub fn plan_updates(&self, ups: &Updates, choice: &UpdateChoice) -> Result<RowPlan, Error> {

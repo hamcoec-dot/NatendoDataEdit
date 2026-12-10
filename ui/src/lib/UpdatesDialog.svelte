@@ -6,6 +6,7 @@
   import { untrack } from "svelte";
   import { backend, errorText, type DocInfo } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
   import type { OtherTable } from "./transfer";
   import { choiceOf, columnNotes, ticked, tickedCount, type Ticks, type UpdateList } from "./updates";
 
@@ -184,6 +185,7 @@
     {:else}
       <button type="button" class="primary" disabled={running || nCells + nAdded + nRemoved === 0} onclick={() => void apply()}>Apply the ticked changes</button>
       <button type="button" onclick={() => (found = null)}>Change the setup</button>
+      {#if found.cells_total || found.added_total || found.removed_total}<ReportTabButton what="newer file changes" disabled={running} ask={() => ({ kind: "updates", doc, header: keepFirst })} />{/if}
     {/if}
     <button type="button" onclick={onClose}>Close</button>
   {/snippet}

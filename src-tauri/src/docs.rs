@@ -1176,6 +1176,9 @@ pub struct DiffJump {
 struct UpdatesKept {
     updates: natendo_engine::updates::Updates,
     other_tab: u32,
+    /// The newer file was (private, encrypted) when compared (its tab may
+    /// be closed by the time the list is used).
+    other_secret: (bool, bool),
 }
 
 /// What a "match people" run keeps for accepting pairs.
@@ -6235,6 +6238,7 @@ impl Docs {
         *entry.updates.lock().unwrap_or_else(|p| p.into_inner()) = Some(UpdatesKept {
             updates,
             other_tab: other,
+            other_secret: self.secret_of(&[other]),
         });
         Ok(list)
     }
@@ -6690,7 +6694,6 @@ impl Docs {
         path: &Path,
         guard: bool,
     ) -> CmdResult<Written> {
-        use natendo_engine::document::since::SinceKind;
         use std::io::Write as _;
         self.check_writable(path)?;
         let entry = self.get(id)?;
@@ -6702,20 +6705,6 @@ impl Docs {
                     Error::Invalid("choose another name: that is the open file".into()).into(),
                 );
             }
-            let named = |title: Option<String>, at: u32| {
-                title
-                    .filter(|t| header && !t.is_empty())
-                    .unwrap_or_else(|| format!("Column {}", at + 1))
-            };
-            let titles: Vec<String> = (0..d.col_count())
-                .map(|c| named(if header { d.cell(0, c) } else { None }, c))
-                .collect();
-            let removed: Vec<String> = plan
-                .totals
-                .removed_cols
-                .iter()
-                .map(|c| named(Some(c.title.clone()), c.at))
-                .collect();
             let io = |e: std::io::Error| CmdError::new("io", e.to_string());
             let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(io)?);
             let mut line = String::new();
@@ -6737,28 +6726,7 @@ impl Docs {
                 out.write_all(line.as_bytes()).map_err(io)
             };
             put(&["Row now", "Column", "Was", "Now"], &mut out)?;
-            let mut offset = 0u64;
-            loop {
-                let page = d.since_page(plan, mark, offset, 5_000)?;
-                if page.is_empty() {
-                    break;
-                }
-                offset += page.len() as u64;
-                for c in &page {
-                    let row = c.row.map_or(String::new(), |r| (r + 1).to_string());
-                    let column = match (c.kind, c.col, c.removed_col) {
-                        (SinceKind::Cell, Some(col), _) => titles
-                            .get(col as usize)
-                            .cloned()
-                            .unwrap_or_else(|| format!("Column {}", col + 1)),
-                        (SinceKind::ColRemoved, _, Some(i)) => {
-                            removed.get(i as usize).cloned().unwrap_or_default()
-                        }
-                        _ => "(whole row)".to_string(),
-                    };
-                    put(&[&row, &column, &c.old, &c.new], &mut out)?;
-                }
-            }
+            let offset = since_lines(d, plan, mark, header, u64::MAX, |f| put(f, &mut out))?;
             out.flush().map_err(io)?;
             Ok(Written {
                 entries: offset,
@@ -8022,6 +7990,18 @@ impl Docs {
         let job = entry.start("Profiling the column")?;
         let d = entry.read();
         Ok(d.column_profile(spec, &job.progress)?)
+    }
+
+    /// [`Docs::column_profile`] with every shape kept (for a list in a tab).
+    pub fn column_profile_all(
+        &self,
+        id: u32,
+        spec: &natendo_engine::profile::ProfileSpec,
+    ) -> CmdResult<natendo_engine::profile::Profile> {
+        let entry = self.get(id)?;
+        let job = entry.start("Profiling the column")?;
+        let d = entry.read();
+        Ok(d.column_profile_listing(spec, usize::MAX, &job.progress)?)
     }
 
     /// Group the look-alikes of a column by sound, spelling or both (the
@@ -10912,6 +10892,62 @@ pub fn file_name_of(t: &str) -> String {
         s
     }
 }
+
+/// The whole list of what changed since a checkpoint, each line (row, column,
+/// was, now) to `put`, at most `limit` lines; returns the lines written.
+/// Columns are named by the first row only when it holds titles (`header`):
+/// otherwise "Column N", so that no data value becomes a name.
+fn since_lines(
+    d: &Document,
+    plan: &SincePlan,
+    mark: u64,
+    header: bool,
+    limit: u64,
+    mut put: impl FnMut(&[&str]) -> CmdResult<()>,
+) -> CmdResult<u64> {
+    use natendo_engine::document::since::SinceKind;
+    let named = |title: Option<String>, at: u32| {
+        title
+            .filter(|t| header && !t.is_empty())
+            .unwrap_or_else(|| format!("Column {}", at + 1))
+    };
+    let titles: Vec<String> = (0..d.col_count())
+        .map(|c| named(if header { d.cell(0, c) } else { None }, c))
+        .collect();
+    let removed: Vec<String> = plan
+        .totals
+        .removed_cols
+        .iter()
+        .map(|c| named(Some(c.title.clone()), c.at))
+        .collect();
+    let mut offset = 0u64;
+    while offset < limit {
+        let want = (limit - offset).min(5_000) as usize;
+        let page = d.since_page(plan, mark, offset, want)?;
+        if page.is_empty() {
+            break;
+        }
+        offset += page.len() as u64;
+        for c in &page {
+            let row = c.row.map_or(String::new(), |r| (r + 1).to_string());
+            let column = match (c.kind, c.col, c.removed_col) {
+                (SinceKind::Cell, Some(col), _) => titles
+                    .get(col as usize)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Column {}", col + 1)),
+                (SinceKind::ColRemoved, _, Some(i)) => {
+                    removed.get(i as usize).cloned().unwrap_or_default()
+                }
+                _ => "(whole row)".to_string(),
+            };
+            put(&[&row, &column, &c.old, &c.new])?;
+        }
+    }
+    Ok(offset)
+}
+
+#[path = "docs_report.rs"]
+pub mod report;
 
 #[path = "docs_golden.rs"]
 pub mod golden;

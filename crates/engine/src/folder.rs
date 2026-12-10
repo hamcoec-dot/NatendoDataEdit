@@ -115,6 +115,18 @@ pub fn search_folder(
     spec: &FolderSearch,
     progress: &Progress,
 ) -> Result<FolderReport, Error> {
+    search_folder_up_to(dir, spec, MAX_HITS, MAX_HITS_PER_FILE, progress)
+}
+
+/// [`search_folder`] listing up to `max_hits` cells in all and `per_file`
+/// from one file (every matching cell is counted either way).
+pub fn search_folder_up_to(
+    dir: &Path,
+    spec: &FolderSearch,
+    max_hits: usize,
+    per_file: usize,
+    progress: &Progress,
+) -> Result<FolderReport, Error> {
     crate::find::Matcher::new(&spec.pattern)?;
     if spec.pattern.text.is_empty() {
         return Err(Error::Invalid("type what to look for".into()));
@@ -152,9 +164,7 @@ pub fn search_folder(
                 continue;
             }
         };
-        let room = MAX_HITS
-            .saturating_sub(report.hits.len())
-            .min(MAX_HITS_PER_FILE);
+        let room = max_hits.saturating_sub(report.hits.len()).min(per_file);
         match doc.find_all(&find, room, &Progress::new()) {
             Ok(found) => {
                 if found.cells > 0 {

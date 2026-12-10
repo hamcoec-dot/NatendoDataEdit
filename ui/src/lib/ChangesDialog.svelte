@@ -4,8 +4,11 @@
   // deleted, moved or sorted. Click a cell change to go to it.
   import type { ChangeList } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
 
   interface Props {
+    doc: number;
+    header: boolean;
     list: ChangeList | null;
     /** Column titles now. */
     titles: string[];
@@ -17,7 +20,7 @@
     onStop: () => void;
     onClose: () => void;
   }
-  let { list, titles, showEdits, onGo, onSave, onShowEdits, onStop, onClose }: Props = $props();
+  let { doc, header, list, titles, showEdits, onGo, onSave, onShowEdits, onStop, onClose }: Props = $props();
 
   const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const title = (c: number) => titles[c] ?? `Column ${c + 1}`;
@@ -58,6 +61,7 @@
   <label class="row"><input type="checkbox" checked={showEdits} onchange={(e) => onShowEdits((e.currentTarget as HTMLInputElement).checked)} /> Show my edits in the table (a corner mark on changed cells)</label>
   {#snippet buttons()}
     <button type="button" class="primary" data-enter onclick={onSave} disabled={!list || empty}>Save as a report…</button>
+    {#if list && !empty}<ReportTabButton what="my changes" ask={() => ({ kind: "changes", doc, header })} />{/if}
     <button type="button" onclick={onClose}>Close</button>
   {/snippet}
 </FormShell>

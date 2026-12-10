@@ -6,6 +6,8 @@
   import { backend, errorText, type Profile } from "./backend";
   import FormShell from "./FormShell.svelte";
   import { binExpr, binLabel, outlierExpr, shapeExpr } from "./profile";
+  import { profileRows } from "./report";
+  import ReportTabButton from "./ReportTabButton.svelte";
 
   interface Props {
     doc: number;
@@ -101,6 +103,9 @@
     {/if}
   {/if}
   {#snippet buttons()}
+    {#if p}
+      <ReportTabButton what={p.shape_kinds >= 20_000 ? "profile, first 20,000 shapes" : "profile"} ask={async () => profileRows(doc, await backend().columnProfile(doc, { col, keep_first: header, read: { decimal_comma: false, date_order: "mdy" } }, true), title)} />
+    {/if}
     <button type="button" class="primary" onclick={onClose}>Close</button>
   {/snippet}
 </FormShell>

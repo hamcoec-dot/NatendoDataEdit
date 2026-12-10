@@ -427,6 +427,17 @@ pub fn find_matches(
     spec: &MatchSpec,
     progress: &Progress,
 ) -> Result<MatchReport, Error> {
+    find_matches_up_to(this, other, spec, MAX_LISTED, progress)
+}
+
+/// [`find_matches`] listing up to `max_listed` pairs.
+pub fn find_matches_up_to(
+    this: &MatchSide,
+    other: Option<&MatchSide>,
+    spec: &MatchSpec,
+    max_listed: usize,
+    progress: &Progress,
+) -> Result<MatchReport, Error> {
     let same = other.is_none();
     let there = other.unwrap_or(this);
     if this.width != there.width || spec.fields.len() != this.width {
@@ -568,7 +579,7 @@ pub fn find_matches(
         .collect();
     let total = all.len() as u64;
     all.par_sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
-    all.truncate(MAX_LISTED);
+    all.truncate(max_listed);
     let listed = all
         .into_iter()
         .enumerate()

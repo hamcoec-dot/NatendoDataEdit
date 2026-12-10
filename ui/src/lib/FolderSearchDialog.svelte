@@ -5,6 +5,7 @@
   import { onDestroy } from "svelte";
   import { backend, type PatternKind } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
 
   export interface FolderHit {
     path: string;
@@ -43,6 +44,8 @@
   let report = $state<FolderReport | null>(null);
   let problem = $state("");
   let poll: ReturnType<typeof setInterval> | undefined;
+  /** What the listed results were searched with (the boxes may have changed since). */
+  let searched = $state.raw<{ dir: string; spec: { pattern: { text: string; kind: PatternKind; match_case: boolean; whole_cell: boolean }; subfolders: boolean; types: string[] } } | null>(null);
   onDestroy(() => {
     clearInterval(poll);
     if (running) void backend().folderSearchCancel();
@@ -79,11 +82,8 @@
         .catch(() => {});
     }, 300);
     try {
-      report = await backend().searchFolder(folder, {
-        pattern: { text, kind, match_case: matchCase, whole_cell: wholeCell },
-        subfolders,
-        types: types.split(/[\s,;]+/).filter(Boolean),
-      });
+      searched = { dir: folder, spec: { pattern: { text, kind, match_case: matchCase, whole_cell: wholeCell }, subfolders, types: types.split(/[\s,;]+/).filter(Boolean) } };
+      report = await backend().searchFolder(searched.dir, searched.spec);
     } catch (e) {
       const m = String((e as { message?: string })?.message ?? e);
       problem = /cancel/i.test(m) ? "Search stopped." : m;
@@ -148,6 +148,9 @@
       <button type="button" onclick={() => void backend().folderSearchCancel()}>Stop</button>
     {:else}
       <button type="button" class="primary" onclick={() => void run()}>Search</button>
+    {/if}
+    {#if report && !running && (report.hits.length || report.skipped.length)}
+      <ReportTabButton what="search results" source={name(searched!.dir)} ask={() => ({ kind: "folder", ...searched! })} />
     {/if}
     <button type="button" onclick={onClose}>Close</button>
   {/snippet}

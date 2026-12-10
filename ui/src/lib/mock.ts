@@ -6132,6 +6132,79 @@ export class MockBackend implements Backend {
     const hits = [0, 1, 2].map((i) => ({ path: `${dir}\\sample-${i + 1}.csv`, row: 3 + i * 7, col: 1, text: `before ${t} after`, start: 7, len: [...t].length }));
     return { hits, cells: hits.length, files: 4, files_with_hits: 3, skipped: [[`${dir}\\broken.csv`, "the file could not be read"]], too_many_files: false };
   }
+  async reportTab(title: string, report: import("./report").ReportAsk): Promise<import("./report").ReportTab> {
+    this.calls.push("reportTab");
+    this.reportAsks.push(report);
+    let from: number[] = "doc" in report ? [report.doc] : [];
+    let columns: string[];
+    let rows: string[][];
+    let total: number | null = null;
+    const head = (doc: number, c: number) => this.value(this.get(doc), 0, c) || `Column ${c + 1}`;
+    const s = (n: number) => String(n);
+    if (report.kind === "rows") {
+      ({ from, columns, rows, total } = report);
+      from.forEach((f) => this.get(f));
+    } else if (report.kind === "folder") {
+      const r = await this.searchFolder(report.dir, report.spec);
+      columns = ["File", "Row", "Column", "Text"];
+      rows = [
+        ...r.hits.map((h) => [h.path.slice(report.dir.length + 1), s(h.row + 1), s(h.col + 1), h.text]),
+        ...r.skipped.map(([p, why]) => [p.slice(report.dir.length + 1), "", "", `(could not be read: ${why})`]),
+      ];
+    } else if (report.kind === "find") {
+      columns = ["File", "Row", "Column", "Text", "Hidden row"];
+      rows = [];
+      for (const q of report.searches) {
+        from.push(q.doc);
+        const r = await this.findAll(q.doc, q.spec);
+        rows.push(...r.hits.map((h) => [this.get(q.doc).info.name, s(h.number + 1), head(q.doc, h.col), h.text, h.hidden ? "yes" : ""]));
+      }
+    } else if (report.kind === "checks") {
+      const r = await this.runChecks(report.doc, report.spec);
+      columns = ["Row", "Column", "Rule", "Value"];
+      rows = r.listed.map((p) => [s(p.row + 1), p.col === null ? "(the row)" : head(report.doc, p.col), report.rules[p.check] ?? "", p.value]);
+    } else if (report.kind === "changes") {
+      const r = await this.changeList(report.doc);
+      columns = ["Change", "Row now", "Row in the file", "Column", "Old value", "New value"];
+      rows = [
+        ...r.cells.map((c) => ["Cell changed", s(c.row + 1), s(c.file_row + 1), head(report.doc, c.col), c.old, c.new]),
+        ...r.added_rows.map((x) => ["Row added", s(x + 1), "", "", "", ""]),
+        ...r.deleted_rows.map((x) => ["Row deleted", "", s(x + 1), "", "", ""]),
+      ];
+    } else if (report.kind === "since") {
+      const r = await this.checkpointSince(report.doc, report.checkpoint, report.header, 0, 500);
+      columns = ["Row now", "Column", "Was", "Now"];
+      rows = r.cells.map((c) => [c.row === null ? "" : s(c.row + 1), c.col === null ? "(whole row)" : head(report.doc, c.col), c.old, c.new]);
+      total = r.totals.entries;
+    } else if (report.kind === "patch") {
+      const run = this.patchRuns.get(report.doc);
+      if (!run) throw err("invalid", "choose the patch file again");
+      const r = this.planPatch(this.get(report.doc), run.patch).report;
+      columns = ["Outcome", "Kind", ...r.keys, "Column"];
+      rows = r.lines.map((l) => [l.outcome, l.kind, ...l.key, l.column]);
+      total = r.lines_total;
+    } else if (report.kind === "updates") {
+      const r = await this.updatesFind(report.doc);
+      columns = ["Change", "Row here", "Column", "Value here", "Newer value"];
+      rows = [
+        ...r.cells.map((c) => ["Cell changed", s(c.row + 1), head(report.doc, c.col), c.old, c.new]),
+        ...r.added.map((a) => ["Row in the newer file only", "", "", "", a.join(" | ")]),
+        ...r.removed.map((x) => ["Row here only", s(x + 1), "", "", ""]),
+      ];
+    } else {
+      if (report.other !== null) from.push(report.other);
+      const r = await this.matchFind(report.doc);
+      columns = ["Score", "Row here", "Row there", ...report.spec.fields.flatMap((f) => [`${head(report.doc, f.col)} (here)`, `${head(report.other ?? report.doc, f.other_col)} (there)`])];
+      rows = r.listed.map((c) => [s(c.score), s(c.row + 1), s(c.other_row + 1), ...report.spec.fields.flatMap((_, i) => [c.here[i] ?? "", c.there[i] ?? ""])]);
+    }
+    if (!rows.length) throw err("invalid", "there is nothing to list");
+    const all = Math.max(total ?? rows.length, rows.length);
+    const name = all > rows.length ? `${title} (first ${rows.length.toLocaleString("en-US")} of ${all.toLocaleString("en-US")})` : title;
+    const secret = (await Promise.all(from.map((f) => this.privateState(f)))).some((p) => p.file || p.folder);
+    const info = this.fromRows(name, [columns, ...rows]);
+    if (secret) await this.setPrivate(info.id, false, true);
+    return { info, rows: rows.length, total: all };
+  }
   async folderSearchProgress(): Promise<number | null> {
     return null;
   }
@@ -6811,6 +6884,8 @@ export class MockBackend implements Backend {
     }, d.info.data_revision ?? 0);
   }
 
+  /** What "Open as a new tab" asked (tests). */
+  reportAsks: import("./report").ReportAsk[] = [];
   async columnProfile(doc: number, spec: ProfileSpec): Promise<Profile> {
     const d = this.get(doc);
     const cells: string[] = [];

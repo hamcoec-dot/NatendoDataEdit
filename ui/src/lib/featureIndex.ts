@@ -332,6 +332,8 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "private file mode": ["file.private", "file.privateFolder"],
   "security fixes are listed in the release notes": [],
   "encrypted files": ["file.openEncrypted", "file.saveEncrypted"],
+  // The button on reports (kept last: each command's own bullet describes it).
+  "open as a new tab": ["tools.searchFolder", "find.find", "data.checks", "data.contracts", "data.profile", "edit.changes", "edit.sinceCheckpoint", "data.relations", "view.xrayReport", "data.patchApply", "tools.updates", "data.match"],
 };
 
 /** Command whose README bullet should give its description when several

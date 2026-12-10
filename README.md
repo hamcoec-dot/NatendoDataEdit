@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.5_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.6_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -1962,6 +1962,15 @@ selection, a column or the whole table:
 - Can be the default app for table files (chosen during setup or later).
 - Save all, revert, rename, show in Explorer, copy the path, close unchanged
   tabs.
+- **Open as a new tab:** a button on these reports puts the list in a new tab of
+  its own, to sort, filter or save: Search a folder of files, Find all, Data
+  checks, Check against a contract, Column profile, List of my changes, What
+  changed since a checkpoint, Find relationships, X-ray report, Apply a patch
+  (the dry run), Take changes from a newer file and Match people. It holds the
+  whole list, not only the part on screen (up to a million lines; the tab's name
+  says "first N of M" if there are more). Values are text, never formulas. The
+  report and your files stay as they were, the tab is private when any file
+  behind it is, and it is unsaved until you save it.
 
 ## Privacy-safe defaults
 

@@ -5,9 +5,12 @@
   import { untrack } from "svelte";
   import type { Contract, DriftReport, DriftRows } from "./backend";
   import { acceptValues, addAlias, blankPoints, updateBaseline } from "./contractText";
+  import { contractRows } from "./report";
   import Icon from "./Icon.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
 
   interface Props {
+    doc: number;
     report: DriftReport;
     contract: Contract;
     /** Why the contract cannot be changed from this tab ("" when it can). */
@@ -17,7 +20,7 @@
     onSave: (c: Contract, what: string) => void;
     onClose: () => void;
   }
-  let { report, contract, lockedWhy, onShow, onFix, onSave, onClose }: Props = $props();
+  let { doc, report, contract, lockedWhy, onShow, onFix, onSave, onClose }: Props = $props();
   let points = $state(untrack(() => contract.blank_points));
 
   const placeRenamed = $derived(report.renamed.filter((r) => !r.by_alias));
@@ -133,6 +136,7 @@
 
   <footer>
     <button type="button" class="primary" disabled={!canFix} title={canFix ? "Rename the columns to the contract's titles, put them in its order and set its types and checks (one Ctrl+Z)" : "Nothing in this file's columns pairs with the contract"} onclick={onFix}>Fix what I can</button>
+    <ReportTabButton what="contract findings" ask={() => contractRows(doc, report)} />
     {#if lockedWhy}<p class="muted">{lockedWhy}.</p>{/if}
   </footer>
 </aside>

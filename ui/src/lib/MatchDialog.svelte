@@ -9,6 +9,7 @@
   import { untrack } from "svelte";
   import { backend, errorText } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
   import type { OtherTable } from "./transfer";
   import GoldenDialog from "./GoldenDialog.svelte";
   import type { GoldenMade, GoldenSummary } from "./golden";
@@ -50,18 +51,21 @@
 
   const theirs = $derived(other === SAME ? titles : otherTitles);
 
+  // Only another list or title-row choice clears the pairs (a new tab elsewhere must not).
   $effect(() => {
     const o = other;
     const h = otherHeader;
-    report = null;
-    if (o === SAME) {
-      otherTitles = titles;
-      if (!fields.length) fields = untrack(() => guessFields(titles, titles));
-      return;
-    }
-    void titlesOf(o, h).then((t) => {
-      otherTitles = t;
-      if (!untrack(() => fields.length)) fields = guessFields(titles, t);
+    untrack(() => {
+      report = null;
+      if (o === SAME) {
+        otherTitles = titles;
+        if (!fields.length) fields = guessFields(titles, titles);
+        return;
+      }
+      void titlesOf(o, h).then((t) => {
+        otherTitles = t;
+        if (!fields.length) fields = guessFields(titles, t);
+      });
     });
   });
 
@@ -222,6 +226,7 @@
       <button type="button" class="primary" data-enter disabled={!accepted.size || running} onclick={() => void apply()}>Add columns for {plural(accepted.size, "accepted pair")}</button>
       {#if other === SAME}<button type="button" disabled={!accepted.size || running} onclick={() => (golden = true)}>Merge accepted into golden records…</button>{/if}
       <button type="button" onclick={() => (report = null)}>Change the setup</button>
+      {#if report.total}<ReportTabButton what="match pairs" disabled={running} ask={() => ({ kind: "match", doc, other: other === SAME ? null : other, spec: spec() })} />{/if}
     {/if}
     <button type="button" onclick={onClose}>Close</button>
   {/snippet}

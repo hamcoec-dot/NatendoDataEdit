@@ -6,6 +6,7 @@
   import { untrack } from "svelte";
   import { backend, errorText, type Check, type CheckKind, type CheckReport, type CheckSpec, type Compare, type RuleSuggestion, type TableCheck, type TableCheckKind } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import ReportTabButton from "./ReportTabButton.svelte";
   import AllNone from "./AllNone.svelte";
   import { CHECK_KINDS, CHECK_PATTERNS, TABLE_CHECK_KINDS, describeCheck, describeTableCheck, localDays, newCheck, newTableCheck, tableColRef } from "./m8";
 
@@ -165,6 +166,9 @@
     return { checks, keep_first: header, read: { decimal_comma: false, date_order: "mdy" }, now: localDays(), table_checks };
   }
   const anything = $derived(list.length > 0 || tlist.length > 0);
+  /** The rules the listed problems came from. */
+  let ranSpec: CheckSpec | null = null;
+  const listable = $derived(!!report && (report.problems > 0 || !!report.not_run?.length || !!report.table?.some((t) => t.ok !== true)));
 
   async function run(): Promise<void> {
     if (!anything || running) return;
@@ -172,6 +176,7 @@
     problem = "";
     try {
       const s = spec();
+      ranSpec = s;
       report = await backend().runChecks(doc, s);
       onApply(s.checks, mark, s.table_checks ?? []);
     } catch (e) {
@@ -406,6 +411,7 @@
   {#snippet buttons()}
     <button type="button" class="primary" onclick={() => void run()} disabled={!anything || running}>{running ? "Checking…" : "Run checks"}</button>
     <button type="button" onclick={() => onShowProblems(spec())} disabled={!list.length}>Show only rows with problems</button>
+    {#if listable && !running}<ReportTabButton what="problems" ask={() => ({ kind: "checks", doc, spec: ranSpec!, rules: ranSpec!.checks.map((c) => describeCheck(c, titles)) })} />{/if}
     <button type="button" onclick={() => { const s = spec(); onApply(s.checks, mark, s.table_checks ?? []); onClose(); }}>Keep and close</button>
     <button type="button" onclick={() => void open()}>Open…</button>
     <button type="button" onclick={() => void save()} disabled={!list.length}>Save…</button>

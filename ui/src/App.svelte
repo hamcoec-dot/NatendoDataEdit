@@ -7,11 +7,12 @@
 import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf as typeAt, typeName, type ColumnType } from "./lib/readers";
   import { reopenAtStart, sessionToOffer } from "./lib/sessionOffer";
   import { namesFromText } from "./lib/columnNames";
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, setContext, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import { backend, writeGuard, errorText, isCmdError, missingNote, type DropNotice, type OtherTab, type TabRect, type HandOver, type ModifiedReport, type AppInfo, type Change, type DocInfo, type Layout, type Checkpoint, type EncodingChoice, type DateScan, type ColumnQuery } from "./lib/backend";
   import { Tab, exportHandTab, importHandTab, type HandTab, type RowMap } from "./lib/tab.svelte";
   import { didWords, madeWords, newTabName, nothingWords } from "./lib/newtab";
+  import { openedWords, reportName, REPORT_HOST, type ReportHost } from "./lib/report";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
   import { SECOND_WINDOW } from "./lib/windowRole";
@@ -556,6 +557,28 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   // ---- documents -----------------------------------------------------------------
+  // "Open as a new tab" on a report: the tab is added behind, so the report stays as it was.
+  setContext<ReportHost>(REPORT_HOST, {
+    async open(what, ask, source) {
+      const from = tab;
+      const r = await backend().reportTab(reportName(source ?? from?.info.name ?? "Report", what, tabs.map((t) => t.info.name)), ask);
+      const focus = document.activeElement;
+      addTab(r.info, false);
+      const made = tabs[tabs.length - 1];
+      if (made) made.header = true;
+      const back = from ? tabs.indexOf(from) : -1;
+      if (back >= 0) active = back;
+      void tick().then(() => (focus as HTMLElement | null)?.focus?.());
+      const words = openedWords(r);
+      say(words);
+      return words;
+    },
+    stop(ask) {
+      if (ask.kind === "folder") void backend().folderSearchCancel();
+      else if (ask.kind !== "rows") void backend().cancelJob(ask.doc).catch(() => {});
+    },
+  });
+
   function addTab(d: DocInfo, guess = true, fromOtherWindow = false): void {
     const t = new Tab(d, DEFAULT_COL_WIDTH);
     tabs.push(t);
@@ -11178,6 +11201,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       {@const cp = contractPanel}
       {#key cp.contract.name + cp.report.rows}
         <ContractPanel
+          doc={cp.doc}
           report={cp.report}
           contract={cp.contract}
           lockedWhy={cp.locked}
@@ -11650,6 +11674,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
 {#if changesOpen && tab}
   <ChangesDialog
+    doc={tab.id}
+    header={tab.header}
     list={changes}
     titles={shownTitles(tab)}
     showEdits={tab.showEdits}
@@ -12149,6 +12175,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 {#if relationsAsk && tab}
   {@const r = relationsAsk}
   <RelationsDialog
+    doc={tab.id}
     titles={r.titles}
     hidden={hiddenColsOf(tab)}
     header={tab.header && tab.info.rows > 0}

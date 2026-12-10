@@ -1834,6 +1834,34 @@ async fn search_folder(
     .await
 }
 
+/// Open a report as a new tab (see `docs::report`). A folder search run
+/// for it is stopped like any other folder search.
+#[tauri::command]
+async fn report_tab(
+    docs: DocsState<'_>,
+    title: String,
+    report: docs::report::ReportAsk,
+) -> CmdResult<docs::report::ReportTab> {
+    let docs = docs.inner().clone();
+    blocking(move || {
+        let progress = Arc::new(natendo_engine::document::Progress::new());
+        let folder = matches!(report, docs::report::ReportAsk::Folder { .. });
+        if folder {
+            let mut running = FOLDER_SEARCH.lock().unwrap_or_else(|p| p.into_inner());
+            if running.is_some() {
+                return Err(CmdError::new("busy", "a folder search is already running"));
+            }
+            *running = Some(progress.clone());
+        }
+        let r = docs.report_tab(&title, report, &progress);
+        if folder {
+            *FOLDER_SEARCH.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+        r
+    })
+    .await
+}
+
 /// How far the folder search is (0 to 1), if one runs.
 #[tauri::command]
 fn folder_search_progress() -> Option<f64> {
@@ -4916,9 +4944,14 @@ async fn column_profile(
     docs: DocsState<'_>,
     doc: u32,
     spec: natendo_engine::profile::ProfileSpec,
+    all: Option<bool>,
 ) -> CmdResult<natendo_engine::profile::Profile> {
     let docs = docs.inner().clone();
-    blocking(move || docs.column_profile(doc, &spec)).await
+    blocking(move || match all {
+        Some(true) => docs.column_profile_all(doc, &spec),
+        _ => docs.column_profile(doc, &spec),
+    })
+    .await
 }
 
 /// Run a formula typed in a cell (or filled with Ctrl+Enter).
@@ -6426,6 +6459,7 @@ pub fn run() {
             search_folder,
             folder_search_progress,
             folder_search_cancel,
+            report_tab,
             open_folder_hit,
             edited_cells,
             save_change_report,
