@@ -28,7 +28,7 @@ pub fn sequence() -> Option<u32> {
 // Large copies and pastes go to and from the clipboard here, so the text never passes through the window.
 
 /// Put `text` on the clipboard exactly as it is (CF_UNICODETEXT). Takes about twice its size on top of it.
-pub fn set_text(text: &str) -> Result<(), String> {
+pub fn set_text(text: &str, owner: isize) -> Result<(), String> {
     // The clipboard ends text at a NUL: the rest would be lost without a word.
     if text.contains('\0') {
         return Err(
@@ -38,10 +38,11 @@ pub fn set_text(text: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        win::set(text)
+        win::set(text, owner)
     }
     #[cfg(not(windows))]
     {
+        let _ = owner;
         Err("there is no clipboard here".into())
     }
 }
@@ -95,11 +96,12 @@ mod win {
     struct Open;
 
     impl Open {
-        fn new() -> Result<Open, String> {
+        /// `owner`: a window of ours when writing (Windows may refuse a write with no owner), else 0.
+        fn new(owner: isize) -> Result<Open, String> {
             // Another program may hold it for a moment.
             for _ in 0..20 {
-                // SAFETY: a null owner is allowed; a success is matched by CloseClipboard in drop.
-                if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                // SAFETY: the owner is null or a window handle; a success is matched by CloseClipboard in drop.
+                if unsafe { OpenClipboard(owner as *mut c_void) } != 0 {
                     return Ok(Open);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
@@ -115,7 +117,7 @@ mod win {
         }
     }
 
-    pub fn set(text: &str) -> Result<(), String> {
+    pub fn set(text: &str, owner: isize) -> Result<(), String> {
         let units = text.encode_utf16().count();
         let full = || "the clipboard could not take the text: not enough memory".to_string();
         // SAFETY: the block holds `units + 1` UTF-16 units and is written only inside that, while locked.
@@ -135,7 +137,7 @@ mod win {
                 *slot = u;
             }
             GlobalUnlock(mem);
-            let open = match Open::new() {
+            let open = match Open::new(owner) {
                 Ok(o) => o,
                 Err(e) => {
                     GlobalFree(mem);
@@ -152,7 +154,7 @@ mod win {
     }
 
     pub fn with<T>(f: impl FnOnce(&[u16]) -> T) -> Result<T, String> {
-        let _open = Open::new()?;
+        let _open = Open::new(0)?;
         // SAFETY: the handle stays the clipboard's and is only read, locked, while the clipboard is open;
         // GlobalSize bounds the slice.
         unsafe {
@@ -176,7 +178,7 @@ mod tests {
     /// Never touches the real clipboard: only what happens before and after it.
     #[test]
     fn nul_is_refused_and_ends_what_is_read() {
-        assert!(super::set_text("a\0b").unwrap_err().contains("NUL"));
+        assert!(super::set_text("a\0b", 0).unwrap_err().contains("NUL"));
         assert_eq!(super::until_nul(&[97, 0, 98]), &[97]);
         assert_eq!(super::until_nul(&[97, 98]), &[97, 98]);
     }

@@ -3659,6 +3659,7 @@ async fn copy_cells(
 /// A large copy, put on the clipboard here (see [`docs::Docs::copy_big`]). Gives the clipboard's change count.
 #[tauri::command]
 async fn copy_to_clipboard(
+    window: tauri::Window,
     docs: DocsState<'_>,
     doc: u32,
     areas: Vec<natendo_engine::areas::Area>,
@@ -3668,9 +3669,16 @@ async fn copy_to_clipboard(
 ) -> CmdResult<Option<u32>> {
     let docs = docs.inner().clone();
     let skip = skip.unwrap_or_default();
+    #[cfg(windows)]
+    let owner = window.hwnd().map_or(0, |h| h.0 as isize);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        0
+    };
     blocking(move || {
         docs.copy_big(doc, &areas, side, &skip, names.as_deref(), |text| {
-            clip::set_text(text).map_err(|e| CmdError::new("clipboard", e))
+            clip::set_text(text, owner).map_err(|e| CmdError::new("clipboard", e))
         })?;
         Ok(clip::sequence())
     })

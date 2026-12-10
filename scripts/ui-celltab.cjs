@@ -215,6 +215,21 @@ const url = process.argv[3] || "http://localhost:5213";
   await dragTo(1, { shift: true });
   ok(/Copied, not moved: 4 cells went to .*not removed from .*could not be cleared/.test(await status()), `a failed clear says copied, not removed (${await status()})`);
 
+  // ---- a move that could not put every cell there keeps the source ----
+  await p.evaluate(() => {
+    const bk = window.__nde.backend;
+    const orig = bk.xferCells.bind(bk);
+    bk.xferCells = async (...a) => {
+      bk.xferCells = orig;
+      const done = await orig(a[0], a[1], a[2], a[3], a[4], false);
+      return { ...done, report: { ...done.report, left_out: 2 }, kept: "not every cell could be put there (past the rows shown, or a protected column)" };
+    };
+  });
+  await selectBlock();
+  await dragTo(1, { shift: true });
+  ok(/nothing was taken out of .*not every cell could be put there/.test(await status()), `a part that did not arrive keeps the source (${await status()})`);
+  ok((await block(ids[0], 2, 2, 1, 2)) === src, "its cells are still there");
+
   // ---- the commands (keyboard and menu path) and the refusals ----
   await showTab(0);
   await selectBlock();

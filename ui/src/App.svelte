@@ -1,6 +1,7 @@
 <script lang="ts">
   import { savedHistoryNote } from "./lib/savedHistory";
   import { actingWords, hiddenRows, hiddenWords, kindOfOp } from "./lib/shown.svelte";
+  import { hiddenCounts } from "./lib/hiddenCounts";
   import { forgetHeaders, recallColumnTypes, recallHeader, recallJsonBlanks, rememberColumnTypes, rememberedHeaders, rememberHeader, rememberJsonBlanks, type TypeMemory } from "./lib/headerMemory";
   import JsonSaveDialog from "./lib/JsonSaveDialog.svelte";
 import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf as typeAt, typeName, type ColumnType } from "./lib/readers";
@@ -6299,14 +6300,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function deleteHiddenRows(): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
-    let n = t.info.total_rows - t.info.rows;
-    let byHand = t.info.hidden_rows ?? 0;
     // The title row stays even when it is not showing.
-    if (t.header && n > 0 && (await backend().shownRowsAt(t.id, [0]).catch(() => [0]))[0] === null) {
-      n--;
-      // Only a title hidden by hand is among the hand-hidden count.
-      if (byHand > 0 && t.info.first_row_hidden) byHand--;
-    }
+    const titleOff = t.header && t.info.total_rows > t.info.rows && (await backend().shownRowsAt(t.id, [0]).catch(() => [0]))[0] === null;
+    const { n, byHand } = hiddenCounts(t.info.total_rows, t.info.rows, t.info.hidden_rows ?? 0, titleOff, !!t.info.first_row_hidden);
     if (n <= 0) {
       say("No rows are hidden, so there is nothing to delete.");
       return;
@@ -6396,7 +6392,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       say("No columns are hidden.");
       return;
     }
-    const a = await ask("Delete the hidden columns?", `${plural(cols.length, "hidden column")} will be deleted. Undo (Ctrl+Z) brings them back.`, [
+    const filteredCols = cols.filter((c) => t.columns.filtered.has(c)).length;
+    const which = filteredCols ? ` (${[`${filteredCols.toLocaleString()} the column filter hides`, cols.length > filteredCols ? `${(cols.length - filteredCols).toLocaleString()} you hid` : ""].filter(Boolean).join(" and ")})` : "";
+    const a = await ask("Delete the hidden columns?", `${plural(cols.length, "hidden column")}${which} will be deleted. Undo (Ctrl+Z) brings them back.`, [
       { id: "go", label: "Delete them", danger: true },
       { id: "cancel", label: "Cancel", primary: true },
     ], "cancel");
@@ -7169,7 +7167,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         }
         if (r.kind === "no_room") {
           autosavedAt.set(t.id, Date.now());
-          if (t === tab) autosaveNote = "No recovery copy: not enough free disk space";
+          if (t === tab) autosaveNote = `No recovery copy: not enough free disk space (about ${Math.ceil(r.need_mb / 1024).toLocaleString()} GB free is needed)`;
         }
         if (r.kind === "full") {
           autosavedAt.set(t.id, Date.now());
@@ -11289,7 +11287,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   <ColumnFilterDialog
     doc={t.id}
     header={t.header}
-    onApply={(query, matches) => { columnFilterFor = null; applyColumnFilter(t, query, matches); void tick().then(() => grid?.focus()); }}
+    onApply={(query, matches) => { const target = t; columnFilterFor = null; applyColumnFilter(target, query, matches); void tick().then(() => grid?.focus()); }}
     onClose={() => { columnFilterFor = null; grid?.focus(); }}
   />
 {/if}

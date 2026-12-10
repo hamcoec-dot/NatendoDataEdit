@@ -570,7 +570,7 @@ export type Autosaved =
   | { kind: "written"; at: number; bytes: number }
   | { kind: "unchanged" }
   | { kind: "too_large" }
-  | { kind: "no_room" }
+  | { kind: "no_room"; need_mb: number }
   | { kind: "full" }
   | { kind: "skipped" }
   | { kind: "off" };

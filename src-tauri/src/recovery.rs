@@ -236,8 +236,10 @@ pub enum Autosaved {
     Unchanged,
     /// Too big for a recovery copy.
     TooLarge,
-    /// Not enough free disk space for a copy.
-    NoRoom,
+    /// Not enough free disk space for a copy: this much must be free.
+    NoRoom {
+        need_mb: u64,
+    },
     /// The recovery folder is full of copies left by earlier runs: the
     /// user opens or discards them (File > Recover unsaved work).
     Full,
@@ -331,6 +333,12 @@ impl<W: Write> Write for Capped<'_, W> {
 }
 
 /// Bytes held by recovery copies other than `except`.
+fn no_room_for(need: u64) -> Autosaved {
+    Autosaved::NoRoom {
+        need_mb: need >> 20,
+    }
+}
+
 fn used_bytes(s: &Store, except: &Path) -> u64 {
     let Ok(rd) = fs::read_dir(&s.recovery) else {
         return 0;
@@ -426,7 +434,7 @@ fn begin_with(
         .max(d.total_rows().saturating_mul(u64::from(d.col_count())))
         .min(limits.copy);
     if free().is_some_and(|f| f < estimate.saturating_add(limits.reserve)) {
-        return stopped(Autosaved::NoRoom);
+        return stopped(no_room_for(estimate.saturating_add(limits.reserve)));
     }
     let (path, file) = temp_in(&s.recovery).map_err(io_err)?;
     let temp = Temp {
@@ -451,7 +459,7 @@ fn begin_with(
     drop(w);
     let Ok(bytes) = written else {
         let why = if no_room {
-            Autosaved::NoRoom
+            no_room_for(estimate.saturating_add(limits.reserve))
         } else if too_large && budget < limits.copy {
             // It would have fitted the per-copy limit: the folder is what
             // is full.
@@ -1275,7 +1283,10 @@ mod tests {
             finish_copy(b, &|| true).unwrap()
         };
         assert_eq!(run(&limits(7, 1 << 20), 1 << 20), Autosaved::TooLarge);
-        assert_eq!(run(&limits(1 << 20, 1 << 20), 107), Autosaved::NoRoom);
+        assert!(matches!(
+            run(&limits(1 << 20, 1 << 20), 107),
+            Autosaved::NoRoom { .. }
+        ));
         assert!(matches!(
             run(&limits(1 << 20, 1 << 20), 108),
             Autosaved::Written { .. }
