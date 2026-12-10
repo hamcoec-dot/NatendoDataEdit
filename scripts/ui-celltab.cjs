@@ -260,8 +260,8 @@ const url = process.argv[3] || "http://localhost:5213";
   await p.keyboard.press("Enter");
   await p.waitForTimeout(500);
   await dlg.getByRole("button", { name: /sample-1M/ }).first().click();
-  await p.waitForTimeout(500);
-  ok(/up to 100,000 cells/.test(await status()), `over the cap is refused (${await status()})`);
+  await p.waitForTimeout(1500);
+  ok(/Copied 200,000 cells to/.test(await status()), `more than the old 100,000-cell limit copies (${await status()})`);
 
   ok(errors.length === 0, `no page errors ${errors.join(" | ")}`);
   console.log(failed ? `${failed} FAILED` : "ALL PASS");

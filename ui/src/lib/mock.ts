@@ -1442,6 +1442,8 @@ export class MockBackend implements Backend {
   async xferCells(src: number, areas: DropArea[], hidden: number[], dst: number, spec: PasteSpec, mv: boolean): Promise<XferDone> {
     this.calls.push(`xferCells:${mv ? "move" : "copy"}`);
     this.xferGuard(src, dst);
+    // As the engine does: a source changed since it was read keeps its cells.
+    const rev = this.get(src).info.data_revision;
     const parts = await Promise.all(areas.map(async (a) => parseTsv(await this.copyCells(src, a.row, a.rows, a.col, a.cols, hidden))));
     const side = areas.every((a) => a.row === areas[0]!.row && a.rows === areas[0]!.rows);
     const rows = side && areas.length > 1 ? parts[0]!.map((_, i) => parts.flatMap((g) => g[i] ?? [])) : parts.flat();
@@ -1452,7 +1454,15 @@ export class MockBackend implements Backend {
     // A move takes nothing out unless every cell arrived.
     const over = spec.stop_at_end ? Math.max(0, rows.length - (before - spec.row)) : 0;
     if (mv && over) Object.assign(done, { report: { ...report, left_out: over * report.cols }, kept: "not every cell could be put there (past the rows shown, or a protected column)" });
-    else if (mv) done.src = await this.fillAreas(src, areas, "", hidden);
+    else if (mv && this.get(src).info.data_revision !== rev) done.kept = "the file it came from changed meanwhile";
+    else if (mv) {
+      const r = areas[0]!;
+      try {
+        done.src = areas.length === 1 ? await this.fillCells(src, r.row, r.rows, r.col, r.cols, "", hidden) : await this.fillAreas(src, areas, "", hidden);
+      } catch (e) {
+        done.kept = (e as { message?: string }).message ?? String(e);
+      }
+    }
     return done;
   }
   /** The browser stand-in: a count of clipboard writes, as Windows keeps one (it never reads the clipboard, so a
