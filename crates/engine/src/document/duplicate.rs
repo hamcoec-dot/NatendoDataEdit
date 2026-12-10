@@ -119,6 +119,21 @@ impl Document {
         Ok(doc)
     }
 
+    /// Drop the undo and redo history, so the table as it is now is where it
+    /// starts (a result put in a new tab). It stays unsaved.
+    pub fn forget_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.undo_ids = Default::default();
+        self.redo_ids.clear();
+        self.undo_bytes = 0;
+        self.redo_bytes = 0;
+        self.last_history = None;
+        self.history_pos = 0;
+        self.base_mark = next_step_id();
+        self.mark_modified();
+    }
+
     /// Memory a copy of these shown rows and columns takes (see
     /// [`Document::copy_shown`]): judged from rows sampled across them.
     pub fn copy_shown_bytes(&self, rows: &[Range<u64>], cols: &[u32]) -> Result<u64, Error> {

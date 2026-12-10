@@ -17,6 +17,7 @@
   // Series. Each kind shows only its own options and hands back the request
   // for the engine; nothing changes until the user presses the main button.
   import HiddenNote from "./HiddenNote.svelte";
+  import NewTabBox from "./NewTabBox.svelte";
   import AllNone from "./AllNone.svelte";
   import { untrack } from "svelte";
   import type { Aggregate, DataOp, DateUnit, Duplicates, FillMode, PasteOp, SplitColumn, TableOp } from "./backend";
@@ -33,7 +34,7 @@
     sel: Rect;
     /** Paste Special: clipboard text, when it could be read. */
     clip?: string;
-    onRun: (r: { data?: DataOp; table?: TableOp }, header: boolean) => void;
+    onRun: (r: { data?: DataOp; table?: TableOp; newTab?: { keep?: number[] } }, header: boolean) => void;
     onClose: () => void;
   }
   let { kind, titles, cols, header, sel, clip = "", onRun, onClose }: Props = $props();
@@ -66,6 +67,7 @@
   // Merge.
   let skipBlanks = $state(untrack(() => kind !== "paste_special"));
   let distinct = $state(true);
+  let intoNewTab = $state(false);
   // Split rows.
   let skipEmpty = $state(true);
   // Pivot.
@@ -145,7 +147,7 @@
           spec.fill_blanks = fillBlanks;
           spec.read = { decimal_comma: false, date_order: keepDayFirst ? "dmy" : "mdy" };
         }
-        onRun({ data: { op: kind, spec } }, hasHeader);
+        onRun({ data: { op: kind, spec }, newTab: kind === "remove_duplicates" && intoNewTab ? {} : undefined }, hasHeader);
         return;
       }
       case "split_column": {
@@ -168,11 +170,11 @@
       }
       case "split_rows":
         if (!need(separator !== "", "Choose a separator to split at.")) return;
-        onRun({ data: { op: "split_rows", spec: { col, separator, trim, skip_empty: skipEmpty, keep_first } } }, hasHeader);
+        onRun({ data: { op: "split_rows", spec: { col, separator, trim, skip_empty: skipEmpty, keep_first } }, newTab: intoNewTab ? {} : undefined }, hasHeader);
         return;
       case "merge_rows":
         if (!need(picked.length > 0, "Tick the column(s) that identify a row.")) return;
-        onRun({ data: { op: "merge_rows", spec: { keys: $state.snapshot(picked), separator, distinct, match_case: matchCase, trim, keep_first } } }, hasHeader);
+        onRun({ data: { op: "merge_rows", spec: { keys: $state.snapshot(picked), separator, distinct, match_case: matchCase, trim, keep_first } }, newTab: intoNewTab ? {} : undefined }, hasHeader);
         return;
       case "pivot":
         if (!need(picked.length > 0, "Tick the column(s) whose values make the rows.")) return;
@@ -384,6 +386,7 @@
     {/if}
 
     {#if kind === "split_column" || kind === "merge_columns"}<HiddenNote kind="all" />{/if}
+    {#if kind === "remove_duplicates" || kind === "split_rows" || kind === "merge_rows"}<NewTabBox bind:checked={intoNewTab} />{/if}
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     <div class="buttons">
       <button type="button" class="primary" onclick={ok}>{kind === "show_duplicates" ? "Show" : kind === "pivot" || kind === "unpivot" ? "Make table" : "OK"}</button>

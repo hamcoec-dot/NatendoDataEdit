@@ -9,6 +9,9 @@
   import { untrack } from "svelte";
   import { backend, errorText, type DataOp, type JoinPreview, type JoinSpec } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import NewTabBox from "./NewTabBox.svelte";
+  import ColumnPick from "./ColumnPick.svelte";
+  import { apartTitles } from "./newtab";
   import {
     COMPARES,
     compareOf,
@@ -36,10 +39,12 @@
     others: OtherTable[];
     titlesOf: (id: number, header: boolean) => Promise<string[]>;
     onOpen: () => Promise<OtherTable | null>;
-    onRun: (op: DataOp, header: boolean) => void;
+    /** Columns this document has (`titles` may list fewer). */
+    cols?: number;
+    onRun: (op: DataOp, header: boolean, newTab?: { keep?: number[] }) => void;
     onClose: () => void;
   }
-  let { kind, doc, titles, header, rows = 0, others, titlesOf, onOpen, onRun, onClose }: Props = $props();
+  let { kind, doc, titles, header, cols = 0, rows = 0, others, titlesOf, onOpen, onRun, onClose }: Props = $props();
 
   let list = $state<OtherTable[]>(untrack(() => others));
   let other = $state<number>(untrack(() => others.find((o) => o.id !== doc)?.id ?? others[0]?.id ?? -1));
@@ -65,6 +70,11 @@
   let prefix = $state("");
   /** Update: this table's column for each brought-in column (by its number). */
   let into = $state<Record<number, number>>({});
+  // Into a new tab: the columns ticked of this file and of the other.
+  let intoNewTab = $state(false);
+  let mineKeep = $state<number[]>([]);
+  let take = $state<number[]>([]);
+  const toNew = $derived(kind === "join" && intoNewTab);
   // Append.
   let byName = $state(true);
   let addColumns = $state(true);
@@ -97,6 +107,7 @@
     other = t.id;
     otherHeader = t.header;
     fromList = false;
+    take = [];
   }
 
   function choose(id: number): void {
@@ -104,12 +115,21 @@
     otherHeader = list.find((o) => o.id === id)?.header ?? true;
     bring = null;
     into = {};
+    take = [];
   }
 
   const keyCols = $derived(pairs.map((p) => p[1]));
   const bringList = $derived(fromList ? [] : (bring ?? otherTitles.map((_, i) => i).filter((i) => !keyCols.includes(i))));
-  const update = $derived(write === "overwrite" || write === "fill_blanks");
-  const writes = $derived(write !== "nothing" && keepRows !== "unmatched");
+  /** Into a new tab: the other file's columns that go into it. */
+  const brought = $derived(toNew && !fromList && keepRows !== "unmatched" && repeats !== "count" ? take : []);
+  /** A new tab only ever gets new columns: nothing is written over. */
+  const newWrite = $derived<JoinSpec["write"]>(
+    keepRows === "unmatched" ? "nothing" : fromList ? (write === "nothing" ? "nothing" : "new") : repeats === "count" || brought.length ? "new" : "nothing",
+  );
+  const effWrite = $derived(toNew ? newWrite : write);
+  const update = $derived(effWrite === "overwrite" || effWrite === "fill_blanks");
+  const writes = $derived(effWrite !== "nothing" && keepRows !== "unmatched");
+  const picked = $derived(mineKeep.length + brought.length);
   const range = $derived(compare === "below" || compare === "above");
   /** Update: where each value goes ("count" brings one value). */
   const targets = $derived.by(() => {
@@ -150,6 +170,7 @@
       place,
       prefix,
       ...withCompare(compare),
+      ...(toNew ? { columns: [...brought], write: newWrite, targets: [], add_unmatched: false, place: "end" as const } : {}),
     };
   }
 
@@ -157,6 +178,7 @@
   function check(s: JoinSpec): string {
     if (!fromList && other < 0) return "Open the other table first.";
     if (fromList && !pasted.trim()) return "Paste the list of keys, one per line.";
+    if (toNew) return picked === 0 ? "Tick at least one column for the new tab." : "";
     if (fromList) return s.write === "nothing" && s.keep_rows === "all" ? "Choose which rows to keep, or add the count." : "";
     if (writes && s.write !== "nothing" && valueCount(s, bringList.length) === 0) return "Tick at least one column to bring in.";
     if (update && writes && targets.some((t) => t < 0)) return "Choose a column of this table for each value brought in.";
@@ -201,10 +223,11 @@
     const text = fromList ? pasted : null;
     const id = other;
     const mine = ++seq;
-    const bad = check(s);
+    const bad = check(s) || (toNew && s.write === "nothing" && s.keep_rows === "all" ? "Every row, with this file's ticked columns only." : "");
     if (bad) {
       preview = null;
       previewProblem = bad;
+      previewing = false;
       return;
     }
     previewing = true;
@@ -237,6 +260,22 @@
 
   const warnings = $derived(preview ? joinWarnings(preview.report, rows) : []);
 
+  /** Into a new tab: its column titles, in order, same-named ones kept apart. */
+  const resultTitles = $derived.by(() => {
+    if (!toNew) return [];
+    const mine = mineKeep.map((c) => titles[c] ?? "");
+    const theirs = !writes
+      ? []
+      : fromList || repeats === "count"
+        ? preview
+          ? preview.columns.map((c) => preview!.titles[c] ?? "")
+          : [`${prefix}count`]
+        : brought.map((c) => `${prefix}${otherTitles[c] ?? ""}`);
+    return [...mine, ...(myHeader ? apartTitles(mine, theirs) : theirs)];
+  });
+  /** The preview's columns to show: all, or only those the new tab gets. */
+  const shownCols = $derived(!preview ? [] : toNew ? [...mineKeep, ...preview.columns].filter((c) => c < preview!.titles.length) : preview.titles.map((_, c) => c));
+
   function run(): void {
     if (kind === "join") {
       const s = spec();
@@ -245,13 +284,13 @@
         problem = bad;
         return;
       }
-      onRun({ op: "join", other: fromList ? null : other, list: fromList ? pasted : null, spec: s }, myHeader);
+      onRun({ op: "join", other: fromList ? null : other, list: fromList ? pasted : null, spec: s }, myHeader, toNew ? { keep: [...mineKeep] } : undefined);
     } else {
       if (other < 0) {
         problem = "Open the other table first.";
         return;
       }
-      onRun({ op: "append", other, spec: { by_name: byName, keep_first: myHeader, other_header: otherHeader, add_columns: addColumns } }, myHeader);
+      onRun({ op: "append", other, spec: { by_name: byName, keep_first: myHeader, other_header: otherHeader, add_columns: addColumns } }, myHeader, intoNewTab ? {} : undefined);
     }
   }
 
@@ -271,6 +310,7 @@
       <label class="row"><input type="radio" name="from" value={false} bind:group={fromList} /> Another table</label>
       <label class="row"><input type="radio" name="from" value={true} bind:group={fromList} onchange={toList} /> A pasted list of keys</label>
     </div>
+    <NewTabBox bind:checked={intoNewTab} />
   {/if}
   {#if !fromList || kind === "append"}
     <div class="row">
@@ -331,7 +371,7 @@
           {#each KEEPS as [v, label] (v)}<option value={v}>{label}</option>{/each}
         </select>
       </label>
-      {#if keepRows !== "unmatched"}
+      {#if keepRows !== "unmatched" && (!toNew || fromList)}
         <label class="row">Values
           <select bind:value={write}>
             {#if fromList}
@@ -343,7 +383,7 @@
           </select>
         </label>
       {/if}
-      {#if writes && !fromList}
+      {#if (writes || (toNew && keepRows !== "unmatched")) && !fromList}
         <label class="row">When the other table has a key more than once
           <select bind:value={repeats}>
             {#each REPEATS as [v, label] (v)}<option value={v}>{label}</option>{/each}
@@ -354,7 +394,15 @@
         {/if}
       {/if}
     </fieldset>
-    {#if writes && !fromList && repeats !== "count"}
+    {#if toNew}
+      <div class="picks">
+        <ColumnPick label="From this file" {titles} picked={mineKeep} onChange={(v) => (mineKeep = v)} more={cols > titles.length} />
+        {#if !fromList && keepRows !== "unmatched" && repeats !== "count"}
+          <ColumnPick label={`From ${list.find((o) => o.id === other)?.name ?? "the other file"}`} titles={otherTitles} picked={take} onChange={(v) => (take = v)} />
+        {/if}
+      </div>
+      <p class="note" data-testid="new-columns">New tab's columns, in order: {resultTitles.length ? resultTitles.join(" | ") : "none ticked yet"}</p>
+    {:else if writes && !fromList && repeats !== "count"}
       <fieldset>
         <legend>{update ? "Columns to bring in, and where they go" : "Columns to bring in"}</legend>
         <AllNone count={otherTitles.length} picked={bringList} onChange={(v) => (bring = v)} skip={(c) => keyCols.includes(c)} />
@@ -381,19 +429,21 @@
         </select>
       </label>
     {/if}
-    {#if writes && write === "new"}
+    {#if writes && effWrite === "new"}
       <div class="stack">
-        <label class="row">Put new columns
-          <select bind:value={place}>
-            <option value="end">at the end</option>
-            <option value="after_key">right after the key</option>
-          </select>
-        </label>
+        {#if !toNew}
+          <label class="row">Put new columns
+            <select bind:value={place}>
+              <option value="end">at the end</option>
+              <option value="after_key">right after the key</option>
+            </select>
+          </label>
+        {/if}
         <label class="row">Name them starting with <input class="short" bind:value={prefix} placeholder="(nothing)" aria-label="Start of new column names" /></label>
         <label class="row">Rows with no match get <input class="short" bind:value={notFound} placeholder="(blank)" aria-label="Text for rows with no match" /></label>
       </div>
     {/if}
-    {#if !fromList && !range && writes}
+    {#if !fromList && !range && writes && !toNew}
       <label class="row"><input type="checkbox" bind:checked={addUnmatched} /> Also add rows only the other table has (at the end)</label>
     {/if}
     <div class="preview-head">
@@ -406,11 +456,11 @@
       <div class="table-preview" aria-label="The first rows after the join">
         <table>
           <tbody>
-            <tr class="head"><td></td>{#each preview.titles as t, c (c)}<td class:new={preview.columns.includes(c)}>{t}</td>{/each}</tr>
+            <tr class="head"><td></td>{#each shownCols as c, k (c)}<td class:new={preview.columns.includes(c)}>{toNew ? resultTitles[k] : preview.titles[c]}</td>{/each}</tr>
             {#each preview.rows.slice(0, 50) as r, i (i)}
               <tr class={r.kind}>
                 <td class="kind">{r.row ?? ""} {KIND_LABEL[r.kind] ?? r.kind}</td>
-                {#each r.values as v, c (c)}<td class:changed={r.changed.includes(c)}>{v}</td>{/each}
+                {#each shownCols as c (c)}<td class:changed={r.changed.includes(c)}>{r.values[c] ?? ""}</td>{/each}
               </tr>
             {/each}
           </tbody>
@@ -430,16 +480,21 @@
       {/if}
     </fieldset>
     <p class="note">The other table's rows are added at the end.</p>
+    <NewTabBox bind:checked={intoNewTab} />
   {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#if !fromList || kind === "append"}<OtherHidden table={list.find((o) => o.id === other)} matching={kind === "join" && keepRows !== "all"} />{/if}
   {#snippet buttons()}
-    <button type="button" class="primary" onclick={run}>{kind === "join" ? "Join" : "Append"}</button>
+    <button type="button" class="primary" onclick={run} disabled={toNew && picked === 0}>{kind === "join" ? "Join" : "Append"}</button>
     <button type="button" onclick={onClose}>Cancel</button>
   {/snippet}
 </FormShell>
 
 <style>
+  .picks {
+    display: flex;
+    gap: 8px;
+  }
   .short {
     width: 9em;
   }

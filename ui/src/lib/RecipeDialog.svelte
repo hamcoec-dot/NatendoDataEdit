@@ -3,6 +3,7 @@
   // recipe file; or a recipe file opened and run on this tab, after its
   // steps are shown and its columns checked.
   import FormShell from "./FormShell.svelte";
+  import NewTabBox from "./NewTabBox.svelte";
   import { lastAnswers, needsPhrase, type RecipeOpened, type RecipeView } from "./recipe";
   import { MIN_PHRASE } from "./clean";
 
@@ -13,13 +14,14 @@
     opened: RecipeOpened | null;
     onSave: (name: string) => void;
     onOpen: () => void;
-    onRun: (force: boolean, phrase: string, answers: Record<string, string>) => void;
+    onRun: (force: boolean, phrase: string, answers: Record<string, string>, newTab: boolean) => void;
     onClose: () => void;
   }
   let { current, opened, onSave, onOpen, onRun, onClose }: Props = $props();
 
   let name = $state("");
   let force = $state(false);
+  let intoNewTab = $state(false);
   let phrase = $state("");
   /** Answers to the recipe's questions (the last ones given at first). */
   let answers = $state<Record<string, string>>({});
@@ -38,7 +40,7 @@
 
 <FormShell title={opened ? "Run a recipe" : "Recipe of this tab"} wide {onClose}>
   {#if opened}
-    <p class="note">From {opened.path}{opened.recipe.name ? ` ("${opened.recipe.name}")` : ""}. The steps run in this order; each one can be undone with Ctrl+Z.</p>
+    <p class="note">From {opened.path}{opened.recipe.name ? ` ("${opened.recipe.name}")` : ""}. The steps run in this order{intoNewTab ? "" : "; each one can be undone with Ctrl+Z"}.</p>
     <ol class="steps">
       {#each opened.described as d, i (i)}<li>{d}</li>{/each}
     </ol>
@@ -63,6 +65,7 @@
       </label>
       {#if !phraseOk}<p class="note">At least {MIN_PHRASE} characters, the same phrase as before so values scramble the same way.</p>{/if}
     {/if}
+    <NewTabBox bind:checked={intoNewTab} />
   {:else if current === null}
     <p class="note">Reading the steps…</p>
   {:else if current.recipe.steps.length === 0 && current.recipe.left_out.length === 0}
@@ -82,7 +85,7 @@
   {/if}
   {#snippet buttons()}
     {#if opened}
-      <button type="button" class="primary" data-enter disabled={!canRun} onclick={() => onRun(force, phrase, $state.snapshot(answers))}>Run on this tab</button>
+      <button type="button" class="primary" data-enter disabled={!canRun} onclick={() => onRun(force, phrase, $state.snapshot(answers), intoNewTab)}>{intoNewTab ? "Run on a new tab" : "Run on this tab"}</button>
     {:else}
       <button type="button" class="primary" data-enter disabled={!current || current.recipe.steps.length === 0} onclick={() => onSave(name)}>Save recipe…</button>
       <button type="button" onclick={onOpen}>Open a recipe to run…</button>

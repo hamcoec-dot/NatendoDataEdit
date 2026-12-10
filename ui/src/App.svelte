@@ -11,6 +11,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { fade } from "svelte/transition";
   import { backend, writeGuard, errorText, isCmdError, missingNote, type DropNotice, type OtherTab, type TabRect, type HandOver, type ModifiedReport, type AppInfo, type Change, type DocInfo, type Layout, type Checkpoint, type EncodingChoice, type DateScan, type ColumnQuery } from "./lib/backend";
   import { Tab, exportHandTab, importHandTab, type HandTab, type RowMap } from "./lib/tab.svelte";
+  import { didWords, madeWords, newTabName, nothingWords } from "./lib/newtab";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
   import { SECOND_WINDOW } from "./lib/windowRole";
@@ -3319,9 +3320,58 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   /** Run what a data dialog asked for and say what happened. */
-  async function runDialog(r: { data?: DataOp; table?: TableOp }, header: boolean): Promise<void> {
+  /** The tab a command put its result in: beside `from`, with its look (`newColumns`: not the column look,
+   *  the columns are different ones), nothing to undo. `from` is not touched. */
+  async function showResultTab(from: Tab, d: DocInfo, look: HandTab, header: boolean, newColumns: boolean): Promise<void> {
+    addTab(d, false);
+    const nt = tabs[tabs.length - 1];
+    if (!nt) return;
+    const at = tabs.indexOf(from) + 1;
+    if (at > 0 && at < tabs.length - 1) {
+      tabs.splice(tabs.length - 1, 1);
+      tabs.splice(at, 0, nt);
+    }
+    active = tabs.indexOf(nt);
+    // The rows may be others: start at the top.
+    if (!newColumns) importHandTab(nt, { ...look, sel: structuredClone($state.snapshot(nt.sel)), scrollX: 0, scrollY: 0, splitScroll: { ...nt.splitScroll } });
+    nt.header = header;
+    nt.headerTouched = true;
+    nt.bump();
+    await syncFilter(nt);
+    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => false);
+    nt.baseline();
+  }
+
+  /** Run a command on a copy of this tab, in a new tab. */
+  async function runInNewTab(op: DataOp, header: boolean, keep?: number[]): Promise<void> {
     const t = tab;
     if (!t) return;
+    if (grid?.isEditing() && !(await grid.commitEdit())) return;
+    const name = newTabName(t.info.name, op.op, tabs.map((x) => x.info.name));
+    const look = exportHandTab(t);
+    try {
+      const out = await runJob("Making a new tab", () => backend().dataOpNewTab(t.id, name, op, keep ?? null), t.id);
+      if (!out) return;
+      if (!out.info) {
+        say(nothingWords(op.op));
+        return;
+      }
+      await showResultTab(t, out.info, look, header, op.op === "join" || op.op === "arrange");
+      const rep = out.report;
+      const did = (op.op === "join" || op.op === "append") && rep.join ? joinSummary(op.op, rep.join, op.op === "join" ? op.spec : undefined) : didWords(op, rep);
+      say(madeWords(name, did));
+    } catch (e) {
+      say(`${errorText(e)} No new tab was made.`);
+    }
+  }
+
+  async function runDialog(r: { data?: DataOp; table?: TableOp; newTab?: { keep?: number[] } }, header: boolean): Promise<void> {
+    const t = tab;
+    if (!t) return;
+    if (r.newTab && r.data) {
+      await runInNewTab(r.data, header, r.newTab.keep);
+      return;
+    }
     if (header !== t.header) {
       t.header = header;
       t.headerTouched = true;
@@ -4113,10 +4163,14 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const titles = Array.from({ length: Math.min(t.info.cols, 5_000) }, (_, c) => columnTitle(t, c));
     explodeAsk = { titles, col: Math.min(t.cell.col, titles.length - 1) };
   }
-  async function runExplode(spec: Explode): Promise<void> {
+  async function runExplode(spec: Explode, newTab = false): Promise<void> {
     explodeAsk = null;
     const t = tab;
     if (!t) return;
+    if (newTab) {
+      await runInNewTab({ op: spec.how === "rows" ? "explode_rows" : "explode_columns", spec }, t.header);
+      return;
+    }
     const name = `\u201c${columnTitle(t, spec.col)}\u201d`;
     const rows = spec.how === "rows";
     const rep = await runOp({ op: rows ? "explode_rows" : "explode_columns", spec }, "Exploding cells");
@@ -10135,7 +10189,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
   }
 
-  async function runRecipe(force: boolean, phrase: string, answers: Record<string, string>): Promise<void> {
+  async function runRecipe(force: boolean, phrase: string, answers: Record<string, string>, newTab = false): Promise<void> {
     const t = tab;
     const r = recipeFile;
     if (!t || !r) return;
@@ -10143,6 +10197,23 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const questions = r.recipe.questions ?? [];
     // A private tab's answers are not remembered.
     if (questions.length && !(t.private.file || t.private.folder)) keepAnswers(r.path, answers);
+    if (newTab) {
+      const name = newTabName(t.info.name, "recipe", tabs.map((x) => x.info.name));
+      const look = exportHandTab(t);
+      try {
+        const out = await runJob("Making a new tab", () => backend().recipeRunNewTab(t.id, name, withPhrase(r.recipe, phrase), localNow(), force, answerPairs(questions, answers)), t.id);
+        if (out?.info) {
+          await showResultTab(t, out.info, look, t.header, false);
+          const notes = (out.info.run_notes ?? []).map((n) => ` ${n}.`).join("");
+          say(madeWords(name, `Ran the recipe: ${plural(r.recipe.steps.length, "step")}.${notes}`));
+        } else if (out) say(nothingWords("recipe"));
+      } catch (e) {
+        say(`${errorText(e)} No new tab was made.`);
+      }
+      recipeFile = null;
+      grid?.focus();
+      return;
+    }
     try {
       const info = await runJob("Running the recipe", () => backend().recipeRun(t.id, withPhrase(r.recipe, phrase), localNow(), force, answerPairs(questions, answers)));
       if (info) t.update(info, true);
@@ -11428,7 +11499,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     others={otherTables()}
     {titlesOf}
     onOpen={openOther}
-    onRun={(op, header) => { joinKind = null; void runDialog({ data: op }, header); grid?.focus(); }}
+    cols={tab.info.cols}
+    onRun={(op, header, newTab) => { joinKind = null; void runDialog({ data: op, newTab }, header); grid?.focus(); }}
     onClose={() => { joinKind = null; grid?.focus(); }}
   />
 {/if}
@@ -11559,7 +11631,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     opened={recipeFile}
     onSave={(n) => void saveRecipe(n)}
     onOpen={() => void openRecipeFile()}
-    onRun={(f, p, a) => void runRecipe(f, p, a)}
+    onRun={(f, p, a, n) => void runRecipe(f, p, a, n)}
     onClose={() => { recipeOpen = false; recipeFile = null; grid?.focus(); }}
   />
 {/if}
@@ -11661,7 +11733,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     cols={tab.info.cols}
     col={tab.cell.col}
     header={tab.header}
-    onRun={(op, header) => { editKind = null; void runDialog({ data: op }, header); grid?.focus(); }}
+    onRun={(op, header, newTab) => { editKind = null; void runDialog({ data: op, newTab }, header); grid?.focus(); }}
     onClose={() => { editKind = null; grid?.focus(); }}
   />
 {/if}
@@ -12029,7 +12101,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     col={x.col}
     header={tab.header && tab.info.rows > 0}
     readOnly={!!tab.info.read_only}
-    onRun={(spec) => void runExplode(spec).then(() => grid?.focus())}
+    onRun={(spec, newTab) => void runExplode(spec, newTab).then(() => grid?.focus())}
     onShowBad={(spec) => void showExplodeBad(spec).then(() => grid?.focus())}
     onClose={() => { explodeAsk = null; grid?.focus(); }}
   />

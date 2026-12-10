@@ -1832,6 +1832,12 @@ export interface XferDone {
   kept: string | null;
 }
 
+/** A command run into a new tab (`info` null: nothing to do, so no tab). */
+export interface NewTabResult {
+  info: DocInfo | null;
+  report: OpReport;
+}
+
 export interface OpReport {
   /** Paste, fill, clear: hidden rows between the rows written, left alone. */
   hidden_rows?: number;
@@ -2130,6 +2136,11 @@ export interface Backend {
   newDocument(): Promise<DocInfo>;
   /** An unsaved copy of tab `doc` (edits, sort, filter included) in a new tab called `title`; runs as a job on `doc`. */
   duplicateDoc(doc: number, title: string): Promise<DocInfo>;
+  /** Run `op` on a copy of tab `doc` in a new tab called `title`; `doc` is not changed. `keep` (join):
+   *  the columns of `doc` in the result. Runs as a job on `doc`. */
+  dataOpNewTab(doc: number, title: string, op: DataOp, keep?: number[] | null): Promise<NewTabResult>;
+  /** A recipe run on a copy of tab `doc` in a new tab; `doc` is not changed. */
+  recipeRunNewTab(doc: number, title: string, recipe: import("./recipe").Recipe, now: number, force: boolean, answers?: [string, string][]): Promise<NewTabResult>;
   /** The shown rows `rows` ([first, count]) and columns `cols` in a new, unsaved tab; the title row
    *  first with `header`. No cell limit. */
   copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean): Promise<DocInfo>;
@@ -2807,6 +2818,12 @@ class TauriBackend implements Backend {
   }
   duplicateDoc(doc: number, title: string) {
     return call<DocInfo>("duplicate_doc", { doc, title });
+  }
+  dataOpNewTab(doc: number, title: string, op: DataOp, keep: number[] | null = null) {
+    return call<NewTabResult>("data_op_new_tab", { doc, title, op, keep });
+  }
+  recipeRunNewTab(doc: number, title: string, recipe: import("./recipe").Recipe, now: number, force: boolean, answers: [string, string][] = []) {
+    return call<NewTabResult>("recipe_run_new_tab", { doc, title, recipe, answers, now, force });
   }
   copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean) {
     return call<DocInfo>("copy_selection_doc", { doc, rows, cols, header });

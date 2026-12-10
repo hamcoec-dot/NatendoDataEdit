@@ -2274,6 +2274,37 @@ async fn duplicate_doc(docs: DocsState<'_>, doc: u32, title: String) -> CmdResul
     blocking(move || docs.duplicate(doc, &title)).await
 }
 
+/// Run a command on a copy of tab `doc` in a new tab called `title`, leaving
+/// `doc` as it is. `keep` (Join): the columns of `doc` in the result.
+#[tauri::command]
+async fn data_op_new_tab(
+    docs: DocsState<'_>,
+    doc: u32,
+    title: String,
+    op: DataOp,
+    keep: Option<Vec<u32>>,
+) -> CmdResult<docs::newtab::NewTab> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.data_op_new_tab(doc, &title, op, keep)).await
+}
+
+/// Run a recipe on a copy of tab `doc` in a new tab called `title`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn recipe_run_new_tab(
+    docs: DocsState<'_>,
+    doc: u32,
+    title: String,
+    recipe: natendo_engine::recipe::Recipe,
+    answers: Option<Vec<(String, String)>>,
+    now: f64,
+    force: bool,
+) -> CmdResult<docs::newtab::NewTab> {
+    let docs = docs.inner().clone();
+    let answers = answers.unwrap_or_default();
+    blocking(move || docs.run_recipe_new_tab(doc, &title, &recipe, &answers, now, force)).await
+}
+
 /// The selected shown rows and columns of tab `doc` in a new, unsaved tab.
 #[tauri::command]
 async fn copy_selection_doc(
@@ -6401,6 +6432,8 @@ pub fn run() {
             street_lookup,
             encrypted_origin,
             duplicate_doc,
+            data_op_new_tab,
+            recipe_run_new_tab,
             copy_selection_doc,
             encrypted_copy,
             sqlite_pick,

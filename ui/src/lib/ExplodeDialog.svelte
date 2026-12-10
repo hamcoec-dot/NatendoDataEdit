@@ -8,6 +8,7 @@
   import { backend, errorText, isCmdError, type Explode, type ExplodeDetect, type ExplodeHow, type ExplodeKind, type ExplodePreview, type ExplodeScan } from "./backend";
   import { EXPLODE_BASE } from "./explode";
   import FormShell from "./FormShell.svelte";
+  import NewTabBox from "./NewTabBox.svelte";
   import HiddenNote from "./HiddenNote.svelte";
 
   interface Props {
@@ -18,7 +19,7 @@
     col: number;
     header: boolean;
     readOnly: boolean;
-    onRun: (spec: Explode) => void;
+    onRun: (spec: Explode, newTab: boolean) => void;
     onShowBad: (spec: Explode) => void;
     onClose: () => void;
   }
@@ -31,6 +32,7 @@
   let at = $state(init.col);
   let kind = $state<ExplodeKind>("object");
   let how = $state<ExplodeHow>("columns");
+  let intoNewTab = $state(false);
   let separator = $state("|");
   let kv = $state("=");
   let depth = $state(1);
@@ -176,7 +178,7 @@
     return realHow === "rows" ? n : keepOriginal ? n : Math.max(0, n - 1);
   });
   const why = $derived.by(() => {
-    if (readOnly) return "the file is read-only";
+    if (readOnly && !intoNewTab) return "the file is read-only";
     if (!scan) return scanning ? "still reading the column" : "the column could not be read";
     if (realHow !== "rows" && listed && !ticked.length) return hasKeys ? "tick at least one key" : "tick at least one item";
     if (realHow !== "rows" && !listed && scan.most_items === 0) return "no items were found";
@@ -191,7 +193,7 @@
   function run(): void {
     if (done || why) return;
     done = true;
-    onRun($state.snapshot(spec) as Explode);
+    onRun($state.snapshot(spec) as Explode, intoNewTab);
   }
   function setAll(on: boolean): void {
     unticked = on ? new Set() : new Set(scan?.keys.map((k) => k.key) ?? []);
@@ -355,6 +357,7 @@
   {:else}
     <HiddenNote kind="all" />
   {/if}
+  <NewTabBox bind:checked={intoNewTab} />
   {#snippet buttons()}
     {#if why}<span class="why" data-testid="explode-why">Run is off: {why}.</span>{/if}
     <button type="button" onclick={onClose}>Cancel</button>

@@ -1584,6 +1584,20 @@ preview:
   date periods.
 - Text for rows not found, where new columns go, and a prefix for their names.
 - `LOOKUP` inside computed columns, and `natendo-cli join` for scripts.
+- **Put the result in a new tab:** tick the columns you want from this file and
+  from the other (each list has a search box, Select all and Unselect all). The
+  new tab holds this file's ticked columns, then the other's; a name both have
+  is kept apart as "City (other)", and the order is shown before you press
+  Join. Neither file changes. A join into a new tab adds columns only (it does
+  not overwrite, fill blanks, or add rows only the other file has).
+
+**Put the result in a new tab** is also on Append, Remove duplicates, Merge
+rows, Split into rows, Explode cells, Choose and order columns and Run a
+recipe. It is off unless ticked. The command works on the same rows as it would
+in place (filtered and hidden rows included in the new tab), the tab you started
+from is not touched, and the new tab is unsaved with nothing to undo. It is
+private when any file it came from is. Cancel, an error or nothing to do leaves
+no extra tab, and it is refused, in plain words, when memory is too low.
 
 ### Matching people and addresses
 

@@ -79,6 +79,8 @@ import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentIte
 import type { Finding, PrivateKind, PrivateState, SafeCopy, SafeCopyReport, SplitReport, Written, TableReport, RaggedList, RowText, RowRepair, SameShape, DateScan, Totals } from "./backend";
 import type { Autosaved, RecoveryItem, Suggestions, VersionItem } from "./m9";
 import { tidyTitleList } from "./titles";
+import { apartTitles } from "./newtab";
+import type { NewTabResult } from "./backend";
 import { compareCells } from "./colcompare";
 import { readNumberFor } from "./readers";
 import { scanGremlins } from "./invisible";
@@ -1578,6 +1580,55 @@ export class MockBackend implements Backend {
     const info = this.fromRows(title, rows);
     if (this.encryptedFrom.has(doc) || this.encryptedCopies.has(doc)) this.encryptedCopies.add(info.id);
     return info;
+  }
+  newTabCalls: { doc: number; title: string; op: DataOp; keep: number[] | null }[] = [];
+  /** The stand-in runs the command on a copy; Choose columns it builds here (it has no arrange of its own). */
+  async dataOpNewTab(doc: number, title: string, op: DataOp, keep: number[] | null = null): Promise<NewTabResult> {
+    this.calls.push("dataOpNewTab");
+    this.newTabCalls.push({ doc, title, op, keep });
+    const copy = await this.duplicateDoc(doc, title);
+    try {
+      const width = this.colCount(this.get(copy.id));
+      let report = this.report(copy);
+      let info = copy;
+      if (op.op === "join") {
+        const s = op.spec;
+        if (!(s.write === "nothing" && s.keep_rows === "all")) report = await this.dataOp(copy.id, { ...op, spec: { ...s, place: "end", add_unmatched: false, targets: [] } });
+      } else if (op.op !== "arrange") report = await this.dataOp(copy.id, op);
+      let changed = report.rows > 0 || report.cols > 0 || report.cells > 0;
+      if (op.op === "join" || op.op === "arrange") {
+        const d = this.get(copy.id);
+        const all = this.table(d);
+        const mine = [...(keep ?? [])].sort((a, b) => a - b);
+        const order = op.op === "arrange" ? op.spec.order : [...mine, ...Array.from({ length: report.join?.cols ?? 0 }, (_, k) => width + k)];
+        if (!order.length) throw err("invalid", "tick at least one column for the new tab");
+        const out = all.map((r) => order.map((c) => r[c] ?? ""));
+        if (op.spec.keep_first && out[0]) {
+          const head = out[0];
+          if (op.op === "arrange") op.spec.names.forEach((n, i) => n.trim() && (head[i] = n));
+          else out[0] = [...head.slice(0, mine.length), ...apartTitles(head.slice(0, mine.length), head.slice(mine.length))];
+        }
+        changed ||= out[0]?.length !== width || order.some((c, i) => c !== i);
+        this.docs.delete(copy.id);
+        info = this.fromRows(title, out);
+      } else info = this.refresh(this.get(copy.id));
+      if (!changed) {
+        this.docs.delete(info.id);
+        return { info: null, report };
+      }
+      const made = this.get(info.id);
+      made.undo.length = 0;
+      made.clean = -1;
+      return { info: this.refresh(made), report };
+    } catch (e) {
+      this.docs.delete(copy.id);
+      throw e;
+    }
+  }
+  async recipeRunNewTab(doc: number, title: string): Promise<NewTabResult> {
+    this.calls.push("recipeRunNewTab");
+    const info = await this.duplicateDoc(doc, title);
+    return { info, report: this.report(info) };
   }
   async copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean): Promise<DocInfo> {
     this.calls.push("copySelectionDoc");

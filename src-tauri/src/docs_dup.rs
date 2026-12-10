@@ -31,7 +31,7 @@ fn room(what: &str, need: u64, free: Option<u64>) -> CmdResult<()> {
 }
 
 /// Memory a bulk edit takes per cell (the plan and its undo step).
-const CELL_COST: u64 = 120;
+pub(super) const CELL_COST: u64 = 120;
 
 /// Refuse an edit of `cells` cells holding `text_bytes` of new text that free
 /// memory cannot hold.
@@ -46,6 +46,16 @@ pub(super) fn bulk_guard(cells: u64, text_bytes: u64) -> CmdResult<()> {
 fn bulk_room(cells: u64, text_bytes: u64, free: Option<u64>) -> CmdResult<()> {
     let need = cells.saturating_mul(CELL_COST).saturating_add(text_bytes);
     room("this change", need, free)
+}
+
+/// Refuse a command into a new tab needing `need` bytes (the copy and what
+/// the command adds) that free memory cannot hold.
+pub(super) fn new_tab_guard(need: u64) -> CmdResult<()> {
+    #[cfg(test)]
+    if let Some(free) = TEST_FREE.get() {
+        return room("a new tab", need, Some(free));
+    }
+    room("a new tab", need, natendo_engine::sysmem::available_bytes())
 }
 
 /// Refuse a clipboard copy of `held` bytes of text (already built) that free
@@ -143,18 +153,9 @@ impl Docs {
 
     /// List an unsaved copy made from tab `id`, private when `id` is.
     fn add_copy(&self, entry: Arc<Entry>, id: u32, copy: Document) -> CmdResult<DocInfo> {
-        let private = entry.private.load(Ordering::SeqCst);
-        let encrypted = entry
-            .encrypted_from
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_some()
-            || entry.encrypted_copy.load(Ordering::SeqCst);
         drop(entry);
         // Private from the moment it is listed (nothing, not a recovery copy or another window, sees it otherwise).
-        let (nid, _) = self.insert_with(copy, false, private || encrypted, encrypted)?;
-        self.inherit_private(nid, &[id], &[]);
-        crate::recovery::forget(nid);
+        let nid = self.add_derived(copy, &[id])?;
         self.info(nid)
     }
 

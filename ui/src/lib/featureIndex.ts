@@ -256,6 +256,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "nearest key": ["data.join"],
   "text for rows not found": ["data.join"],
   "lookup inside computed columns and": ["data.compute", "data.join"],
+  "put the result in a new tab": ["data.join", "data.append", "data.removeDuplicates", "data.mergeRows", "data.splitRows", "data.explode", "data.arrange", "tools.recipe"],
   // Matching people and addresses
   "golden records": ["data.match"],
   "match people": ["data.match"],

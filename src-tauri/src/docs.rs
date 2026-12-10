@@ -501,6 +501,9 @@ pub struct Entry {
     encrypted_from: Mutex<Option<PathBuf>>,
     /// A Duplicate of a tab from an encrypted file: Save offers encryption first.
     encrypted_copy: AtomicBool,
+    /// While this tab is being made as a new tab: the progress (and Cancel) of the tab it comes from, which this
+    /// tab's jobs use.
+    lent: Mutex<Option<Arc<Progress>>>,
     /// The steps done, for a recipe (see `Docs::recorded`).
     recipe: Mutex<RecipeLog>,
     /// Named moments in the undo history (see `Checkpoints`).
@@ -693,7 +696,8 @@ impl Entry {
                 "another operation is still running on this file",
             ));
         }
-        let progress = Arc::new(Progress::new());
+        let lent = self.lent.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let progress = lent.unwrap_or_default();
         *j = Some(Job {
             label,
             progress: progress.clone(),
@@ -2268,6 +2272,7 @@ impl Docs {
             private_origin: AtomicBool::new(private),
             encrypted_from: Mutex::new(None),
             encrypted_copy: AtomicBool::new(encrypted_copy),
+            lent: Mutex::new(None),
             golden: Mutex::new(None),
             patch: Mutex::new(None),
             recipe: Mutex::new(RecipeLog::default()),
@@ -2354,6 +2359,10 @@ impl Docs {
         if let Some(e) = &gone {
             e.cancel.store(true, Ordering::Relaxed);
             e.closed.store(true, Ordering::SeqCst);
+            // A new tab being made from this one is not wanted any more.
+            if let Some(j) = e.jobs().as_ref().filter(|j| j.label == newtab::LABEL) {
+                j.progress.cancel.store(true, Ordering::Relaxed);
+            }
         }
         self.sets
             .lock()
@@ -10918,6 +10927,9 @@ pub mod xfer;
 
 #[path = "docs_dup.rs"]
 pub mod dup;
+
+#[path = "docs_newtab.rs"]
+pub mod newtab;
 
 use natendo_engine::combine::{CombinePlan, FileHead, Suggestion};
 

@@ -10,6 +10,7 @@
   import { backend, errorText, type ComputePreview, type ComputeSpec, type DataOp, type ExtractWhat, type GroupFunc } from "./backend";
   import { EXTRACTS, GROUP_FUNCS, RULE_OPS, rulesExpr, templateExpr, type Rule } from "./editing";
   import FormShell from "./FormShell.svelte";
+  import NewTabBox from "./NewTabBox.svelte";
   import { localDays } from "./m8";
 
   export type ToolKind = "group" | "arrange" | "extract" | "build";
@@ -23,13 +24,14 @@
     cols: number;
     col: number;
     header: boolean;
-    onRun: (op: DataOp, header: boolean) => void;
+    onRun: (op: DataOp, header: boolean, newTab?: { keep?: number[] }) => void;
     onClose: () => void;
   }
   let { kind, doc, titles, cols, col, header, onRun, onClose }: Props = $props();
 
   let myHeader = $state(untrack(() => header));
   let problem = $state("");
+  let intoNewTab = $state(false);
 
   // Group figures.
   let keys = $state<number[]>([]);
@@ -147,7 +149,7 @@
           problem = "Keep at least one column.";
           return;
         }
-        onRun({ op: "arrange", spec: { order: kept.map((o) => o.c), names: kept.map((o) => o.name.trim()), keep_first: myHeader } }, myHeader);
+        onRun({ op: "arrange", spec: { order: kept.map((o) => o.c), names: kept.map((o) => o.name.trim()), keep_first: myHeader } }, myHeader, intoNewTab ? {} : undefined);
         return;
       }
       case "extract":
@@ -283,6 +285,7 @@
   {/if}
   {#if kind === "group"}<HiddenNote kind="empty" />{/if}
   {#if kind === "extract"}<HiddenNote kind="all" />{/if}
+  {#if kind === "arrange"}<NewTabBox bind:checked={intoNewTab} />{/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#snippet buttons()}
     <button type="button" class="primary" onclick={run}>OK</button>
