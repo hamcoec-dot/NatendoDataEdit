@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuar
 use crate::recovery::Autosaved;
 use natendo_engine::cellformula::CellFormula;
 use natendo_engine::clean::{CleanMatrix, CleanPreview, CleanSpec, MatrixPreview, SplitName};
-use natendo_engine::colfilter::{ColumnQuery, ColumnTest};
+use natendo_engine::colfilter::{ColumnFill, ColumnQuery, ColumnTest, FillCount};
 use natendo_engine::coltotals::{ColumnTotal, MAX_COLUMN_TOTALS};
 use natendo_engine::disk::DiskMark;
 use natendo_engine::document::repair::{Repair, RowText, SameShape};
@@ -4991,6 +4991,19 @@ impl Docs {
         let job = entry.start("Filtering columns")?;
         let d = entry.read();
         Ok(d.columns_matching(&query, &job.progress)?.matches)
+    }
+
+    /// The counts beside the names in Filter columns. The file is let go of
+    /// between steps.
+    pub fn column_fill_counts(&self, id: u32, keep_first: bool) -> CmdResult<ColumnFill> {
+        let entry = self.get(id)?;
+        let job = entry.start("Counting columns")?;
+        let mut count = FillCount::default();
+        while !entry
+            .read()
+            .column_fill_step(keep_first, &mut count, &job.progress)?
+        {}
+        Ok(count.fill)
     }
 
     /// A column's values for its header menu.

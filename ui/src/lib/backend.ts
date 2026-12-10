@@ -836,6 +836,11 @@ export interface ColumnQuery {
   test: ColumnTest;
   keep_first: boolean;
 }
+/** Per column, over the shown rows: cells with something in them, and whether they are all the same. */
+export interface ColumnFill {
+  filled: number[];
+  one_value: boolean[];
+}
 
 export interface FilterSpec {
   columns: ColumnFilter[];
@@ -2258,6 +2263,8 @@ export interface Backend {
   filterValues(doc: number, col: number, spec: FilterSpec, search: string | null): Promise<ValueList>;
   /** Filter columns: one answer per column (the job "Filtering columns", so it has progress and Cancel). */
   columnsMatching(doc: number, query: ColumnQuery): Promise<boolean[]>;
+  /** The counts beside the names in Filter columns (the job "Counting columns"). */
+  columnFillCounts(doc: number, keepFirst: boolean): Promise<ColumnFill>;
   findNext(doc: number, spec: FindSpec, from: [number, number] | null, backward: boolean): Promise<Found | null>;
   findAll(doc: number, spec: FindSpec): Promise<FindAll>;
   /** Count matches ("3 of 1,204"); a newer count or a change cancels it
@@ -3060,6 +3067,9 @@ class TauriBackend implements Backend {
   }
   columnsMatching(doc: number, query: ColumnQuery) {
     return call<boolean[]>("columns_matching", { doc, query });
+  }
+  columnFillCounts(doc: number, keepFirst: boolean) {
+    return call<ColumnFill>("column_fill_counts", { doc, keepFirst });
   }
   filterValues(doc: number, col: number, spec: FilterSpec, search: string | null) {
     return call<ValueList>("filter_values", { doc, col, spec, search });

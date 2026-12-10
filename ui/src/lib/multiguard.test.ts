@@ -115,6 +115,7 @@ const NOT_WRITES = [
   "contractImport",
   "filterValues",
   "columnsMatching",
+  "columnFillCounts",
   "findNext",
   "findAll",
   "findCount",

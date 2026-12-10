@@ -171,8 +171,8 @@ const CLIP = path.join(WORK, "clip-before.txt");
 
     // ---- filter columns ----
     await cmd(p, "filter columns");
-    await p.getByRole("dialog").getByText("Leave out empty columns").click();
-    await sleep(1500);
+    // The button waits for the counts.
+    await p.getByRole("dialog").getByRole("button", { name: "Untick empty" }).click({ timeout: 60000 });
     await shot("1-column-filter");
     await p.getByRole("dialog").getByRole("button", { name: "OK" }).click();
     await sleep(2000);

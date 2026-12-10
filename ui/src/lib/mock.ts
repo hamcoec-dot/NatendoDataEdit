@@ -48,6 +48,7 @@ import type {
   ExportReport,
   FilterSpec,
   ColumnQuery,
+  ColumnFill,
   ImportFormat,
   ImportInfo,
   ImportOptions,
@@ -2022,7 +2023,15 @@ export class MockBackend implements Backend {
         };
       });
     }
-    if (c.op === "delete_col_list") throw err("invalid", "the browser preview does not do this; the desktop app does");
+    if (c.op === "delete_col_list") {
+      const gone = [...new Set(c.cols)].sort((a, b) => a - b);
+      if (!gone.length || gone[gone.length - 1]! >= cols || gone.length >= cols) throw range();
+      return this.push(d, () => {
+        const list = this.colsOf(d);
+        const ids = gone.map((at, i) => list.splice(at - i, 1)[0]!);
+        return () => gone.forEach((at, i) => list.splice(at, 0, ids[i]!));
+      });
+    }
     if (c.op === "shuffle_rows" || c.op === "flip_rows") {
       if (c.at + c.count > rows) throw range();
       const order = this.orderOf(d);
@@ -2789,6 +2798,19 @@ export class MockBackend implements Backend {
         const hit = (p: number) => testRule(t.rule, at(p));
         return t.every ? rows.every(hit) : rows.some(hit);
       });
+    });
+  }
+
+  async columnFillCounts(doc: number, keepFirst: boolean): Promise<ColumnFill> {
+    const d = this.get(doc);
+    return this.oneJob(doc, "Counting columns", "fill", async () => {
+      const shown = this.visible(d) ?? Array.from({ length: this.totalRows(d) }, (_, p) => p);
+      const rows = keepFirst && shown[0] === 0 ? shown.slice(1) : shown;
+      const cols = Array.from({ length: this.colCount(d) }, (_, c) => c);
+      return {
+        filled: cols.map((c) => rows.reduce((n, p) => n + (this.valueAt(d, p, c) !== "" ? 1 : 0), 0)),
+        one_value: cols.map((c) => rows.every((p) => this.valueAt(d, p, c) === this.valueAt(d, rows[0]!, c))),
+      };
     });
   }
 

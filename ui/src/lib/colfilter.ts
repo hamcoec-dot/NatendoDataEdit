@@ -1,17 +1,19 @@
-// Filter columns: the dialog's count preview and the words it and the status bar use.
+// Filter columns: the rules of its dropdown (as the row filter menu's), its counts and its conditions.
 
-import { backend, errorText, isCmdError, type ColumnQuery, type ColumnTest, type Condition, type Rule } from "./backend";
-import { conditionOf, type CondForm } from "./filters";
+import { backend, errorText, isCmdError, type ColumnFill, type ColumnQuery, type ColumnTest, type Condition, type Rule } from "./backend";
+import { conditionOf, formOf, type CondForm } from "./filters";
+import { colLetters } from "./goto";
 import { rangesOf } from "./columns";
 
 export const COLUMN_FILTER_JOB = "Filtering columns";
-export const PREVIEW_WAIT = 250;
+export const COLUMN_COUNT_JOB = "Counting columns";
+/** Columns listed at once; the rest are found with the search. */
+export const LISTED = 2000;
 
-export type LookAt = "name" | "values" | "not_empty" | "varied";
+export type LookAt = "name" | "any" | "every";
 
-/** The test the dialog's choices make, or what is still missing. */
-export function columnTest(look: LookAt, every: boolean, first: CondForm, second: CondForm | null, or: boolean): ColumnTest | string {
-  if (look === "not_empty" || look === "varied") return { type: look };
+/** The test the Condition tab's choices make, or what is still missing. */
+export function columnTest(look: LookAt, first: CondForm, second: CondForm | null, or: boolean): ColumnTest | string {
   const a = conditionOf(first);
   if (typeof a === "string") return a;
   let b: Condition | null = null;
@@ -21,54 +23,98 @@ export function columnTest(look: LookAt, every: boolean, first: CondForm, second
     b = r;
   }
   const rule: Rule = { type: "conditions", first: a, second: b, or };
-  return look === "name" ? { type: "name", rule } : { type: "values", rule, every };
+  return look === "name" ? { type: "name", rule } : { type: "values", rule, every: look === "every" };
 }
 
-export type Preview =
-  | { state: "counting" }
-  | { state: "done"; query: ColumnQuery; matches: boolean[]; count: number }
-  | { state: "error"; message: string };
+/** The Condition tab's choices as last run, to open it again. */
+export function conditionChoices(query: ColumnQuery | null): { look: LookAt; first: CondForm; second: CondForm | null; or: boolean } | null {
+  const t = query?.test;
+  if (!t || (t.type !== "name" && t.type !== "values") || t.rule.type !== "conditions") return null;
+  const r = t.rule;
+  return { look: t.type === "name" ? "name" : t.every ? "every" : "any", first: formOf(r.first), second: r.second ? formOf(r.second) : null, or: !!r.or };
+}
 
-/** Counts as the choices change: after a short pause, one job at a time, the
- *  older one cancelled. */
-export function columnPreview(doc: number, show: (p: Preview) => void) {
-  let latest = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let running: Promise<void> | null = null;
-  function stop(): void {
-    latest++;
-    clearTimeout(timer);
-    if (running) void backend().cancelJob(doc, COLUMN_FILTER_JOB).catch(() => {});
+export interface ListedColumn {
+  col: number;
+  label: string;
+  letter: string;
+}
+
+/** The list's names: the titles (`names`, null without a title row), with the
+ *  letter added where two columns have the same one. */
+export function columnLabels(count: number, names: string[] | null): ListedColumn[] {
+  const titles = Array.from({ length: count }, (_, c) => (names?.[c] ?? "").replace(/[\r\n\t]+/g, " "));
+  const seen = new Map<string, number>();
+  for (const t of titles) if (t) seen.set(t.toLowerCase(), (seen.get(t.toLowerCase()) ?? 0) + 1);
+  return titles.map((t, col) => {
+    const letter = colLetters(col);
+    const label = !names ? letter : !t ? `Column ${letter}` : seen.get(t.toLowerCase())! > 1 ? `${t} (${letter})` : t;
+    return { col, label, letter };
+  });
+}
+
+/** The columns a search finds: by part of the name, or by the exact letter. */
+export function searchColumns(all: ListedColumn[], search: string): ListedColumn[] {
+  const s = search.trim().toLowerCase();
+  return s ? all.filter((c) => c.label.toLowerCase().includes(s) || c.letter.toLowerCase() === s) : all;
+}
+
+/** `unticked` with all of `cols` ticked or unticked. */
+export function tickColumns(unticked: ReadonlySet<number>, cols: Iterable<number>, tick: boolean): Set<number> {
+  const next = new Set(unticked);
+  for (const c of cols) {
+    if (tick) next.delete(c);
+    else next.add(c);
   }
-  async function run(n: number, query: ColumnQuery): Promise<void> {
-    // The cancelled count must let go of the file first.
-    while (running) await running;
-    if (n !== latest) return;
-    running = backend()
-      .columnsMatching(doc, query)
-      .then(
-        (matches) => {
-          if (n === latest) show({ state: "done", query, matches, count: matches.filter(Boolean).length });
-        },
-        (e: unknown) => {
-          if (n === latest && !(isCmdError(e) && e.kind === "cancelled")) show({ state: "error", message: errorText(e) });
-        },
-      )
-      .finally(() => (running = null));
-  }
-  return {
-    /** A query to count, or what is missing from the choices. */
-    ask(query: ColumnQuery | string): void {
-      stop();
-      if (typeof query === "string") {
-        show({ state: "error", message: query });
-        return;
-      }
-      show({ state: "counting" });
-      const n = latest;
-      timer = setTimeout(() => void run(n, query), PREVIEW_WAIT);
-    },
-    stop,
+  return next;
+}
+
+/** What OK does with the ticks. `found` is what a search lists (null without
+ *  one): only its ticked columns stay. `matches` is false for the columns to
+ *  take out of view; `show` the hand-hidden ones that were ticked. A column
+ *  hidden by hand and left unticked stays hidden by hand. */
+export function ticksToApply(
+  count: number,
+  unticked: ReadonlySet<number>,
+  handHidden: ReadonlySet<number>,
+  found: ListedColumn[] | null,
+): { matches: boolean[]; show: number[] } | string {
+  const matches = new Array<boolean>(count).fill(false);
+  if (found) for (const c of found) matches[c.col] = !unticked.has(c.col);
+  else for (let c = 0; c < count; c++) matches[c] = !unticked.has(c);
+  if (!matches.includes(true)) return "Tick at least one column.";
+  return { matches, show: [...handHidden].filter((c) => matches[c]) };
+}
+
+let counting: Promise<void> = Promise.resolve();
+
+/** Resolves once the last count has let go of the file. */
+export function countsReleased(): Promise<void> {
+  return counting;
+}
+
+/** Count what the list shows beside each name. Returns how to stop it. */
+export function countColumns(doc: number, keepFirst: boolean, show: (c: ColumnFill) => void, failed: (message: string) => void): () => void {
+  let live = true;
+  let running = false;
+  const before = counting;
+  counting = (async () => {
+    // A stopped count must let go of the file first.
+    await before;
+    if (!live) return;
+    running = true;
+    try {
+      const c = await backend().columnFillCounts(doc, keepFirst);
+      if (live) show(c);
+    } catch (e) {
+      if (live && !(isCmdError(e) && e.kind === "cancelled")) failed(errorText(e));
+    } finally {
+      running = false;
+    }
+  })();
+  return () => {
+    live = false;
+    if (running) void backend().cancelJob(doc, COLUMN_COUNT_JOB).catch(() => {});
   };
 }
 

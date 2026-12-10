@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.4_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.5_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -920,20 +920,27 @@ everything is also in command search.
   move. A recipe or saved view that sorts by a custom order holds its values.
 - Quick filter, a filter builder for more complex rules, and largest or
   smallest N (rows or percent).
-- **Filter columns:** Data > Filter columns… (also on a column heading's
-  right-click menu) shows only the columns that match and hides the rest. Look
-  at the column **names** (the column letters when there is no title row) or
-  at their **values** in the rows showing now (title row left out), where a
-  column shows when **any** value matches or **every** value does (empty cells
-  count too), with one or two of the row filter's conditions. Or leave out
-  empty columns, or columns with one value only. The dialog counts the matches
-  first. The status bar then says "Columns filtered: 12 of 40" (12 columns
-  match), with **Run again** (after edits or a new row filter; it does not
-  re-run by itself) and **Clear**, which shows only what the column filter
-  hid: columns you hid yourself stay hidden. Only the view changes, so it is
-  **not an Undo step** (Ctrl+Z skips it) and recipes and saved views do not
-  keep it. The hidden columns behave like any hidden columns: Copy leaves them
-  out and Delete hidden columns removes them.
+- **Filter columns:** a dropdown that works like the row filter, from the ▼
+  button in the grid's top-left corner (also Data > Filter columns…, a column
+  heading's right-click menu and command search). The **Columns** tab lists
+  every column with a tick box (ticked means showing) and, on the right, how
+  many shown rows have something in it. Columns with the same name show their
+  letter, "City (C)". Search by name or letter; with a search, OK keeps only
+  the ticked matches. **(Select all)**, **Untick empty** and **Untick
+  one-value columns** tick or untick many at once. Over 2,000 columns, the
+  first 2,000 are listed and a search finds the rest. The **Condition** tab
+  takes one or two of the row filter's conditions and looks at the column
+  **name** (the letter when there is no title row), at **any value** in the
+  column, or at **every value** (rows showing now, title row left out; empty
+  cells count for "every value"). Nothing in the file changes.
+  The status bar then says "Columns filtered: 12 of 40" (click it to open the
+  dropdown again), with **Clear**, and **Run again** after a condition (it
+  does not re-run by itself). Clear shows only what the column filter hid:
+  columns you hid yourself are marked "hidden" in the list and stay hidden
+  unless you tick them. Hiding is **not an Undo step** (Ctrl+Z skips it) and
+  recipes do not keep it; a saved view keeps whatever is hidden when it is
+  saved. Filtered columns are hidden columns: Copy leaves them out and
+  **Delete hidden columns** removes them along with the ones you hid.
 - **Saved views:** filters, column layout, highlight rules and checks saved
   under a name and applied to other files (columns are matched by title; one
   not found is offered from the same place, and the view asks first).

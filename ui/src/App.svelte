@@ -37,8 +37,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import Dialog, { type DialogRequest, type DialogButton } from "./lib/Dialog.svelte";
   import FilterMenu from "./lib/FilterMenu.svelte";
   import FilterChipsBar from "./lib/FilterChips.svelte";
-  import ColumnFilterDialog from "./lib/ColumnFilterDialog.svelte";
-  import { COLUMN_FILTER_JOB, hideRanges } from "./lib/colfilter";
+  import ColumnFilterMenu from "./lib/ColumnFilterMenu.svelte";
+  import { COLUMN_FILTER_JOB, countsReleased, hideRanges } from "./lib/colfilter";
   import SortDialog from "./lib/SortDialog.svelte";
   import FindPanel from "./lib/FindPanel.svelte";
   import { FIND_DEFAULTS, describeRule, ruleFor, withRule, type FindOptions } from "./lib/filters";
@@ -181,7 +181,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   let gotoInput = $state<HTMLInputElement>();
   let cellBarInput = $state<HTMLTextAreaElement>();
   let filterMenu = $state<{ col: number; x: number; y: number } | null>(null);
-  let columnFilterFor = $state<Tab | null>(null);
+  /** The Filter columns dropdown: whose it is and where it opens. */
+  let columnFilterFor = $state<{ tab: Tab; x: number; y: number } | null>(null);
   let sortDialog = $state<SortKey[] | null>(null);
   /** The Sort dialog opens with a new order from these cells. */
   let sortFromCells = $state<FromCells | null>(null);
@@ -6341,28 +6342,47 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     return words.length ? `${words.slice(0, 6).join("; ")}${more > 0 ? `; and ${more} more` : ""}${chips?.invert ? " (inverted)" : ""}` : "";
   }
 
-  /** Hide the columns that did not match. Only the view changes, and it is not an Undo step. */
-  function applyColumnFilter(t: Tab, query: ColumnQuery, matches: boolean[]): void {
+  /** Open the Filter columns dropdown, under the corner's button unless told where. */
+  function openColumnFilter(at?: { x: number; y: number }): void {
+    const t = tab;
+    if (!t || !ready()) return;
+    columnFilterFor = { tab: t, ...(at ?? grid?.cornerPoint() ?? { x: 8, y: 120 }) };
+  }
+
+  /** Hide the columns that did not match (`query` is null for ticks), and show the hand-hidden ones in `show`.
+   *  Only the view changes, and it is not an Undo step. */
+  function applyColumnFilter(t: Tab, query: ColumnQuery | null, matches: boolean[], show: number[] = []): void {
     const cols = t.columns;
-    if (!matches.some((m, c) => m && (!cols.isHidden(c) || cols.filtered.has(c)))) {
+    const shows = new Set(show);
+    if (!matches.some((m, c) => m && (!cols.isHidden(c) || cols.filtered.has(c) || shows.has(c)))) {
       say("No column that matches would be showing, so the columns were left as they were.");
       return;
     }
     t.recordView();
     t.columnQuery = query;
-    cols.setFiltered(hideRanges(matches));
+    cols.setFiltered(hideRanges(matches), show);
     t.baseline();
-    if (t === tab && cols.isHidden(t.cell.col)) grid?.select({ row: t.cell.row, col: cols.firstVisible(0) });
+    // The cursor, and every selected block, stays on a column that shows.
+    const unseen = (r: { col: number; cols: number }) => {
+      const c = cols.firstVisible(r.col);
+      return c < 0 || c >= r.col + r.cols;
+    };
+    if (t === tab && (cols.isHidden(t.cell.col) || t.areas.some(unseen))) grid?.select({ row: t.cell.row, col: cols.nearestVisible(t.cell.col) });
     t.bump();
     const n = cols.filtered.size;
-    say(n ? `Hid ${plural(n, "column")}. Nothing in the file changed; Clear in the status bar shows them again.` : "Every column matches, so none were hidden.");
+    say(n ? `Hid ${plural(n, "column")}. Nothing in the file changed; Clear in the status bar shows them again.` : query ? "Every column matches, so none were hidden." : "The column filter hides no columns.");
   }
 
   async function runColumnFilterAgain(): Promise<void> {
     const t = tab;
     const query = t?.columnQuery;
-    if (!t || !query || !ready()) return;
-    const q = { ...query, keep_first: t.header };
+    if (t && query) await runColumnFilter(t, { ...query, keep_first: t.header });
+  }
+
+  async function runColumnFilter(t: Tab, q: ColumnQuery): Promise<void> {
+    // The list's counts, just cancelled, must let go of the file first.
+    await countsReleased();
+    if (t !== tab || !ready()) return;
     try {
       const matches = await runJob(COLUMN_FILTER_JOB, () => backend().columnsMatching(t.id, q));
       if (matches) applyColumnFilter(t, q, matches);
@@ -8884,7 +8904,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "data.orderFromCells", label: "New custom &order from the selected cells…", run: () => void newOrderFromCells(), enabled: ready },
     { id: "data.filter", label: "&Filter", keys: ["Ctrl+Shift+L"], run: toggleFilterButtons, enabled: ready, checked: () => !!tab && (tab.filterButtons || tab.info.has_filter) },
     { id: "data.filterMenu", label: "Filter &menu for this column", run: () => openFilterMenu(), enabled: ready },
-    { id: "data.filterColumns", label: "Filter colum&ns…", run: () => { columnFilterFor = tab ?? null; }, enabled: ready },
+    { id: "data.filterColumns", label: "Filter colum&ns…", run: () => openColumnFilter(), enabled: ready },
     { id: "edit.pickList", label: "Pick from a list of the column's values", keys: ["Alt+ArrowDown"], run: () => void altDown(), enabled: ready },
     { id: "format.hideRows", label: "Hide &rows", keys: ["Ctrl+9"], run: () => void hideRows(), enabled: ready, repeatable: true },
     { id: "format.showRows", label: "Unhide rows in the selection", keys: ["Ctrl+Shift+9", "Ctrl+Shift+("], run: () => void showRows(false), enabled: () => ready() && !!tab?.info.hidden_rows },
@@ -10961,6 +10981,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
                   }}
                   onMessage={say}
                   onFilterButton={(col, x, y) => (filterMenu = { col, x, y })}
+                  onColumnsButton={(x, y) => openColumnFilter({ x, y })}
                   onFill={(dir, count, swap) => void fillHandle(dir, count, swap)}
                   onFillClear={(r) => void clearRect(r)}
                   onFillAuto={() => void fillHandleAuto()}
@@ -11002,6 +11023,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
                   }}
                   onMessage={say}
                   onFilterButton={(col, x, y) => (filterMenu = { col, x, y })}
+                  onColumnsButton={(x, y) => openColumnFilter({ x, y })}
                   onFill={(dir, count, swap) => void fillHandle(dir, count, swap)}
                   onFillClear={(r) => void clearRect(r)}
                   onFillAuto={() => void fillHandleAuto()}
@@ -11043,6 +11065,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
           }}
           onMessage={say}
           onFilterButton={(col, x, y) => (filterMenu = { col, x, y })}
+          onColumnsButton={(x, y) => openColumnFilter({ x, y })}
           onFill={(dir, count, swap) => void fillHandle(dir, count, swap)}
           onFillClear={(r) => void clearRect(r)}
           onFillAuto={() => void fillHandleAuto()}
@@ -11212,7 +11235,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       {/if}
       {#if columnPill}
         <span class="col-pill" role="group" aria-label="Column filter" data-testid="column-filter-pill">
-          <span role="status">Columns filtered: {columnPill.shown.toLocaleString()} of {columnPill.total.toLocaleString()}</span>
+          <button type="button" class="small" aria-label="Change the column filter" title="Filter columns: see or change which columns show" onclick={() => openColumnFilter()}><span role="status">Columns filtered: {columnPill.shown.toLocaleString()} of {columnPill.total.toLocaleString()}</span></button>
           {#if columnPill.again}<button type="button" class="small" aria-label="Run the column filter again" onclick={() => void runColumnFilterAgain()}>Run again</button>{/if}
           <button type="button" class="small filtered" aria-label="Clear the column filter" title="Show the columns the column filter hid. Columns you hid yourself stay hidden." onclick={clearColumnFilter}>Clear</button>
         </span>
@@ -11282,12 +11305,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   />
 {/if}
 
-{#if columnFilterFor && columnFilterFor === tab}
-  {@const t = columnFilterFor}
-  <ColumnFilterDialog
-    doc={t.id}
-    header={t.header}
-    onApply={(query, matches) => { const target = t; columnFilterFor = null; applyColumnFilter(target, query, matches); void tick().then(() => grid?.focus()); }}
+{#if columnFilterFor && columnFilterFor.tab === tab}
+  {@const cf = columnFilterFor}
+  <ColumnFilterMenu
+    tab={cf.tab}
+    x={cf.x}
+    y={cf.y}
+    onApply={(matches, show) => { const t = cf.tab; columnFilterFor = null; applyColumnFilter(t, null, matches, show); void tick().then(() => grid?.focus()); }}
+    onCondition={(query) => { const t = cf.tab; columnFilterFor = null; void runColumnFilter(t, query); void tick().then(() => grid?.focus()); }}
+    onClear={() => { columnFilterFor = null; clearColumnFilter(); }}
     onClose={() => { columnFilterFor = null; grid?.focus(); }}
   />
 {/if}

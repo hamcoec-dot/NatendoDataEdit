@@ -4405,6 +4405,16 @@ async fn columns_matching(
 }
 
 #[tauri::command]
+async fn column_fill_counts(
+    docs: DocsState<'_>,
+    doc: u32,
+    keep_first: bool,
+) -> CmdResult<natendo_engine::colfilter::ColumnFill> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.column_fill_counts(doc, keep_first)).await
+}
+
+#[tauri::command]
 async fn filter_values(
     docs: DocsState<'_>,
     doc: u32,
@@ -6234,6 +6244,7 @@ pub fn run() {
             filter_change,
             filter_values,
             columns_matching,
+            column_fill_counts,
             find_next,
             find_all,
             find_count,

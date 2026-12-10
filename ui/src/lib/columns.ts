@@ -322,6 +322,15 @@ export class Columns {
     return -1;
   }
 
+  /** c if it shows, else the closest column that does (-1 if none). */
+  nearestVisible(c: number): number {
+    if (this.width(c) > 0) return c;
+    const left = this.step(c, -1);
+    const right = this.step(c, 1);
+    if (left === c) return right === c ? -1 : right;
+    return right === c || c - left <= right - c ? left : right;
+  }
+
   /** Next visible column after c in direction dir (+1/-1), or c if none. */
   step(c: number, dir: 1 | -1, n = 1): number {
     let cur = c;
@@ -373,10 +382,11 @@ export class Columns {
   }
 
   /** Filter columns: show what the last run hid, then hide these ranges
-   *  (first, past the last). Columns hidden by hand are not taken over. One
-   *  rebuild, however many columns. */
-  setFiltered(ranges: [number, number][]): void {
+   *  (first, past the last). Columns hidden by hand are not taken over, and
+   *  those in `show` are shown. One rebuild, however many columns. */
+  setFiltered(ranges: [number, number][], show: number[] = []): void {
     for (const c of [...this.filtered]) this.unhide(c);
+    for (const c of show) if (this.widths.get(c) === 0) this.unhide(c);
     for (const [from, to] of ranges) {
       for (let c = from; c < to; c++) {
         const was = this.widths.get(c);

@@ -1,0 +1,109 @@
+/* The dropdown the row filter (FilterMenu) and Filter columns (ColumnFilterMenu) share. */
+.fmenu {
+  position: fixed;
+  z-index: 40;
+  width: 320px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  outline: none;
+}
+.fmenu .sorts,
+.fmenu .modes,
+.fmenu .buttons,
+.fmenu .join {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.fmenu button,
+.fmenu input {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 8px;
+}
+.fmenu .modes button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.fmenu button {
+  cursor: pointer;
+}
+.fmenu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.fmenu button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.fmenu button.link {
+  border: none;
+  background: none;
+  color: var(--accent);
+  padding: 2px 0;
+  text-align: left;
+}
+.fmenu input[type="checkbox"],
+.fmenu input[type="radio"] {
+  padding: 0;
+}
+.fmenu .search {
+  width: 100%;
+}
+.fmenu .list {
+  height: 230px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px;
+}
+.fmenu .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 2px;
+  white-space: nowrap;
+}
+.fmenu .row .v {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fmenu .row .n {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fmenu .all {
+  font-weight: 600;
+}
+.fmenu .conds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fmenu .muted {
+  color: var(--muted);
+}
+.fmenu .small {
+  font-size: 12px;
+  margin: 0;
+}
+.fmenu .err {
+  color: #c0392b;
+}
+.fmenu .spacer {
+  flex: 1;
+}

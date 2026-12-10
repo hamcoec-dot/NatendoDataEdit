@@ -53,6 +53,31 @@ pub struct ColumnMatches {
     pub rows_read: u64,
 }
 
+/// Cells the list's counts read in one step.
+const FILL_CELLS: usize = 1 << 21;
+
+/// What the Filter columns list shows and picks by, over the rows showing now
+/// (the title row left out).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnFill {
+    /// Cells that are not empty, one per column (0: as `NotEmpty` says no).
+    pub filled: Vec<u64>,
+    /// The cells are all the same (as `Varied` says no).
+    pub one_value: Vec<bool>,
+}
+
+/// A count under way. It is made a step at a time, so the caller can let go
+/// of the file between steps.
+#[derive(Debug, Default)]
+pub struct FillCount {
+    /// (rows showing, columns) when the count began.
+    shape: Option<(usize, usize)>,
+    next: usize,
+    /// The first data row, for "one value".
+    start: Vec<String>,
+    pub fill: ColumnFill,
+}
+
 /// Spreadsheet column letters: 0 = A, 25 = Z, 26 = AA.
 fn letters(col: u32) -> String {
     let mut n = u64::from(col) + 1;
@@ -65,6 +90,94 @@ fn letters(col: u32) -> String {
 }
 
 impl Document {
+    /// Count the next step of `count`; true once every row is counted. A file
+    /// that changed shape since the first step cancels the count.
+    pub fn column_fill_step(
+        &self,
+        keep_first: bool,
+        count: &mut FillCount,
+        progress: &Progress,
+    ) -> Result<bool, Error> {
+        self.ready_for_bulk()?;
+        let cols = self.col_count() as usize;
+        let places = self.shown_places();
+        let shown = places.map_or(self.total_rows() as usize, <[u32]>::len);
+        let pos = |i: usize| places.map_or(i as u64, |p| u64::from(p[i]));
+        let first = usize::from(keep_first && shown > 0 && pos(0) == 0);
+        let rows = shown - first;
+        let id_of = |i: usize| self.doc_id_at(pos(first + i)).expect("in range");
+        let mut order: Vec<(u32, usize)> = (0..cols)
+            .map(|c| (self.phys(c as u32).unwrap_or(c as u32), c))
+            .collect();
+        order.sort_unstable();
+        let physical: Vec<u32> = order.iter().map(|o| o.0).collect();
+
+        match count.shape {
+            None => {
+                count.shape = Some((shown, cols));
+                count.fill.filled = vec![0; cols];
+                count.fill.one_value = vec![true; cols];
+                if rows > 0 {
+                    let mut buf = Vec::new();
+                    self.read_cells(id_of(0), &physical, &mut buf);
+                    count.start = buf.iter().map(|s| s.to_string()).collect();
+                }
+                progress.start(rows as u64);
+            }
+            Some(shape) if shape != (shown, cols) => return Err(Error::Cancelled),
+            Some(_) => {}
+        }
+
+        let from = count.next;
+        let to = rows.min(from + (FILL_CELLS / cols.max(1)).max(1));
+        let block = (STEP_CELLS / cols.max(1)).clamp(1, 4096);
+        let start = &count.start;
+        let none = || (vec![0u64; cols], vec![false; cols]);
+        let (filled, varied) = (0..(to - from).div_ceil(block))
+            .into_par_iter()
+            .try_fold(none, |mut sum, b| -> Result<_, Error> {
+                let s = from + b * block;
+                let e = (s + block).min(to);
+                let mut buf = Vec::new();
+                for i in s..e {
+                    if progress.cancel.load(Ordering::Relaxed) {
+                        return Err(Error::Cancelled);
+                    }
+                    self.read_cells(id_of(i), &physical, &mut buf);
+                    for (k, cell) in buf.iter().enumerate() {
+                        sum.0[k] += u64::from(!cell.is_empty());
+                        sum.1[k] |= cell.as_ref() != start[k];
+                    }
+                }
+                progress.step((e - s) as u64)?;
+                Ok(sum)
+            })
+            .try_reduce(none, |mut a, b| {
+                for k in 0..cols {
+                    a.0[k] += b.0[k];
+                    a.1[k] |= b.1[k];
+                }
+                Ok(a)
+            })?;
+        for (k, &(_, col)) in order.iter().enumerate() {
+            count.fill.filled[col] += filled[k];
+            count.fill.one_value[col] &= !varied[k];
+        }
+        count.next = to;
+        Ok(to >= rows)
+    }
+
+    /// The whole count in one go.
+    pub fn column_fill_counts(
+        &self,
+        keep_first: bool,
+        progress: &Progress,
+    ) -> Result<ColumnFill, Error> {
+        let mut count = FillCount::default();
+        while !self.column_fill_step(keep_first, &mut count, progress)? {}
+        Ok(count.fill)
+    }
+
     /// Which columns pass `query`, over the rows showing now (the title row
     /// left out). Nothing changes.
     pub fn columns_matching(
@@ -320,6 +433,76 @@ mod tests {
     }
 
     #[test]
+    fn fill_counts_agree_with_the_tests_with_a_row_filter_on() {
+        let mut d = doc(T);
+        let all = d.column_fill_counts(true, &Progress::new()).unwrap();
+        assert_eq!(all.filled, [3, 3, 0, 3, 2]);
+        assert_eq!(all.one_value, [false, false, true, true, false]);
+        d.set_filter(&FilterSpec {
+            columns: vec![ColumnFilter::new(1, contains("paris"))],
+            keep_first: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let shown = d.column_fill_counts(true, &Progress::new()).unwrap();
+        assert_eq!(shown.filled, [2, 2, 0, 2, 2]);
+        assert_eq!(shown.one_value, [false, true, true, true, false]);
+        let not_empty = run(&d, ColumnTest::NotEmpty, true).matches;
+        let varied = run(&d, ColumnTest::Varied, true).matches;
+        for c in 0..5 {
+            assert_eq!(shown.filled[c] > 0, not_empty[c]);
+            assert_eq!(!shown.one_value[c], varied[c]);
+        }
+    }
+
+    #[test]
+    fn fill_counts_add_up_over_several_steps() {
+        // 3 million cells: more than one step.
+        let mut text = String::from("a,b,c\r\n");
+        for i in 0..1_000_000u32 {
+            text.push_str(if i == 999_999 { "x,,z\r\n" } else { "x,,y\r\n" });
+        }
+        let d = doc(&text);
+        let mut count = FillCount::default();
+        let mut steps = 1;
+        while !d
+            .column_fill_step(true, &mut count, &Progress::new())
+            .unwrap()
+        {
+            steps += 1;
+        }
+        assert!(steps > 1);
+        assert_eq!(count.fill.filled, [1_000_000, 0, 1_000_000]);
+        assert_eq!(count.fill.one_value, [true, true, false]);
+    }
+
+    #[test]
+    fn counting_a_wide_table_cancels_quickly() {
+        let row = vec!["v"; 16_384].join(",");
+        let d = doc(&format!("{}\r\n", vec![row; 300].join("\r\n")));
+        let progress = Progress::new();
+        let (cancelled, result) = std::thread::scope(|s| {
+            let stop = s.spawn(|| {
+                // Once rows are being counted.
+                while progress.done.load(Ordering::Relaxed) == 0 {
+                    std::thread::yield_now();
+                }
+                progress.cancel.store(true, Ordering::Relaxed);
+                std::time::Instant::now()
+            });
+            // Its own threads, so other tests' work is not timed with it.
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+            let result = pool.install(|| d.column_fill_counts(false, &progress));
+            (stop.join().unwrap(), result)
+        });
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert!(cancelled.elapsed().as_millis() < 100);
+    }
+
+    #[test]
     fn a_column_stops_once_it_is_decided() {
         let rows = 100_000u64;
         // Column 0 changes at once; column 1 is never empty.
@@ -391,5 +574,8 @@ mod tests {
             let got = run(&d, test, true);
             println!("{what}: {:?}, {} rows read", t.elapsed(), got.rows_read);
         }
+        let t = std::time::Instant::now();
+        d.column_fill_counts(true, &Progress::new()).unwrap();
+        println!("fill counts: {:?}", t.elapsed());
     }
 }

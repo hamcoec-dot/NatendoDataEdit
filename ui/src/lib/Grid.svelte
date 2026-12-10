@@ -66,6 +66,8 @@
     /** The filter button on column `col`'s header was clicked (x, y: where
      *  to open its menu, in window coordinates). */
     onFilterButton?: (col: number, x: number, y: number) => void;
+    /** The corner's button (Filter columns) was pressed. */
+    onColumnsButton?: (x: number, y: number) => void;
     /** The fill handle was dragged `count` rows or columns in `dir`; `swap`
      *  (Ctrl held) switches between copying and continuing a series. */
     onFill?: (dir: Dir, count: number, swap: boolean) => void;
@@ -116,7 +118,7 @@
     /** New totals-row results arrived (AutoSum settles the columns it waited for). */
     onTotalsCame?: () => void;
   }
-  let { onSeam, pane = "main", tab, onCommit, onContext, onMessage, onFilterButton, onFill, onFillAuto, onOpenLink, onMoveCols, onMoveRows, onMoveCells, onCellsOver, onCellsDropOutside, onRenameCol, onInsight, onPill, onXray, onActivate, onJump, onEditStart, onFillClear, readOnly, locked = false, bottomInset = 0, onTotals, onTotalsCame }: Props = $props();
+  let { onSeam, pane = "main", tab, onCommit, onContext, onMessage, onFilterButton, onColumnsButton, onFill, onFillAuto, onOpenLink, onMoveCols, onMoveRows, onMoveCells, onCellsOver, onCellsDropOutside, onRenameCol, onInsight, onPill, onXray, onActivate, onJump, onEditStart, onFillClear, readOnly, locked = false, bottomInset = 0, onTotals, onTotalsCame }: Props = $props();
   // Where this pane is scrolled to (a split view's second pane keeps its own).
   const view = $derived(pane === "split" ? tab.splitScroll : tab);
 
@@ -732,6 +734,8 @@
       ctx.fillStyle = colors.muted;
       ctx.fillText("1", rowHeaderW - 10 - ctx.measureText("1").width, lineH / 2);
     }
+    // Filter columns, at the corner's left so row 1's number stays clear.
+    if (onColumnsButton) drawFilterButton(ctx, CORNER_BTN_X, tab.columns.filtered.size > 0);
     drawFillHandle(ctx, w, h);
     drawAreas(ctx, w, h, extras);
     drawMove(ctx, w, h);
@@ -2041,6 +2045,7 @@
 
   /** Width of the filter button drawn at the right of a column header. */
   const FILTER_BTN = 16;
+  const CORNER_BTN_X = 4;
   const filtered = $derived(new Set(tab.info.filter_cols ?? []));
 
   /** A small arrow button; a funnel when the column has a filter rule. */
@@ -3553,6 +3558,12 @@
     return { x: r.left + Math.max(rowHeaderW, x), y: r.top + headH };
   }
 
+  /** Where to open Filter columns (window coordinates). */
+  export function cornerPoint(): { x: number; y: number } {
+    const r = canvas.getBoundingClientRect();
+    return { x: r.left + CORNER_BTN_X, y: r.top + headH };
+  }
+
   /** A column's title as the header shows it. */
   export function title(col: number): string {
     return colTitle(col);
@@ -3708,6 +3719,31 @@
   ></canvas>
   <!-- The copy/cut outline: its own layer, so its animation never redraws the grid. -->
   <canvas class="ants" bind:this={antsCanvas} aria-hidden="true"></canvas>
+  {#if onColumnsButton}
+    <!-- The corner's drawn button, as a real one for the keyboard and screen readers. -->
+    <button
+      type="button"
+      class="corner-filter"
+      aria-label="Filter columns"
+      aria-haspopup="dialog"
+      title="Filter columns"
+      style:left="{CORNER_BTN_X}px"
+      style:top="{(lineH - Math.min(FILTER_BTN, lineH - 6)) / 2}px"
+      style:width="{FILTER_BTN}px"
+      style:height="{Math.min(FILTER_BTN, lineH - 6)}px"
+      onclick={() => {
+        const p = cornerPoint();
+        onColumnsButton(p.x, p.y);
+      }}
+      oncontextmenu={(e) => {
+        e.preventDefault();
+        onContext(e.clientX, e.clientY, "corner", 0);
+      }}
+      onkeydown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+      }}
+    ></button>
+  {/if}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="vbar" style:height="{vThumb.track}px" onclick={(e) => trackClick("y", e)}>
     <div class="thumb" style:height="{vThumb.size}px" style:top="{vThumb.pos}px" onpointerdown={(e) => thumbDrag("y", e)}></div>
@@ -3780,6 +3816,18 @@
 </div>
 
 <style>
+  .corner-filter {
+    position: absolute;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .corner-filter:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   .grid {
     position: relative;
     overflow: hidden;
