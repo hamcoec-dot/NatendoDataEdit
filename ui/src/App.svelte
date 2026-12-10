@@ -13,6 +13,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { Tab, exportHandTab, importHandTab, type HandTab, type RowMap } from "./lib/tab.svelte";
   import { didWords, madeWords, newTabName, nothingWords } from "./lib/newtab";
   import { openedWords, reportName, REPORT_HOST, type ReportHost } from "./lib/report";
+  import { offersEncryption } from "./lib/encryptedCopy";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
   import { SECOND_WINDOW } from "./lib/windowRole";
@@ -1724,13 +1725,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     // A tab from an encrypted file saves encrypted unless the user says
     // plainly that a readable copy is wanted.
     const origin = await backend().encryptedOrigin(t.id).catch(() => null);
-    // A Duplicate of such a tab offers the same (into a new file: it has none yet).
-    if (origin || t.encryptedCopy) {
+    // A tab made from such a tab offers the same (into a new file: it has none yet).
+    if (origin || (await offersEncryption(backend(), t))) {
       const a = await ask(
         "Keep it encrypted?",
         origin
           ? `This tab came from the encrypted file ${origin}. A normal save writes a plain file that anyone can read.`
-          : "This tab is a copy of a tab from an encrypted file. A normal save writes a plain file that anyone can read.",
+          : "This tab was made from a tab of an encrypted file. A normal save writes a plain file that anyone can read.",
         [
           { id: "enc", label: "Save encrypted…", primary: true },
           { id: "plain", label: "Save a plain copy anyone can read…", danger: true },

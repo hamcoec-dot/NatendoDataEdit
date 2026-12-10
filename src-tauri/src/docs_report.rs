@@ -256,6 +256,14 @@ impl Docs {
         })
     }
 
+    /// (private, encrypted) when any of these files is.
+    pub(super) fn secret_files(&self, paths: &[PathBuf]) -> (bool, bool) {
+        paths.iter().fold((false, false), |a, p| {
+            let b = self.secret_file(p);
+            (a.0 || b.0, a.1 || b.1)
+        })
+    }
+
     /// (private, encrypted) for a file a report read from disk.
     fn secret_file(&self, path: &Path) -> (bool, bool) {
         let mut head = Vec::new();

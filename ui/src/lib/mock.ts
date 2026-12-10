@@ -1569,6 +1569,14 @@ export class MockBackend implements Backend {
   /** The stand-in copies the shown rows (the engine copies every row, its sort, filter and hidden rows). */
   duplicateCalls: { doc: number; title: string }[] = [];
   encryptedCopies = new Set<number>();
+  /** As the app's add_derived: a tab made from private or encrypted tabs is private (and offers encryption). */
+  private derived(info: DocInfo, from: number[]): DocInfo {
+    const sealed = from.some((f) => this.encryptedFrom.has(f) || this.encryptedCopies.has(f));
+    if (sealed) this.encryptedCopies.add(info.id);
+    const secret = sealed || from.some((f) => Object.values(this.privateDocs.get(this.privateKey(f)) ?? {}).includes(true));
+    if (secret) this.privateDocs.set(this.privateKey(info.id), { file: true, folder: false });
+    return info;
+  }
   async duplicateDoc(doc: number, title: string): Promise<DocInfo> {
     this.calls.push("duplicateDoc");
     this.duplicateCalls.push({ doc, title });
@@ -1578,8 +1586,7 @@ export class MockBackend implements Backend {
     const rows: string[][] = [];
     for (let r = 0; r < this.rowCount(d); r++) rows.push(Array.from({ length: cols }, (_, c) => this.value(d, r, c)));
     const info = this.fromRows(title, rows);
-    if (this.encryptedFrom.has(doc) || this.encryptedCopies.has(doc)) this.encryptedCopies.add(info.id);
-    return info;
+    return this.derived(info, [doc]);
   }
   newTabCalls: { doc: number; title: string; op: DataOp; keep: number[] | null }[] = [];
   /** The stand-in runs the command on a copy; Choose columns it builds here (it has no arrange of its own). */
@@ -1619,7 +1626,8 @@ export class MockBackend implements Backend {
       const made = this.get(info.id);
       made.undo.length = 0;
       made.clean = -1;
-      return { info: this.refresh(made), report };
+      const other = (op.op === "join" || op.op === "append") && op.other != null ? [op.other] : [];
+      return { info: this.derived(this.refresh(made), [doc, ...other]), report };
     } catch (e) {
       this.docs.delete(copy.id);
       throw e;
@@ -1639,8 +1647,7 @@ export class MockBackend implements Backend {
     if (title) out.push(title);
     for (const [at, n] of rows) for (let r = at; r < Math.min(at + n, this.rowCount(d)); r++) if (!header || this.pos(d, r) !== 0) out.push(take(r));
     const info = this.fromRows("Untitled", out);
-    if (this.encryptedFrom.has(doc) || this.encryptedCopies.has(doc)) this.encryptedCopies.add(info.id);
-    return info;
+    return this.derived(info, [doc]);
   }
   async encryptedCopy(doc: number): Promise<boolean> {
     return this.encryptedCopies.has(doc);
@@ -2447,7 +2454,7 @@ export class MockBackend implements Backend {
     const named = await this.setDocTitle(info.id, `Diff: ${da.info.name.replace(/\.[^. ]{1,5}$/, "")} vs ${db.info.name.replace(/\.[^. ]{1,5}$/, "")}`);
     const id = ++this.diffNo;
     this.diffStates.set(id, { a, b, result: info.id, keys: spec.keys, keysB, spec, aSide, bSide, rev: { [a]: da.info.data_revision ?? 0, [b]: db.info.data_revision ?? 0, [info.id]: this.get(info.id).info.data_revision ?? 0 } });
-    return { info: named, report: rep, diff: id };
+    return { info: this.derived(named, [a, b]), report: rep, diff: id };
   }
   async diffMarks(doc: number, row: number, rows: number, col: number, cols: number): Promise<import("./backend").DiffMarksOut> {
     this.calls.push("diffMarks");
@@ -3150,7 +3157,7 @@ export class MockBackend implements Backend {
         const lines = [...(spec.skip_first ? [line(0)] : []), ...rows.map(line)];
         const info = this.make("Untitled", Math.max(1, lines.length), cols.length);
         await this.setCells(info.id, lines.flatMap((l, r) => l.map((v, c) => [r, c, v] as [number, number, string])));
-        return done(await this.setDocTitle(info.id, `Matches (${d.info.name.replace(/\.[^. ]{1,5}$/, "")})`), 0, this.colCount(d) - cols.length);
+        return done(this.derived(await this.setDocTitle(info.id, `Matches (${d.info.name.replace(/\.[^. ]{1,5}$/, "")})`), [doc]), 0, this.colCount(d) - cols.length);
       }
       case "flag": {
         let recolored = 0;
@@ -4279,12 +4286,12 @@ export class MockBackend implements Backend {
     const rows = [...(first ? [0] : []), ...c.masks[list]!.flatMap((m, i) => (m === mask ? [i + first] : []))];
     let out = rows.map((r) => cols.map((col) => this.value(d, r, col)));
     if (keys) out = out.filter((line, i) => out.findIndex((x) => JSON.stringify(x).toLowerCase() === JSON.stringify(line).toLowerCase()) === i);
-    return this.setsDoc(`${sliceName(mask, c.run.names)} (compared)`, out);
+    return this.derived(this.setsDoc(`${sliceName(mask, c.run.names)} (compared)`, out), c.tabs);
   }
 
   async setsTable(id: number): Promise<DocInfo> {
     const c = this.kept(id);
-    return this.setsDoc("Compared lists", countsText(c.run, false).trimEnd().split("\n").slice(0, 1 + c.run.report.slices.filter((s) => s.keys).length).map((x) => x.split("\t")));
+    return this.derived(this.setsDoc("Compared lists", countsText(c.run, false).trimEnd().split("\n").slice(0, 1 + c.run.report.slices.filter((s) => s.keys).length).map((x) => x.split("\t"))), c.tabs);
   }
 
   async setsClose(id: number): Promise<void> {
@@ -5071,7 +5078,7 @@ export class MockBackend implements Backend {
       ],
       `Sample record (${stem})`,
     );
-    return { info, compare: null, record };
+    return { info: this.derived(info, [doc]), compare: null, record: this.derived(record, [doc]) };
   }
 
   async findChange(doc: number, row: number, col: number, up: boolean): Promise<number | null> {
@@ -5340,6 +5347,9 @@ export class MockBackend implements Backend {
   }
 
   async newTable(doc: number, op: TableOp): Promise<DocInfo> {
+    return this.derived(await this.newTableMade(doc, op), [doc]);
+  }
+  private async newTableMade(doc: number, op: TableOp): Promise<DocInfo> {
     if (op.op === "subtotals") throw err("invalid", "the browser preview does not make subtotals; the desktop app does");
     if (op.op === "gaps") {
       const r = this.gaps(doc, op.spec).report;
@@ -5475,7 +5485,7 @@ export class MockBackend implements Backend {
     const [r, c] = [names(spec.rows), names(spec.cols)];
     const what = r && c ? ` – ${r} by ${c}` : r ? ` – ${r}` : c ? ` – by ${c}` : "";
     const stem = this.get(doc).info.name.replace(/\.[^. ]{1,5}$/, "");
-    return this.setDocTitle(info.id, `Pivot${what} (${stem})`);
+    return this.derived(await this.setDocTitle(info.id, `Pivot${what} (${stem})`), [doc]);
   }
 
   async pivotText(doc: number, spec: PivotSpec): Promise<string> {
@@ -5484,7 +5494,7 @@ export class MockBackend implements Backend {
 
   async pivotDrill(doc: number, spec: PivotSpec, rowPath: string[], colPath: string[]): Promise<DocInfo> {
     const { data, titles } = this.pivotData(doc, spec.keep_first);
-    return this.tableDoc([titles, ...mockDrill(data, spec, rowPath, colPath)]);
+    return this.derived(this.tableDoc([titles, ...mockDrill(data, spec, rowPath, colPath)]), [doc]);
   }
 
   async pivotItems(doc: number, field: PivotField, spec: PivotSpec): Promise<ItemList> {
@@ -6085,7 +6095,7 @@ export class MockBackend implements Backend {
   }
   async diskCompare(doc: number): Promise<[DocInfo, DocInfo]> {
     const info = await this.docInfo(doc);
-    return [this.make(`${info.name} (on disk)`, 10, 3), this.make(`Changes in ${info.name}`, 2, 3)];
+    return [this.derived(this.make(`${info.name} (on disk)`, 10, 3), [doc]), this.derived(this.make(`Changes in ${info.name}`, 2, 3), [doc])];
   }
 
   async changeList(doc: number): Promise<import("./backend").ChangeList> {
@@ -6200,9 +6210,7 @@ export class MockBackend implements Backend {
     if (!rows.length) throw err("invalid", "there is nothing to list");
     const all = Math.max(total ?? rows.length, rows.length);
     const name = all > rows.length ? `${title} (first ${rows.length.toLocaleString("en-US")} of ${all.toLocaleString("en-US")})` : title;
-    const secret = (await Promise.all(from.map((f) => this.privateState(f)))).some((p) => p.file || p.folder);
-    const info = this.fromRows(name, [columns, ...rows]);
-    if (secret) await this.setPrivate(info.id, false, true);
+    const info = this.derived(this.fromRows(name, [columns, ...rows]), from);
     return { info, rows: rows.length, total: all };
   }
   async folderSearchProgress(): Promise<number | null> {
@@ -6354,7 +6362,7 @@ export class MockBackend implements Backend {
         if (r !== c.hub) gone.push([String(n + 1), String(r + 1), ...line(r)]);
       }
     }
-    return { away: away ? this.setsDoc("Merged away", gone) : null, info: this.setsDoc("Golden records", out) };
+    return { away: away ? this.derived(this.setsDoc("Merged away", gone), [doc]) : null, info: this.derived(this.setsDoc("Golden records", out), [doc]) };
   }
   async goldenClose(doc: number): Promise<void> {
     this.goldens.delete(doc);

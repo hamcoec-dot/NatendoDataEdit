@@ -2740,9 +2740,9 @@ impl Docs {
             .filter(|c| !c.is_control())
             .take(100)
             .collect();
-        let info = self.insert_titled(doc, Some(format!("{name} ({label})")))?;
-        self.inherit_private(info.id, &[id], &[]);
-        Ok(info)
+        let nid = self.add_derived(doc, &[id])?;
+        self.set_title_of(nid, format!("{name} ({label})"));
+        self.info(nid)
     }
 
     /// The likely layouts of a document's file, each with a preview.
@@ -2848,15 +2848,12 @@ impl Docs {
         // the file by accident.
         let mut copy = disk;
         copy.forget_path();
-        let copy = self.insert_titled(copy, Some(format!("{name} (on disk)")))?;
-        let report = self.insert_titled(differences, Some(format!("Changes in {name}")))?;
-        for made in [copy.id, report.id] {
-            self.private_if_from(made, &path);
-            if entry.private.load(Ordering::SeqCst) {
-                self.set_private(made, true)?;
-            }
-        }
-        Ok((self.info(copy.id)?, self.info(report.id)?))
+        let also = (self.is_private_path(&path), false);
+        let copy = self.add_derived_marked(copy, &[id], also)?;
+        self.set_title_of(copy, format!("{name} (on disk)"));
+        let report = self.add_derived_marked(differences, &[id], also)?;
+        self.set_title_of(report, format!("Changes in {name}"));
+        Ok((self.info(copy)?, self.info(report)?))
     }
 
     pub fn ids(&self) -> Vec<u32> {
@@ -4716,8 +4713,7 @@ impl Docs {
             index,
         } = out;
         let doc = table.into_document()?;
-        let (rid, _) = self.insert(doc, false)?;
-        self.inherit_private(rid, &[a, b], &[]);
+        let rid = self.add_derived(doc, &[a, b])?;
         self.set_title_of(rid, format!("Diff: {} vs {}", self.stem(a), self.stem(b)));
         index.set_result_rev(self.get(rid)?.read().data_revision());
         let index = Arc::new(index);
@@ -5341,8 +5337,7 @@ impl Docs {
                 drop(entry);
                 let left_out_cols = all.saturating_sub(table.cols);
                 let doc = table.into_document()?;
-                let (nid, _) = self.insert(doc, false)?;
-                self.inherit_private(nid, &[id], &[]);
+                let nid = self.add_derived(doc, &[id])?;
                 self.set_title_of(nid, format!("Matches ({})", self.stem(id)));
                 Ok(FindRowsReport {
                     info: self.info(nid)?,
@@ -8649,9 +8644,8 @@ impl Docs {
     }
 
     fn sets_tab(&self, table: Table, c: &SetsCache, title: String) -> CmdResult<DocInfo> {
-        let (nid, _) = self.insert(table.into_document()?, false)?;
         let from: Vec<u32> = c.tabs.iter().map(|t| t.0).collect();
-        self.inherit_private(nid, &from, &[]);
+        let nid = self.add_derived(table.into_document()?, &from)?;
         self.set_title_of(nid, title);
         self.info(nid)
     }
@@ -9066,23 +9060,21 @@ impl Docs {
             }
         };
         let doc = table.into_document()?;
-        let (nid, _) = self.insert(doc, false)?;
-        let record = match sample_record {
-            Some(bytes) => {
-                let rd = Document::from_bytes(bytes, OpenOptions::default(), Some("csv"))?;
-                let (rid, _) = self.insert(rd, false)?;
-                self.inherit_private(rid, &[id], &[]);
-                self.set_title_of(rid, format!("Sample record ({})", self.stem(id)));
-                Some(self.info(rid)?)
-            }
-            None => None,
-        };
         // A sample, comparison or pivot of a private tab is private too.
         let mut from = vec![id];
         if let TableOp::Compare { other, .. } = &op {
             from.push(*other);
         }
-        self.inherit_private(nid, &from, &[]);
+        let nid = self.add_derived(doc, &from)?;
+        let record = match sample_record {
+            Some(bytes) => {
+                let rd = Document::from_bytes(bytes, OpenOptions::default(), Some("csv"))?;
+                let rid = self.add_derived(rd, &[id])?;
+                self.set_title_of(rid, format!("Sample record ({})", self.stem(id)));
+                Some(self.info(rid)?)
+            }
+            None => None,
+        };
         let stem = self.stem(id);
         let title = match &op {
             TableOp::Pivot { .. } => format!("Pivot ({stem})"),
@@ -9257,8 +9249,7 @@ impl Docs {
             .pivot_grid(&entry, spec, None, None)?
             .to_table(spec.layout.repeat_labels)?;
         let doc = table.into_document()?;
-        let (nid, _) = self.insert(doc, false)?;
-        self.inherit_private(nid, &[id], &[]);
+        let nid = self.add_derived(doc, &[id])?;
         let titles = Self::pivot_titles(&entry, spec.keep_first);
         let names = |fields: &[natendo_engine::pivot::PivotField]| -> String {
             fields
@@ -9323,8 +9314,7 @@ impl Docs {
             d.pivot_drill(spec, &cube, row_path, col_path, &job.progress)?
         };
         let doc = table.into_document()?;
-        let (nid, _) = self.insert(doc, false)?;
-        self.inherit_private(nid, &[id], &[]);
+        let nid = self.add_derived(doc, &[id])?;
         // Named after the fields, never their values: a value can be a
         // person's name, and the tab name becomes the suggested file name.
         let titles = Self::pivot_titles(&entry, spec.keep_first);
@@ -9713,10 +9703,9 @@ impl Docs {
             natendo_engine::tools::combine_with_plan(&refs, &plan, &spec, &Progress::new())?;
         drop(refs);
         drop(docs);
-        let (nid, _) = self.insert(table.into_document()?, false)?;
+        let nid =
+            self.add_derived_marked(table.into_document()?, &[], self.secret_files(&paths))?;
         self.set_title_of(nid, format!("Combined ({} files)", paths.len()));
-        let ps: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-        self.inherit_private(nid, &[], &ps);
         self.combine_cancel(token);
         self.info(nid)
     }
@@ -9747,10 +9736,8 @@ impl Docs {
         let table = natendo_engine::tools::combine(&refs, spec, &Progress::new())?;
         drop(refs);
         drop(docs);
-        let (nid, _) = self.insert(table.into_document()?, false)?;
+        let nid = self.add_derived_marked(table.into_document()?, &[], self.secret_files(paths))?;
         self.set_title_of(nid, format!("Combined ({} files)", paths.len()));
-        let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-        self.inherit_private(nid, &[], &paths);
         let mut info = self.info(nid)?;
         if with_notes > 0 {
             info.run_notes.push(format!(

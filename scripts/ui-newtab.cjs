@@ -338,6 +338,22 @@ const NL = String.fromCharCode(10);
   await toTab("contract findings", "Area|Column|Finding|Count", p.getByTestId("contract-panel"));
   await shot("report-contract");
 
+  // A result of an encrypted file's tab: its own Save asks before writing a readable file.
+  await p.evaluate(() => {
+    const m = window.__nde.backend;
+    const src = m.mockFileTab("sealed.csv", [["id", "city"], ["1", "Testville"]]);
+    m.encryptedFrom.set(src.id, "C:/made-up/sealed.ndenc");
+    window.__nde.addTab(src);
+  });
+  await wait(900);
+  await run("data.counts");
+  await wait(700);
+  await run("file.save");
+  ok(await said(/Keep it encrypted\?/), "a counts tab of an encrypted file asks before saving");
+  await shot("encrypted-result-save");
+  await p.keyboard.press("Escape");
+  await wait();
+
   ok(errors.length === 0, `no page errors (${errors.join("; ")})`);
   console.log(failed ? `${failed} FAILED` : "ALL PASSED");
   await b.close();

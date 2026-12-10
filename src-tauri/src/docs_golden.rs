@@ -128,8 +128,7 @@ impl Docs {
         drop(job);
         let stem = self.stem(id);
         let open = |table: Table, title: String| -> CmdResult<DocInfo> {
-            let (new, _) = self.insert(table.into_document()?, false)?;
-            self.inherit_private(new, &[id], &[]);
+            let new = self.add_derived(table.into_document()?, &[id])?;
             self.set_title_of(new, title);
             self.info(new)
         };

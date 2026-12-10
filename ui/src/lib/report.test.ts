@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { contractRows, openedWords, relationRows, reportName, xrayAllColumns } from "./report";
 import { MockBackend } from "./mock";
+import { offersEncryption } from "./encryptedCopy";
 
 describe("Open as a new tab on a report", () => {
   it("names the tab after the file and the report", () => {
@@ -57,16 +58,31 @@ describe("Open as a new tab on a report", () => {
 
 describe("a result tab of an encrypted file", () => {
   const app = Object.values(import.meta.glob("../App.svelte", { query: "?raw", import: "default", eager: true }) as Record<string, string>)[0]!;
-  const body = (from: string, to: string) => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)));
 
-  it.each([
-    ["a report", "setContext<ReportHost>(REPORT_HOST", "stop(ask)"],
-    ["a command", "async function showResultTab(", "async function runInNewTab("],
-  ])("knows to offer encryption before %s tab can be saved", (_, from, to) => {
-    const code = body(from, to);
-    const asked = code.indexOf("await backend().encryptedCopy(");
-    expect(asked).toBeGreaterThan(-1);
-    expect(asked).toBeLessThan(code.indexOf("addTab("));
-    expect(code).toMatch(/\.encryptedCopy = encrypted;/);
+  const kinds: [string, (m: MockBackend, a: number) => Promise<{ id: number }>][] = [
+    ["counts", (m, a) => m.newTable(a, { op: "counts", spec: { cols: [0], keep_first: true } })],
+    ["unpivot", (m, a) => m.newTable(a, { op: "unpivot", spec: { ids: [0], values: [1], name_title: "", value_title: "", skip_blanks: false, keep_first: true } })],
+    ["disk compare", async (m, a) => (await m.diskCompare(a))[1]],
+    ["duplicate", (m, a) => m.duplicateDoc(a, "copy")],
+    ["selection", (m, a) => m.copySelectionDoc(a, [[1, 1]], [0], true)],
+    ["report", async (m, a) => (await m.reportTab("t (x)", { kind: "rows", from: [a], columns: ["a"], rows: [["1"]], total: 1 })).info],
+  ];
+
+  it.each(kinds)("%s: offers encryption and is private only when its source is encrypted", async (_, make) => {
+    for (const sealed of [false, true]) {
+      const m = new MockBackend();
+      const src = m.mockFileTab("made-up.csv", [["a", "b"], ["1", "2"]]);
+      if (sealed) m.encryptedFrom.set(src.id, "C:/made-up.ndenc");
+      const made = await make(m, src.id);
+      // The tab as the window first has it: nothing has told it yet.
+      const tab = { id: made.id, encryptedCopy: false };
+      expect(await offersEncryption(m, tab)).toBe(sealed);
+      expect(tab.encryptedCopy).toBe(sealed);
+      expect((await m.privateState(made.id)).file).toBe(sealed);
+    }
+  });
+
+  it("is asked about by Save itself, whatever opened the tab", () => {
+    expect(app).toContain("if (origin || (await offersEncryption(backend(), t))) {");
   });
 });

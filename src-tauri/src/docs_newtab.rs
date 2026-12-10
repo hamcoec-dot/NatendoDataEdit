@@ -61,6 +61,13 @@ fn apart(titles: &[String], mine: usize) -> Vec<String> {
 }
 
 impl Docs {
+    /// Tests outside this module: tab `id` came from an encrypted file.
+    #[cfg(test)]
+    pub(crate) fn mark_encrypted(&self, id: u32) {
+        let e = self.get(id).unwrap();
+        e.encrypted_copy.store(true, Ordering::SeqCst);
+    }
+
     /// List `doc`, made from the tabs `from`, as a new unsaved tab: private
     /// when any of them is (and offering encryption when one came from an
     /// encrypted file) from the moment it is listed, so it never gets a
@@ -430,3 +437,7 @@ impl Docs {
 #[cfg(test)]
 #[path = "docs_newtab_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "docs_derived_tests.rs"]
+mod derived_tests;

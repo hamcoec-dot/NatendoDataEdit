@@ -1339,6 +1339,18 @@ mod tests {
         let vd = open_version(1, 0, &layout, Some("csv")).unwrap();
         assert_eq!(vd.cell(1, 0).as_deref(), Some("1"));
         assert!(open_version(2, 0, &layout, Some("csv")).is_err());
+        // An earlier save opened from an encrypted file's tab stays secret.
+        let docs = crate::docs::Docs::default();
+        for secret in [false, true] {
+            let id = docs.open_path(&file, false).unwrap().id;
+            if secret {
+                docs.mark_encrypted(id);
+            }
+            assert_eq!(docs.versions(id).unwrap().len(), 1);
+            let new = docs.version_open(id, 0, "earlier").unwrap().id;
+            assert_eq!(docs.encrypted_copy(new).unwrap(), secret);
+            assert_eq!(docs.is_private(new).unwrap(), secret);
+        }
         // Another file never sees them.
         assert!(versions(1, &base.join("other.csv")).unwrap().is_empty());
         // Deleting them all empties the folder.
