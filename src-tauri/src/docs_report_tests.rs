@@ -328,3 +328,33 @@ fn a_list_from_the_screen_is_text_and_follows_its_tab() {
     assert!(make(&docs, v).is_err());
     assert_eq!(count(&docs), tabs);
 }
+
+#[test]
+fn a_long_cell_is_listed_whole() {
+    let dir = folder("nde-report-whole");
+    let docs = Docs::default();
+    // 500 characters with the match in the middle, a tab and a line break.
+    let cell = format!("{}hit\ttab\nline{}", "a".repeat(240), "b".repeat(248));
+    assert_eq!(cell.chars().count(), 500);
+    let a = tab(&docs, &dir, "a.csv", &format!("id,v\r\n1,\"{cell}\"\r\n"));
+
+    let r = make(&docs, find(&[a])).unwrap();
+    assert_eq!(line(&docs, r.info.id, 1)[3], cell);
+    let r = make(&docs, folder_ask(&dir)).unwrap();
+    assert_eq!(line(&docs, r.info.id, 1)[3], cell);
+
+    let checks = json!({"kind": "checks", "doc": a, "rules": ["v is a number"], "spec": {
+        "keep_first": true, "checks": [{"col": 1, "kind": {"type": "number"}}]}});
+    let r = make(&docs, checks).unwrap();
+    assert_eq!(line(&docs, r.info.id, 1)[3], cell);
+
+    let spec = serde_json::from_value(json!({"col": 1, "keep_first": true,
+        "read": {"decimal_comma": false, "date_order": "mdy"}}))
+    .unwrap();
+    let all = docs.column_profile_all(a, &spec).unwrap();
+    assert_eq!(all.longest.as_deref(), Some(cell.as_str()));
+    assert_eq!(all.shapes[0].example, cell);
+    // The screen is still given the start of it only.
+    let shown = docs.column_profile(a, &spec).unwrap();
+    assert_eq!(shown.longest.unwrap().chars().count(), 200);
+}

@@ -1825,6 +1825,27 @@ impl Document {
         limit: usize,
         progress: &Progress,
     ) -> Result<FindAll, Error> {
+        self.find_all_as(spec, limit, false, progress)
+    }
+
+    /// [`Document::find_all`] with each hit's `text` the whole cell exactly,
+    /// not the part around the match (`start` and `len` are 0).
+    pub fn find_all_whole(
+        &self,
+        spec: &FindSpec,
+        limit: usize,
+        progress: &Progress,
+    ) -> Result<FindAll, Error> {
+        self.find_all_as(spec, limit, true, progress)
+    }
+
+    fn find_all_as(
+        &self,
+        spec: &FindSpec,
+        limit: usize,
+        whole: bool,
+        progress: &Progress,
+    ) -> Result<FindAll, Error> {
         let m = Matcher::new(&spec.pattern)?;
         let area = self.area(spec)?;
         let (r0, r1) = (area.rows.start, area.rows.end);
@@ -1856,7 +1877,11 @@ impl Document {
                                 let (_, row, number, hidden) = *place.get_or_insert_with(|| {
                                     self.area_row(&area, r).unwrap_or((0, r, r, false))
                                 });
-                                let (text, start, len) = snippet(t, range);
+                                let (text, start, len) = if whole {
+                                    (t.to_string(), 0, 0)
+                                } else {
+                                    snippet(t, range)
+                                };
                                 hits.push(Hit {
                                     row,
                                     number,

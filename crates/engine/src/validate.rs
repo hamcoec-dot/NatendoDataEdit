@@ -666,16 +666,28 @@ struct Part {
 impl Document {
     /// Run the checks over the shown rows.
     pub fn run_checks(&self, spec: &CheckSpec, progress: &Progress) -> Result<CheckReport, Error> {
-        self.run_checks_listing(spec, MAX_LISTED, progress)
+        self.run_checks_as(spec, MAX_LISTED, false, progress)
     }
 
-    /// [`Document::run_checks`] listing up to `limit` problems.
+    /// [`Document::run_checks`] listing up to `limit` problems, with their
+    /// values whole (not cut short for the screen).
     pub fn run_checks_listing(
         &self,
         spec: &CheckSpec,
         limit: usize,
         progress: &Progress,
     ) -> Result<CheckReport, Error> {
+        self.run_checks_as(spec, limit, true, progress)
+    }
+
+    fn run_checks_as(
+        &self,
+        spec: &CheckSpec,
+        limit: usize,
+        whole: bool,
+        progress: &Progress,
+    ) -> Result<CheckReport, Error> {
+        let shown = |v: &str| if whole { v.to_string() } else { cut(v) };
         self.ready_for_bulk()?;
         let c = compile(self, spec)?;
         let n = spec.checks.len();
@@ -776,10 +788,12 @@ impl Document {
                                     (None, _) => String::new(),
                                     (Some(_), Test::Unique(also)) if !also.is_empty() => {
                                         let a = c.at[i];
-                                        cut(&(a..=a + also.len())
-                                            .map(|k| reader.get(&buf, k))
-                                            .collect::<Vec<_>>()
-                                            .join(" | "))
+                                        shown(
+                                            &(a..=a + also.len())
+                                                .map(|k| reader.get(&buf, k))
+                                                .collect::<Vec<_>>()
+                                                .join(" | "),
+                                        )
                                     }
                                     (Some(col), Test::Settled) => {
                                         // What the value was compared with.
@@ -794,14 +808,14 @@ impl Document {
                                             rd.read(self, w, &mut b);
                                             rd.get(&b, 0).trim().to_string()
                                         });
-                                        cut(&format!(
+                                        shown(&format!(
                                             "{}; most rows with {} have {}",
                                             reader.get(&buf, a).trim(),
                                             reader.get(&buf, a + 1).trim(),
                                             usual
                                         ))
                                     }
-                                    (Some(_), _) => cut(reader.get(&buf, c.at[i])),
+                                    (Some(_), _) => shown(reader.get(&buf, c.at[i])),
                                 };
                                 p.listed.push(Problem {
                                     row: r,

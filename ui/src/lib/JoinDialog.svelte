@@ -126,6 +126,8 @@
   const newWrite = $derived<JoinSpec["write"]>(
     keepRows === "unmatched" ? "nothing" : fromList ? (write === "nothing" ? "nothing" : "new") : repeats === "count" || brought.length ? "new" : "nothing",
   );
+  /** Into a new tab, every match its own row with nothing brought in: the app makes the rows. */
+  const rowsOnly = $derived(toNew && !fromList && repeats === "every" && keepRows !== "unmatched" && !brought.length);
   const effWrite = $derived(toNew ? newWrite : write);
   const update = $derived(effWrite === "overwrite" || effWrite === "fill_blanks");
   const writes = $derived(effWrite !== "nothing" && keepRows !== "unmatched");
@@ -223,7 +225,10 @@
     const text = fromList ? pasted : null;
     const id = other;
     const mine = ++seq;
-    const bad = check(s) || (toNew && s.write === "nothing" && s.keep_rows === "all" ? "Every row, with this file's ticked columns only." : "");
+    // The preview needs a column to make those rows with; it is not shown.
+    const spare = rowsOnly;
+    const asked: JoinSpec = spare ? { ...s, write: "new", columns: s.other_keys.slice(0, 1) } : s;
+    const bad = check(s) || (toNew && asked.write === "nothing" && s.keep_rows === "all" ? "Every row, with this file's ticked columns only." : "");
     if (bad) {
       preview = null;
       previewProblem = bad;
@@ -236,9 +241,9 @@
         if (mine !== seq) return;
         try {
           const lid = text !== null ? await keptList(text) : null;
-          const p = await backend().joinPreview(doc, text !== null ? null : id, null, s, lid);
+          const p = await backend().joinPreview(doc, text !== null ? null : id, null, asked, lid);
           if (mine !== seq) return;
-          preview = p;
+          preview = spare ? { ...p, columns: [], report: { ...p.report, cols: 0 } } : p;
           previewProblem = "";
         } catch (e: unknown) {
           if (mine !== seq) return;

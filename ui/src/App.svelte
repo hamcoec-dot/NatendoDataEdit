@@ -562,10 +562,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     async open(what, ask, source) {
       const from = tab;
       const r = await backend().reportTab(reportName(source ?? from?.info.name ?? "Report", what, tabs.map((t) => t.info.name)), ask);
+      // Asked before the tab is there to save: an encrypted source's list must offer to stay encrypted.
+      const encrypted = await backend().encryptedCopy(r.info.id).catch(() => false);
       const focus = document.activeElement;
       addTab(r.info, false);
       const made = tabs[tabs.length - 1];
-      if (made) made.header = true;
+      if (made) {
+        made.header = true;
+        made.encryptedCopy = encrypted;
+      }
       const back = from ? tabs.indexOf(from) : -1;
       if (back >= 0) active = back;
       void tick().then(() => (focus as HTMLElement | null)?.focus?.());
@@ -3346,9 +3351,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** The tab a command put its result in: beside `from`, with its look (`newColumns`: not the column look,
    *  the columns are different ones), nothing to undo. `from` is not touched. */
   async function showResultTab(from: Tab, d: DocInfo, look: HandTab, header: boolean, newColumns: boolean): Promise<void> {
+    const encrypted = await backend().encryptedCopy(d.id).catch(() => false);
     addTab(d, false);
     const nt = tabs[tabs.length - 1];
     if (!nt) return;
+    nt.encryptedCopy = encrypted;
     const at = tabs.indexOf(from) + 1;
     if (at > 0 && at < tabs.length - 1) {
       tabs.splice(tabs.length - 1, 1);
@@ -3361,7 +3368,6 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     nt.headerTouched = true;
     nt.bump();
     await syncFilter(nt);
-    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => false);
     nt.baseline();
   }
 

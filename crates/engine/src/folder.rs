@@ -42,7 +42,8 @@ pub struct FolderHit {
     /// Row in the file (0-based; the title row is row 0).
     pub row: u64,
     pub col: u32,
-    /// The cell's text around the match.
+    /// The cell's text around the match (the whole cell from
+    /// [`search_folder_up_to`]).
     pub text: String,
     pub start: u32,
     pub len: u32,
@@ -115,16 +116,28 @@ pub fn search_folder(
     spec: &FolderSearch,
     progress: &Progress,
 ) -> Result<FolderReport, Error> {
-    search_folder_up_to(dir, spec, MAX_HITS, MAX_HITS_PER_FILE, progress)
+    search(dir, spec, MAX_HITS, MAX_HITS_PER_FILE, false, progress)
 }
 
 /// [`search_folder`] listing up to `max_hits` cells in all and `per_file`
-/// from one file (every matching cell is counted either way).
+/// from one file (every matching cell is counted either way). Each hit's
+/// `text` is the whole cell exactly (`start` and `len` are 0).
 pub fn search_folder_up_to(
     dir: &Path,
     spec: &FolderSearch,
     max_hits: usize,
     per_file: usize,
+    progress: &Progress,
+) -> Result<FolderReport, Error> {
+    search(dir, spec, max_hits, per_file, true, progress)
+}
+
+fn search(
+    dir: &Path,
+    spec: &FolderSearch,
+    max_hits: usize,
+    per_file: usize,
+    whole: bool,
     progress: &Progress,
 ) -> Result<FolderReport, Error> {
     crate::find::Matcher::new(&spec.pattern)?;
@@ -137,6 +150,8 @@ pub fn search_folder_up_to(
         ..Default::default()
     };
     progress.start(files.len() as u64);
+    // Bytes of whole cells held.
+    let mut held = 0usize;
     let find = FindSpec {
         pattern: spec.pattern.clone(),
         scope: Scope::All,
@@ -165,8 +180,19 @@ pub fn search_folder_up_to(
             }
         };
         let room = max_hits.saturating_sub(report.hits.len()).min(per_file);
-        match doc.find_all(&find, room, &Progress::new()) {
+        let found = if whole {
+            doc.find_all_whole(&find, room, &Progress::new())
+        } else {
+            doc.find_all(&find, room, &Progress::new())
+        };
+        match found {
             Ok(found) => {
+                if whole {
+                    held += found.hits.iter().map(|h| h.text.len()).sum::<usize>();
+                    if held > crate::reshape::MAX_TABLE_BYTES {
+                        return Err(Error::Invalid("the new table would be too large".into()));
+                    }
+                }
                 if found.cells > 0 {
                     report.files_with_hits += 1;
                 }

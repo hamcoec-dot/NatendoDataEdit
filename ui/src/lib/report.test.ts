@@ -54,3 +54,19 @@ describe("Open as a new tab on a report", () => {
     expect((await m.cellText(r.info.id, 1, 0)).text).toBe("=1+1");
   });
 });
+
+describe("a result tab of an encrypted file", () => {
+  const app = Object.values(import.meta.glob("../App.svelte", { query: "?raw", import: "default", eager: true }) as Record<string, string>)[0]!;
+  const body = (from: string, to: string) => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)));
+
+  it.each([
+    ["a report", "setContext<ReportHost>(REPORT_HOST", "stop(ask)"],
+    ["a command", "async function showResultTab(", "async function runInNewTab("],
+  ])("knows to offer encryption before %s tab can be saved", (_, from, to) => {
+    const code = body(from, to);
+    const asked = code.indexOf("await backend().encryptedCopy(");
+    expect(asked).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(code.indexOf("addTab("));
+    expect(code).toMatch(/\.encryptedCopy = encrypted;/);
+  });
+});

@@ -348,7 +348,7 @@ impl Docs {
             let e = self.get(s.doc)?;
             let d = e.read();
             let room = usize::try_from(room).unwrap_or(usize::MAX);
-            let found = d.find_all(&s.spec, room, &job.progress)?;
+            let found = d.find_all_whole(&s.spec, room, &job.progress)?;
             let all: Vec<u32> = (0..d.col_count()).collect();
             let titles = d.titles(&all, s.header);
             for h in found.hits {

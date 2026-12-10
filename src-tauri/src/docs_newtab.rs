@@ -255,6 +255,20 @@ impl Docs {
                 ))
             }
         };
+        // Every match as its own row with nothing to bring in: the key is
+        // joined in to make the rows, and left out of the result after.
+        let mut op = op;
+        let mut spare = false;
+        if let DataOp::Join { spec, .. } = &mut op {
+            if spec.repeats == Repeats::Every
+                && spec.write == JoinWrite::Nothing
+                && spec.keep_rows != KeepRows::Unmatched
+            {
+                spec.write = JoinWrite::New;
+                spec.columns = spec.other_keys.iter().take(1).copied().collect();
+                spare = true;
+            }
+        }
         let extra = self.new_tab_extra(id, &op)?;
         let (info, mut report) = self.on_a_copy(id, title, &also, extra, |nid| {
             let report = match op {
@@ -269,7 +283,7 @@ impl Docs {
                         Some(l) => Some(self.kept_list(id, l)?),
                         None => list,
                     };
-                    self.join_on_copy(nid, other, list, spec, keep.unwrap_or_default())?
+                    self.join_on_copy(nid, other, list, spec, keep.unwrap_or_default(), spare)?
                 }
                 op => self.data_op(nid, op)?,
             };
@@ -290,7 +304,8 @@ impl Docs {
     }
 
     /// The join on the copy `id`, then only the columns kept: `keep` of this
-    /// table's (in file order), then the ones brought in.
+    /// table's (in file order), then the ones brought in (`spare`: those
+    /// only made rows, and are left out).
     fn join_on_copy(
         &self,
         id: u32,
@@ -298,6 +313,7 @@ impl Docs {
         list: Option<String>,
         mut spec: JoinSpec,
         mut keep: Vec<u32>,
+        spare: bool,
     ) -> CmdResult<OpReport> {
         if matches!(spec.write, JoinWrite::Overwrite | JoinWrite::FillBlanks) {
             return Err(CmdError::new(
@@ -316,7 +332,7 @@ impl Docs {
             return Err(Error::OutOfRange.into());
         }
         // Every row kept and nothing brought in: only the columns to choose.
-        let report = if spec.write == JoinWrite::Nothing && spec.keep_rows == KeepRows::All {
+        let mut report = if spec.write == JoinWrite::Nothing && spec.keep_rows == KeepRows::All {
             OpReport::default()
         } else {
             self.data_op(
@@ -329,6 +345,9 @@ impl Docs {
                 },
             )?
         };
+        if let Some(j) = report.join.as_mut().filter(|_| spare) {
+            j.cols = 0;
+        }
         let added = report.join.as_ref().map_or(0, |j| j.cols);
         let mine = keep.len();
         let mut order = keep;

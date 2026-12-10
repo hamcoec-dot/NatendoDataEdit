@@ -286,6 +286,8 @@ struct Acc {
     sample: Vec<f64>,
 }
 
+/// Most characters of a value the screen is given.
+const SHOWN_CHARS: usize = 200;
 /// Numbers sampled per chunk, and in all.
 const SAMPLE_CHUNK: usize = 2_048;
 const SAMPLE_ALL: usize = 200_000;
@@ -301,7 +303,7 @@ impl Acc {
         }
     }
 
-    fn add(&mut self, v: &str, rd: crate::coltype::Reader) {
+    fn add(&mut self, v: &str, rd: crate::coltype::Reader, keep: usize) {
         self.rows += 1;
         if v.trim().is_empty() {
             self.blanks += 1;
@@ -313,16 +315,16 @@ impl Acc {
             Some(e) => e.0 += 1,
             None if !full => {
                 self.shapes
-                    .insert(shape, (1, v.chars().take(200).collect()));
+                    .insert(shape, (1, v.chars().take(keep).collect()));
             }
             None => self.shapes_over = true,
         }
         let len = v.chars().count();
         if self.shortest.as_ref().is_none_or(|s| len < s.0) {
-            self.shortest = Some((len, v.chars().take(200).collect()));
+            self.shortest = Some((len, v.chars().take(keep).collect()));
         }
         if self.longest.as_ref().is_none_or(|s| len > s.0) {
-            self.longest = Some((len, v.chars().take(200).collect()));
+            self.longest = Some((len, v.chars().take(keep).collect()));
         }
         if let Some(x) = rd.number(v) {
             self.numbers += 1;
@@ -398,14 +400,26 @@ impl Document {
         spec: &ProfileSpec,
         progress: &Progress,
     ) -> Result<Profile, Error> {
-        self.column_profile_listing(spec, TOP_SHAPES, progress)
+        self.column_profile_as(spec, TOP_SHAPES, SHOWN_CHARS, progress)
     }
 
-    /// [`Document::column_profile`] listing up to `max_shapes` shapes.
+    /// [`Document::column_profile`] listing up to `max_shapes` shapes, with
+    /// the values quoted whole (not cut short for the screen).
     pub fn column_profile_listing(
         &self,
         spec: &ProfileSpec,
         max_shapes: usize,
+        progress: &Progress,
+    ) -> Result<Profile, Error> {
+        self.column_profile_as(spec, max_shapes, usize::MAX, progress)
+    }
+
+    /// `keep`: most characters of a value quoted.
+    fn column_profile_as(
+        &self,
+        spec: &ProfileSpec,
+        max_shapes: usize,
+        keep: usize,
         progress: &Progress,
     ) -> Result<Profile, Error> {
         self.ready_for_bulk()?;
@@ -425,7 +439,7 @@ impl Document {
                 for r in s..e {
                     let id = self.id_at(r).ok_or(Error::OutOfRange)?;
                     reader.read(self, id, &mut buf);
-                    a.add(reader.get(&buf, 0), rd);
+                    a.add(reader.get(&buf, 0), rd, keep);
                 }
                 progress.step(e - s)?;
                 Ok(a)
@@ -538,7 +552,7 @@ impl Document {
                         if kind == HistKind::Numbers && far(x) {
                             out += 1;
                             if ex.len() < EXAMPLES {
-                                ex.push(v.chars().take(200).collect());
+                                ex.push(v.chars().take(keep).collect());
                             }
                         }
                     }

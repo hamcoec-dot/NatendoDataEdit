@@ -238,6 +238,15 @@ fn join_takes_the_ticked_columns_of_each_file() {
         joined(&[2], &[0], "all", "every"),
         rows(&["id,score", "1,10", "1,11", "2,", "3,30"])
     );
+    // Only this file's columns, every match as its own row.
+    assert_eq!(
+        joined(&[], &[1], "all", "every"),
+        rows(&["city", "Ames", "Ames", "Bly", "Cole"])
+    );
+    assert_eq!(
+        joined(&[], &[1], "matched", "every"),
+        rows(&["city", "Ames", "Ames", "Cole"])
+    );
     // Only this file's columns, every row.
     assert_eq!(
         joined(&[], &[1], "all", "first"),
