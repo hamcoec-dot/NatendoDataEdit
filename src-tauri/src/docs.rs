@@ -2739,13 +2739,16 @@ impl Docs {
 
     /// [`Docs::recovery_open`] for a copy of the Recovery files window.
     pub fn recovery_open_managed(&self, id: u64) -> CmdResult<DocInfo> {
-        self.recovered_tab(crate::recovery::manage_open(id)?)
+        self.recovered_tab(crate::recovery::manage_open(id, &|p| {
+            self.is_private_path(p)
+        })?)
     }
 
     /// An earlier save of the Recovery files window as a new tab; `label`
     /// (when it was saved, as the UI words it) goes into the tab's name.
     pub fn earlier_open_managed(&self, id: u64, label: &str) -> CmdResult<DocInfo> {
-        let (doc, name, _) = crate::recovery::manage_open_earlier(id)?;
+        let (doc, name, _) =
+            crate::recovery::manage_open_earlier(id, &|p| self.is_private_path(p))?;
         let label: String = label
             .chars()
             .filter(|c| !c.is_control())

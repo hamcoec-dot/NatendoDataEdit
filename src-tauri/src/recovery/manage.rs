@@ -610,10 +610,25 @@ pub fn manage_folder(kind: Kind) -> CmdResult<PathBuf> {
 
 /// A listed recovery copy opened like the startup dialog does: the
 /// document, its title and the claim on the file.
-pub fn manage_open(id: u64) -> CmdResult<(Document, String, Held)> {
-    let s = store()?;
+pub fn manage_open(
+    id: u64,
+    private: &dyn Fn(&Path) -> bool,
+) -> CmdResult<(Document, String, Held)> {
+    open_in(store()?, id, private)
+}
+
+fn open_in(
+    s: &Store,
+    id: u64,
+    private: &dyn Fn(&Path) -> bool,
+) -> CmdResult<(Document, String, Held)> {
     let rec = rec_of(s, id)?;
     if rec.kind != Kind::Unsaved || rec.private || rec.damaged {
+        return Err(CmdError::new("invalid", "this copy cannot be opened"));
+    }
+    // Private mode is checked again now: it may have been turned on since the list.
+    let original = rec.meta.as_deref().and_then(read_meta).and_then(|m| m.path);
+    if original.is_some_and(|p| private(Path::new(&p))) {
         return Err(CmdError::new("invalid", "this copy cannot be opened"));
     }
     if !matches!(confined(s, &rec), Ok(true)) {
@@ -627,10 +642,28 @@ pub fn manage_open(id: u64) -> CmdResult<(Document, String, Held)> {
 
 /// A listed earlier save read as a new document: (document, file name,
 /// when it was saved).
-pub fn manage_open_earlier(id: u64) -> CmdResult<(Document, String, u64)> {
-    let s = store()?;
+pub fn manage_open_earlier(
+    id: u64,
+    private: &dyn Fn(&Path) -> bool,
+) -> CmdResult<(Document, String, u64)> {
+    open_earlier_in(store()?, id, private)
+}
+
+fn open_earlier_in(
+    s: &Store,
+    id: u64,
+    private: &dyn Fn(&Path) -> bool,
+) -> CmdResult<(Document, String, u64)> {
     let rec = rec_of(s, id)?;
     if rec.kind != Kind::Earlier || rec.private || rec.damaged {
+        return Err(CmdError::new("invalid", "this save cannot be opened"));
+    }
+    if rec
+        .data
+        .parent()
+        .and_then(version_source)
+        .is_some_and(|p| private(&p))
+    {
         return Err(CmdError::new("invalid", "this save cannot be opened"));
     }
     if !matches!(confined(s, &rec), Ok(true)) {
@@ -670,7 +703,15 @@ pub fn manage_compare(
     max_bytes: u64,
     private: &dyn Fn(&Path) -> bool,
 ) -> CmdResult<ToCompare> {
-    let s = store()?;
+    compare_in(store()?, id, max_bytes, private)
+}
+
+fn compare_in(
+    s: &Store,
+    id: u64,
+    max_bytes: u64,
+    private: &dyn Fn(&Path) -> bool,
+) -> CmdResult<ToCompare> {
     let rec = rec_of(s, id)?;
     if rec.private || rec.damaged {
         return Err(CmdError::new("invalid", "this copy cannot be compared"));
@@ -833,23 +874,19 @@ mod tests {
         l.items.iter().find(|i| i.name == name).unwrap().id
     }
 
+    /// An absolute made-up path on any platform.
+    fn abs(parts: &[&str]) -> String {
+        let mut p = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+        p.extend(parts);
+        p.to_string_lossy().into_owned()
+    }
+
     #[test]
     fn listing_gives_names_short_folders_and_ids_only() {
         let s = store_at("nde-manage-list");
-        put_copy(
-            &s,
-            "dead-1",
-            1,
-            "voters.csv",
-            Some(r"C:\Users\someone\Docs\Voters\2026\voters.csv"),
-            100,
-        );
-        put_version(
-            &s,
-            "k1",
-            r"C:\Users\someone\Docs\Voters\2026\voters.csv",
-            5_000_000,
-        );
+        let voters = abs(&["Users", "someone", "Docs", "Voters", "2026", "voters.csv"]);
+        put_copy(&s, "dead-1", 1, "voters.csv", Some(&voters), 100);
+        put_version(&s, "k1", &voters, 5_000_000);
         let l = list_in(&s, &none);
         assert_eq!(l.items.len(), 2);
         let c = l.items.iter().find(|i| i.kind == Kind::Unsaved).unwrap();
@@ -872,8 +909,8 @@ mod tests {
             .iter()
             .all(|i| l.items.iter().all(|o| o.id != i.id)));
         // Short form of a path.
-        assert_eq!(short_folder(Path::new(r"C:\a.csv")), "");
-        assert_eq!(short_folder(Path::new(r"C:\x\a.csv")), "x");
+        assert_eq!(short_folder(Path::new(&abs(&["a.csv"]))), "");
+        assert_eq!(short_folder(Path::new(&abs(&["x", "a.csv"]))), "x");
     }
 
     #[test]
@@ -1112,21 +1149,99 @@ mod tests {
 
     /// What `manage_open` refuses before it reads anything.
     fn manage_open_check(s: &Store, id: u64) -> CmdResult<()> {
-        let rec = rec_of(s, id)?;
-        if rec.kind != Kind::Unsaved || rec.private || rec.damaged {
-            return Err(CmdError::new("invalid", "this copy cannot be opened"));
+        open_in(s, id, &none).map(|_| ())
+    }
+
+    fn code<T>(r: CmdResult<T>) -> String {
+        match r {
+            Ok(_) => "ok".into(),
+            Err(e) => e.kind.to_string(),
         }
-        Ok(())
+    }
+
+    fn stamp(p: &Path) -> (Vec<u8>, SystemTime) {
+        (
+            fs::read(p).unwrap(),
+            fs::metadata(p).unwrap().modified().unwrap(),
+        )
+    }
+
+    /// A copy with an original file next to the store; returns (id, original).
+    fn compare_setup(name: &str, orig_text: &str) -> (Store, u64, PathBuf) {
+        let s = store_at(name);
+        let orig = s.recovery.parent().unwrap().join("original.csv");
+        fs::write(&orig, orig_text).unwrap();
+        put_copy(&s, "dead-1", 1, "original.csv", orig.to_str(), 100);
+        let l = list_in(&s, &none);
+        (s, l.items[0].id, orig)
+    }
+
+    #[test]
+    fn compare_reads_both_and_never_touches_the_original() {
+        let (s, id, orig) = compare_setup("nde-manage-cmp", "a,b\n1,3\n");
+        let f = fs::OpenOptions::new().write(true).open(&orig).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(5 * 86_400))
+            .unwrap();
+        drop(f);
+        let before = stamp(&orig);
+        let t = compare_in(&s, id, 1 << 20, &none).unwrap();
+        assert_eq!(t.name, "original.csv");
+        let spec = natendo_engine::tools::CompareSpec {
+            keep_first: true,
+            ..Default::default()
+        };
+        let (table, _) = t
+            .original
+            .compare(&t.copy, &spec, &natendo_engine::Progress::new())
+            .unwrap();
+        let changes = table.into_document().unwrap();
+        assert!(changes.row_count() > 0, "the changed row must show");
+        assert_eq!(stamp(&orig), before);
+    }
+
+    #[test]
+    fn compare_refuses_missing_big_private_and_damaged() {
+        let (s, id, orig) = compare_setup("nde-manage-cmp2", "a,b\n1,2\n");
+        assert_eq!(code(compare_in(&s, id, 3, &none)), "too_large");
+        assert_eq!(
+            code(compare_in(&s, id, 1 << 20, &|_: &Path| true)),
+            "invalid"
+        );
+        fs::remove_file(&orig).unwrap();
+        assert_eq!(code(compare_in(&s, id, 1 << 20, &none)), "not_found");
+        // A damaged copy.
+        let s = store_at("nde-manage-cmp3");
+        let a = s.recovery.join("dead-1-1.ndrec");
+        fs::write(&a, "a,b\n").unwrap();
+        fs::write(a.with_extension(META_EXT), "{ not json").unwrap();
+        let id = list_in(&s, &none).items[0].id;
+        assert_eq!(code(compare_in(&s, id, 1 << 20, &none)), "invalid");
+    }
+
+    #[test]
+    fn opening_rechecks_private_mode() {
+        let (s, id, orig) = compare_setup("nde-manage-openpriv", "a,b\n1,2\n");
+        let hit = |p: &Path| p == orig;
+        assert_eq!(code(open_in(&s, id, &hit)), "invalid");
+        assert!(s.recovery.join("dead-1-1.ndrec").exists(), "left in place");
+        let s = store_at("nde-manage-openpriv2");
+        let v = abs(&["Docs", "v.csv"]);
+        put_version(&s, "k1", &v, 1_000);
+        let id = list_in(&s, &none).items[0].id;
+        assert_eq!(code(open_earlier_in(&s, id, &|_: &Path| true)), "invalid");
+        assert_eq!(code(open_earlier_in(&s, id, &none)), "ok");
     }
 
     #[test]
     fn leftovers_of_private_files_are_delete_only_and_nameless() {
         let s = store_at("nde-manage-private");
-        let secret = r"C:\Secret\Folder\list.csv";
-        put_copy(&s, "dead-1", 1, "list.csv", Some(secret), 100);
-        put_version(&s, "k9", secret, 7_000_000);
-        put_copy(&s, "dead-1", 2, "plain.csv", Some(r"C:\Open\plain.csv"), 90);
-        let l = list_in(&s, &|p: &Path| p.starts_with(r"C:\Secret"));
+        let secret = abs(&["Secret", "Folder", "list.csv"]);
+        let secret_dir = PathBuf::from(abs(&["Secret"]));
+        put_copy(&s, "dead-1", 1, "list.csv", Some(&secret), 100);
+        put_version(&s, "k9", &secret, 7_000_000);
+        let plain = abs(&["Open", "plain.csv"]);
+        put_copy(&s, "dead-1", 2, "plain.csv", Some(&plain), 90);
+        let l = list_in(&s, &|p: &Path| p.starts_with(&secret_dir));
         let hidden: Vec<&ManagedItem> = l.items.iter().filter(|i| i.private).collect();
         assert_eq!(hidden.len(), 2);
         for i in &hidden {
