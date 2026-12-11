@@ -2352,6 +2352,18 @@ fn encrypted_copy(docs: DocsState<'_>, doc: u32) -> CmdResult<bool> {
     docs.encrypted_copy(doc)
 }
 
+/// The window copied tab `doc`'s cells to the clipboard.
+#[tauri::command]
+fn clip_copied(docs: DocsState<'_>, doc: u32) {
+    docs.clip_copied(doc, clip::sequence());
+}
+
+/// A paste into `doc` is starting: marked if the cells need it.
+#[tauri::command]
+fn clip_pasting(docs: DocsState<'_>, doc: u32) {
+    docs.clip_pasting(doc, clip::sequence());
+}
+
 /// Where to save a patch of tabs `a` (`None` if cancelled).
 #[tauri::command]
 async fn patch_pick_save(
@@ -6470,6 +6482,8 @@ pub fn run() {
             recipe_run_new_tab,
             copy_selection_doc,
             encrypted_copy,
+            clip_copied,
+            clip_pasting,
             sqlite_pick,
             sqlite_open,
             sqlite_save,

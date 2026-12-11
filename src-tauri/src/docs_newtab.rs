@@ -90,6 +90,43 @@ impl Docs {
         (private, encrypted)
     }
 
+    /// Data of the tabs `from` is about to go into the open tab `dst`: call
+    /// it before the change, so no recovery copy ever holds the values.
+    pub(super) fn take_secrets(&self, dst: u32, from: &[u32]) {
+        self.mark_secret(dst, self.secret_of(from));
+    }
+
+    /// [`Docs::take_secrets`] when what the source was is already known:
+    /// (private, encrypted). The marks stay when the change is undone.
+    pub(super) fn mark_secret(&self, dst: u32, (private, encrypted): (bool, bool)) {
+        if !private && !encrypted {
+            return;
+        }
+        if let Ok(e) = self.get(dst) {
+            e.private.store(true, Ordering::SeqCst);
+            e.private_origin.store(true, Ordering::SeqCst);
+            if encrypted {
+                e.encrypted_copy.store(true, Ordering::SeqCst);
+            }
+            crate::recovery::forget(dst);
+        }
+    }
+
+    /// The window put tab `src`'s cells on the clipboard (`seq`: Windows'
+    /// change count then).
+    pub fn clip_copied(&self, src: u32, seq: Option<u32>) {
+        let kept = seq.map(|s| (s, self.secret_of(&[src])));
+        *self.clip_from.lock().unwrap_or_else(|p| p.into_inner()) = kept;
+    }
+
+    /// A paste into `dst` is starting, from either window.
+    pub fn clip_pasting(&self, dst: u32, seq: Option<u32>) {
+        let kept = *self.clip_from.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((_, secret)) = kept.filter(|k| Some(k.0) == seq) {
+            self.mark_secret(dst, secret);
+        }
+    }
+
     /// [`Docs::add_derived`] when a source is not a tab: `also` says it is
     /// (private, encrypted).
     pub(super) fn add_derived_marked(

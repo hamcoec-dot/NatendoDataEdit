@@ -1382,6 +1382,7 @@ export class MockBackend implements Backend {
   async xferCols(src: number, at: number, count: number, srcKeepFirst: boolean, dst: number, to: number, dstKeepFirst: boolean, mv: boolean): Promise<XferDone> {
     this.calls.push(`xferCols:${mv ? "move" : "copy"}`);
     this.xferGuard(src, dst);
+    this.taken(dst, [src]);
     const s = this.get(src);
     const t = this.get(dst);
     if (t.info.rows < t.info.total_rows) throw err("filtered", "that file has a filter on or rows hidden: show every row there first, so you can see where the values go");
@@ -1409,6 +1410,7 @@ export class MockBackend implements Backend {
   async xferRows(src: number, at: number, count: number, srcKeepFirst: boolean, dst: number, after: number | null, dstKeepFirst: boolean, wider: Wider, mv: boolean): Promise<XferDone> {
     this.calls.push(`xferRows:${mv ? "move" : "copy"}`);
     this.xferGuard(src, dst);
+    this.taken(dst, [src]);
     const s = this.get(src);
     const t = this.get(dst);
     const sw = s.info.cols;
@@ -1445,6 +1447,7 @@ export class MockBackend implements Backend {
   async xferCells(src: number, areas: DropArea[], hidden: number[], dst: number, spec: PasteSpec, mv: boolean): Promise<XferDone> {
     this.calls.push(`xferCells:${mv ? "move" : "copy"}`);
     this.xferGuard(src, dst);
+    this.taken(dst, [src]);
     // As the engine does: a source changed since it was read keeps its cells.
     const rev = this.get(src).info.data_revision;
     const parts = await Promise.all(areas.map(async (a) => parseTsv(await this.copyCells(src, a.row, a.rows, a.col, a.cols, hidden))));
@@ -1473,6 +1476,18 @@ export class MockBackend implements Backend {
    *  stands in for another program with `__ndeClipFromOutside()`. */
   async clipboardSeq(): Promise<number | null> {
     return countClipWrites() ? clipWrites.n : null;
+  }
+  private clipFrom: { seq: number | null; doc: number } | null = null;
+  async clipCopied(doc: number): Promise<void> {
+    this.clipFrom = { seq: await this.clipboardSeq(), doc };
+  }
+  async clipPasting(doc: number): Promise<void> {
+    const c = this.clipFrom;
+    if (c && c.seq !== null && c.seq === (await this.clipboardSeq()) && this.docs.has(c.doc)) this.taken(doc, [c.doc]);
+  }
+  /** As the app's take_secrets: data from private or encrypted tabs marks the open tab it goes into. */
+  private taken(dst: number, from: number[]): void {
+    this.derived(this.get(dst).info, from);
   }
   /** The stand-in's last large copy (it only ever knows the clipboard text it wrote itself). */
   private bigClip: { seq: number | null; text: string } | null = null;
@@ -1514,6 +1529,7 @@ export class MockBackend implements Backend {
   async insertCopiedRows(dst: number, before: number, text: string, src: number | null, wider: Wider): Promise<XferDone> {
     this.calls.push("insertCopiedRows");
     this.insertGuard(dst, src);
+    if (src !== null && src !== dst && this.docs.has(src)) this.taken(dst, [src]);
     const rows = parseTsv(text);
     if (!rows.length) throw err("invalid", "the clipboard holds no rows");
     const t = this.get(dst);
@@ -1535,6 +1551,7 @@ export class MockBackend implements Backend {
   async insertCopiedCols(dst: number, at: number, text: string, titles: string[], keepFirst: boolean, src: number | null): Promise<XferDone> {
     this.calls.push("insertCopiedCols");
     this.insertGuard(dst, src);
+    if (src !== null && src !== dst && this.docs.has(src)) this.taken(dst, [src]);
     const t = this.get(dst);
     if (t.info.rows < t.info.total_rows) throw err("filtered", "this file has a filter on or rows hidden: show every row first, so you can see where the values go");
     const grid = parseTsv(text);
@@ -4716,6 +4733,7 @@ export class MockBackend implements Backend {
         return this.report(info, { rows: new Set(changes.map((x) => x[0])).size, groups: changes.length, skipped: left.length, marked: Math.min(left.length, 100_000) });
       }
       case "join": {
+        if (op.other != null && this.docs.has(op.other)) this.taken(doc, [op.other]);
         const mine = this.table(d);
         const list = op.list_id != null ? (this.joinLists.get(op.list_id) ?? null) : (op.list ?? null);
         const sim = simulateJoin(mine, list !== null ? null : this.table(this.get(op.other ?? -1)), op.spec, list);
@@ -4753,6 +4771,7 @@ export class MockBackend implements Backend {
       }
       case "append": {
         const o = this.get(op.other);
+        this.taken(doc, [op.other]);
         const s = op.spec;
         const oRows = this.rowCount(o);
         const oCols = this.colCount(o);

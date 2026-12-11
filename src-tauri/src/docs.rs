@@ -1186,6 +1186,8 @@ struct MatchKept {
     /// The other list (`None`: near-duplicates in the tab itself).
     other: Option<natendo_engine::fuzzy::MatchSide>,
     other_tab: Option<u32>,
+    /// The other list was (private, encrypted) when matched.
+    other_secret: (bool, bool),
     bring_titles: Vec<String>,
     keep_first: bool,
     /// The tab's revision when run.
@@ -2064,6 +2066,9 @@ pub struct Docs {
     /// The user's saved custom orders the fill handle may follow (set by
     /// the window when they change; never logged).
     fill_orders: Mutex<Arc<natendo_engine::fill::OrderBook>>,
+    /// The last copy made here: Windows' clipboard change count then, and
+    /// whether the tab was (private, encrypted).
+    clip_from: Mutex<Option<(u32, (bool, bool))>>,
 }
 
 /// See [`Docs::set_private_check`].
@@ -5861,6 +5866,7 @@ impl Docs {
         drop(d);
         let rep = find_matches(&this, other_side.as_ref(), spec, &job.progress)?;
         *entry.matched.lock().unwrap_or_else(|p| p.into_inner()) = Some(MatchKept {
+            other_secret: other.map_or((false, false), |o| self.secret_of(&[o])),
             other: other_side,
             other_tab: other.filter(|&o| o != id),
             bring_titles,
@@ -5893,6 +5899,10 @@ impl Docs {
                 "the table changed since the matches were found; find them again",
             ));
         }
+        self.mark_secret(id, kept.other_secret);
+        if let Some(o) = kept.other_tab {
+            self.take_secrets(id, &[o]);
+        }
         let info = self.recorded(
             id,
             Logged::LeftOut("matching people with another list".into()),
@@ -5908,9 +5918,6 @@ impl Docs {
                 })
             },
         )?;
-        if let Some(o) = kept.other_tab {
-            self.inherit_private(id, &[o], &[]);
-        }
         Ok(info)
     }
 
@@ -6256,6 +6263,8 @@ impl Docs {
             .unwrap_or_else(|p| p.into_inner())
             .take()
             .ok_or_else(|| CmdError::new("invalid", "compare with the newer file again"))?;
+        self.mark_secret(id, kept.other_secret);
+        self.take_secrets(id, &[kept.other_tab]);
         let r = self.recorded(
             id,
             Logged::LeftOut("changes taken from a newer file".into()),
@@ -6278,7 +6287,6 @@ impl Docs {
                 e
             }
         })?;
-        self.inherit_private(id, &[kept.other_tab], &[]);
         Ok(info)
     }
 
@@ -6317,6 +6325,7 @@ impl Docs {
             let d = e.read();
             StreetIndex::build(&d, cols, &job.progress)?
         };
+        self.take_secrets(id, &[other]);
         let report = std::cell::RefCell::new(natendo_engine::streets::StreetReport::default());
         let info = self.recorded(
             id,
@@ -6334,7 +6343,6 @@ impl Docs {
                 )
             },
         )?;
-        self.inherit_private(id, &[other], &[]);
         Ok((info, report.into_inner()))
     }
 
@@ -7419,7 +7427,7 @@ impl Docs {
             DataOp::MapValues { from: Some(f), .. } => read_tabs.push(f.doc),
             _ => {}
         }
-        self.inherit_private(id, &read_tabs, &[]);
+        self.take_secrets(id, &read_tabs);
         if self.is_private(id)? {
             crate::recovery::forget(id);
         }

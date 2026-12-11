@@ -82,6 +82,13 @@ describe("a result tab of an encrypted file", () => {
     }
   });
 
+  it("asks when the app cannot answer", async () => {
+    const tab = { id: 1, encryptedCopy: false };
+    expect(await offersEncryption({ encryptedCopy: () => Promise.reject(new Error("no answer")) }, tab)).toBe(true);
+    expect(app).not.toContain("encryptedCopy(nt.id).catch(() => false)");
+    expect(app).not.toMatch(/\.encryptedCopy\([^)]*\)\.catch\(\(\) => false\)/);
+  });
+
   it("is asked about by Save itself, whatever opened the tab", () => {
     expect(app).toContain("if (origin || (await offersEncryption(backend(), t))) {");
   });

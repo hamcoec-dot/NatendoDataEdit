@@ -177,6 +177,8 @@ const NOT_WRITES = [
   "launchedWithFiles",
   "sessionKeepLast",
   "clipboardSeq",
+  "clipCopied",
+  "clipPasting",
   "copyToClipboard",
   "clipboardShape",
   "clipboardText",

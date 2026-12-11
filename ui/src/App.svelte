@@ -227,6 +227,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   let privacyProblem = $state("");
   /** The tab the clipboard was last filled from (cleared when a private tab closes). */
   let copiedFrom: number | null = null;
+  /** Tab `id`'s cells are on the clipboard now (the engine remembers too, for a paste in either window). */
+  function copiedHere(id: number): void {
+    copiedFrom = id;
+    void backend().clipCopied(id).catch(() => {});
+  }
   /** The last copy of whole rows or columns, for Insert copied (null after any other copy or cut). */
   let copyRec = $state<CopyRec | null>(null);
   /** The clipboard against this app's last copy, as last asked (when a menu opened), for greying Insert copied. */
@@ -564,7 +569,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       const from = tab;
       const r = await backend().reportTab(reportName(source ?? from?.info.name ?? "Report", what, tabs.map((t) => t.info.name)), ask);
       // Asked before the tab is there to save: an encrypted source's list must offer to stay encrypted.
-      const encrypted = await backend().encryptedCopy(r.info.id).catch(() => false);
+      const encrypted = await backend().encryptedCopy(r.info.id).catch(() => true);
       const focus = document.activeElement;
       addTab(r.info, false);
       const made = tabs[tabs.length - 1];
@@ -1606,7 +1611,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function exportTabList(): Promise<{ id: number; name: string; why: string }[]> {
     return Promise.all(
       tabs.map(async (x) => {
-        const enc = await backend().encryptedOrigin(x.id).catch(() => null);
+        const enc = await backend().encryptedOrigin(x.id).catch(() => "unknown");
         const why = enc ? "from an encrypted file" : x.private.file || x.private.folder ? "private" : /^Sample record/.test(x.info.name) ? "an audit record" : "";
         return { id: x.id, name: x.info.name, why };
       }),
@@ -1724,7 +1729,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (grid?.isEditing() && !(await grid.commitEdit())) return false;
     // A tab from an encrypted file saves encrypted unless the user says
     // plainly that a readable copy is wanted.
-    const origin = await backend().encryptedOrigin(t.id).catch(() => null);
+    const origin = await backend().encryptedOrigin(t.id).catch(() => ((t.encryptedCopy = true), null)); // no answer: ask
     // A tab made from such a tab offers the same (into a new file: it has none yet).
     if (origin || (await offersEncryption(backend(), t))) {
       const a = await ask(
@@ -2637,7 +2642,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         await navigator.clipboard.writeText(toTsv(rows));
         noteOurClip();
       }
-      copiedFrom = t.id;
+      copiedHere(t.id);
       copyRec = null;
     } catch (e) {
       say(errorText(e));
@@ -2710,7 +2715,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
           clipNote = await writeClip(t, r, clip);
           gen = noteOurClip();
         }
-        copiedFrom = t.id;
+        copiedHere(t.id);
       } catch (e) {
         say(errorText(e));
         return;
@@ -2830,6 +2835,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function pasteText(text: string, big: ClipShape | null = null): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
+    await backend().clipPasting(t.id).catch(() => {});
     // Names this app copied as a line of text (split by commas or the
     // file's delimiter) paste one name per column, as a tab row does; other
     // programs' comma text ("Dayton, OH") stays in one cell.
@@ -3352,7 +3358,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** The tab a command put its result in: beside `from`, with its look (`newColumns`: not the column look,
    *  the columns are different ones), nothing to undo. `from` is not touched. */
   async function showResultTab(from: Tab, d: DocInfo, look: HandTab, header: boolean, newColumns: boolean): Promise<void> {
-    const encrypted = await backend().encryptedCopy(d.id).catch(() => false);
+    const encrypted = await backend().encryptedCopy(d.id).catch(() => true);
     addTab(d, false);
     const nt = tabs[tabs.length - 1];
     if (!nt) return;
@@ -3660,7 +3666,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       if (!(await privacyGate("The copy goes to the clipboard, where other programs can read it."))) return;
       const text = await backend().pivotText(id, spec);
       await navigator.clipboard.writeText(text);
-      copiedFrom = id;
+      copiedHere(id);
       say("Copied the pivot table; paste it into a spreadsheet or document.");
     } catch (e) {
       say(errorText(e));
@@ -4034,6 +4040,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function insertCopied(): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
+    await backend().clipPasting(t.id).catch(() => {});
     const now = await readClipNow();
     if (t.cut && t.cut.kind !== "cells") {
       // (Something else on the clipboard: the cut is dropped, as Paste drops it.)
@@ -5068,7 +5075,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
    *  encrypted data never goes into a file that is not private. */
   async function sensitive(t: Tab): Promise<boolean> {
     if (t.private.file || t.private.folder) return true;
-    return !!(await backend().encryptedOrigin(t.id).catch(() => null));
+    return !!(await backend().encryptedOrigin(t.id).catch(() => "unknown"));
   }
 
   // ---- file contracts (C9) ------------------------------------------------------------------------------
@@ -5927,7 +5934,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       const line = await backend().columnNamesLine(t.id, cols, sep);
       await navigator.clipboard.writeText(line);
       namesLine = { text: line, sep };
-      copiedFrom = t.id;
+      copiedHere(t.id);
     } catch (e) {
       say(errorText(e));
       return;
@@ -5976,7 +5983,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         clipNote = await writeClip(t, r, `${names}\r\n${body}`, titles);
         noteOurClip();
       }
-      copiedFrom = t.id;
+      copiedHere(t.id);
       copyRec = null;
     } catch (e) {
       say(errorText(e));
@@ -5998,6 +6005,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function pasteColumnNames(): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
+    await backend().clipPasting(t.id).catch(() => {});
     if (t.info.read_only) {
       say("This file is locked (read-only); unlock it to change its column names.");
       return;
@@ -6723,7 +6731,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     nt.columns.restore({ defaultWidth: look.defaultWidth, widths: pairs(look.widths), hiddenWas: [], formats: pairs(look.formats), wraps: only(look.wraps), aligns: pairs(look.aligns), clips: only(look.clips), totals: pairs(look.totals) });
     nt.header = header;
     nt.headerTouched = true;
-    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => false);
+    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => true);
     nt.baseline();
     nt.bump();
     if (blank) {
@@ -8183,7 +8191,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     nt.totalsOn = t.totalsOn;
     nt.colour = t.colour;
     nt.recordPins = [...t.recordPins];
-    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => false);
+    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => true);
     // The copy's look is where it starts: not an undo step.
     nt.baseline();
     await tick();
@@ -8391,7 +8399,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       return;
     }
     const hiddenRowsIn = await backend().hiddenBetween(t.id, first, rows).catch(() => 0);
-    const enc = await backend().encryptedOrigin(t.id).catch(() => null);
+    const enc = await backend().encryptedOrigin(t.id).catch(() => "unknown");
     sortFromCells = {
       items: got.items,
       leftOut: hiddenRowsIn * r.cols + (r.cols - cols.length) * rows,

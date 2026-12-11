@@ -17,6 +17,8 @@ pub(super) struct PatchKept {
     pub(super) revision: u64,
     /// The patch file was private, or protected with a phrase.
     pub(super) private: bool,
+    /// It was protected with a phrase (an encrypted file).
+    encrypted: bool,
 }
 
 /// A patch file written.
@@ -165,6 +167,7 @@ impl Docs {
             plan: Arc::new(Mutex::new(Some(plan))),
             revision,
             private,
+            encrypted: protected,
         });
         Ok(PatchPreview { report, private })
     }
@@ -186,11 +189,7 @@ impl Docs {
             return Err(read_only());
         }
         // Before the change, so that no recovery copy ever holds the values.
-        if kept.private {
-            entry.private.store(true, Ordering::SeqCst);
-            entry.private_origin.store(true, Ordering::SeqCst);
-            crate::recovery::forget(id);
-        }
+        self.mark_secret(id, (kept.private, kept.encrypted));
         let info = self
             .recorded(id, Logged::LeftOut("applying a patch".into()), || {
                 self.compute_apply(

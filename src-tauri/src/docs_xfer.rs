@@ -91,6 +91,7 @@ impl Docs {
                 d.revision(),
             )
         };
+        self.take_secrets(dst, &[src]);
         let mut report = XferReport::default();
         let info = self.recorded(
             dst,
@@ -105,7 +106,6 @@ impl Docs {
             },
         )?;
         drop(job);
-        self.inherit_private(dst, &[src], &[]);
         let mut done = XferDone {
             report,
             dst: info,
@@ -146,6 +146,7 @@ impl Docs {
             )
         };
         let by_title = src_keep_first && dst_keep_first;
+        self.take_secrets(dst, &[src]);
         let mut report = XferReport::default();
         let info = self.recorded(
             dst,
@@ -160,7 +161,6 @@ impl Docs {
             },
         )?;
         drop(job);
-        self.inherit_private(dst, &[src], &[]);
         let mut done = XferDone {
             report,
             dst: info,
@@ -230,6 +230,7 @@ impl Docs {
         let mut before = 0;
         let mut left_out = 0;
         let auto = (cells >= BIG_PASTE_CELLS as u64).then(|| "a big paste".to_string());
+        self.take_secrets(dst, &[src]);
         let info = self.recorded_auto(dst, Logged::LeftOut("a paste".into()), auto, || {
             self.edit(dst, |d| {
                 let plan = d.plan_paste(&spec, grid, &job.progress)?;
@@ -249,7 +250,6 @@ impl Docs {
             })
         })?;
         drop(job);
-        self.inherit_private(dst, &[src], &[]);
         report.left_out = left_out;
         report.added_rows = info.rows.saturating_sub(before);
         op.info = Some(info);
@@ -344,6 +344,9 @@ impl Docs {
         let data = natendo_engine::xfer::RowsOut::from_grid(&grid)?;
         let target = self.get(dst)?;
         let job = target.start("Inserting copied rows")?;
+        if let Some(s) = src.filter(|&s| s != dst) {
+            self.take_secrets(dst, &[s]);
+        }
         let mut report = XferReport::default();
         let info = self.recorded(dst, Logged::LeftOut("copied rows inserted".into()), || {
             self.edit(dst, |d| {
@@ -353,9 +356,6 @@ impl Docs {
             })
         })?;
         drop(job);
-        if let Some(s) = src.filter(|&s| s != dst) {
-            self.inherit_private(dst, &[s], &[]);
-        }
         Ok(XferDone {
             report,
             dst: info,
@@ -390,6 +390,9 @@ impl Docs {
         }
         let data = natendo_engine::xfer::ColsOut::from_grid(&grid, titles)?;
         let job = target.start("Inserting copied columns")?;
+        if let Some(s) = src.filter(|&s| s != dst) {
+            self.take_secrets(dst, &[s]);
+        }
         let mut report = XferReport::default();
         let info = self.recorded(
             dst,
@@ -403,9 +406,6 @@ impl Docs {
             },
         )?;
         drop(job);
-        if let Some(s) = src.filter(|&s| s != dst) {
-            self.inherit_private(dst, &[s], &[]);
-        }
         Ok(XferDone {
             report,
             dst: info,

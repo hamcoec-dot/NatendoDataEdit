@@ -277,3 +277,369 @@ fn append_into_a_new_tab() {
         vec![r.info.unwrap().id]
     });
 }
+
+#[test]
+fn join_into_a_new_tab() {
+    check("join", 2, |docs, ids, _| {
+        let op = json!({"op":"join","other":ids[1],"list":null,"spec":{"keys":[0],"other_keys":[0],"columns":[1],"keep_first":true,"other_header":true,"write":"new"}});
+        let op: DataOp = serde_json::from_value(op).unwrap();
+        let r = docs.data_op_new_tab(ids[0], "joined", op, Some(vec![0]));
+        vec![r.unwrap().info.unwrap().id]
+    });
+}
+
+#[test]
+fn remove_duplicates_into_a_new_tab() {
+    check("dups", 1, |docs, ids, _| {
+        let op = json!({"op":"remove_duplicates","spec":{"cols":[0],"keep_first":true}});
+        // Rows 1 and 2 differ in `id`, so repeat one first.
+        docs.set_cells(ids[0], vec![(2, 0, "1".into())]).unwrap();
+        let op: DataOp = serde_json::from_value(op).unwrap();
+        let r = docs.data_op_new_tab(ids[0], "once", op, None);
+        vec![r.unwrap().info.unwrap().id]
+    });
+}
+
+#[test]
+fn recipe_into_a_new_tab() {
+    check("recipe", 1, |docs, ids, _| {
+        let recipe: Recipe = serde_json::from_value(
+            json!({"version":1,"header":true,"steps":[{"op":"delete_cols","at":1,"count":1}]}),
+        )
+        .unwrap();
+        let r = docs.run_recipe_new_tab(ids[0], "r", &recipe, &[], 0.0, true);
+        vec![r.unwrap().info.unwrap().id]
+    });
+}
+
+/// Data â€º Refresh pivot table builds the pivot again from its source.
+#[test]
+fn pivot_refresh() {
+    check("pivot-refresh", 1, |docs, ids, _| {
+        let spec = pivot_spec();
+        let first = docs.pivot_table(ids[0], &spec).unwrap().id;
+        docs.close(first);
+        vec![docs.pivot_table(ids[0], &spec).unwrap().id]
+    });
+}
+
+// ---- data brought into a tab that is already open ----
+
+/// Run `act(docs, dst, src, dir)` twice, with a plain source and with one from
+/// an encrypted file, and check the marks on `dst` (also after Undo).
+/// `private`: the user made `dst` private first (a drag needs that).
+fn into(name: &str, texts: [&str; 2], private: bool, act: impl Fn(&Docs, u32, u32, &Path)) {
+    let dir = crate::testdir::path(&format!("nde-into-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths = [dir.join("dst.csv"), dir.join("src.csv")];
+    for (p, t) in paths.iter().zip(texts) {
+        std::fs::write(p, t).unwrap();
+    }
+    for secret in [false, true] {
+        let docs = Docs::default();
+        let (dst, src) = (tab(&docs, &paths[0]), tab(&docs, &paths[1]));
+        if private {
+            docs.set_private(dst, true).unwrap();
+        }
+        if secret {
+            let e = docs.get(src).unwrap();
+            *e.encrypted_from.lock().unwrap() = Some(dir.join("made-up.ndenc"));
+            e.private.store(true, Ordering::SeqCst);
+        }
+        act(&docs, dst, src, &dir);
+        for step in ["done", "undone"] {
+            assert_eq!(docs.encrypted_copy(dst).unwrap(), secret, "{name} {step}");
+            assert_eq!(
+                docs.is_private(dst).unwrap(),
+                secret || private,
+                "{name} {step}"
+            );
+            let _ = docs.undo(dst);
+        }
+        if secret {
+            assert_eq!(docs.autosave(dst).unwrap(), Autosaved::Skipped);
+        }
+    }
+}
+
+const TWO: [&str; 2] = ["id,v\r\n1,x\r\n2,y\r\n", "id,w\r\n1,p\r\n3,q\r\n"];
+
+fn run(docs: &Docs, dst: u32, op: serde_json::Value) {
+    docs.data_op(dst, serde_json::from_value(op).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn join_into_an_open_tab() {
+    into("join", TWO, false, |docs, dst, src, _| {
+        run(
+            docs,
+            dst,
+            json!({"op":"join","other":src,"list":null,"spec":{"keys":[0],"other_keys":[0],"columns":[1],"keep_first":true,"other_header":true,"write":"new"}}),
+        );
+    });
+}
+
+#[test]
+fn append_into_an_open_tab() {
+    into("append", TWO, false, |docs, dst, src, _| {
+        run(
+            docs,
+            dst,
+            json!({"op":"append","other":src,"spec":{"by_name":true,"keep_first":true,"other_header":true,"add_columns":true}}),
+        );
+    });
+}
+
+#[test]
+fn value_list_read_from_another_tab() {
+    into("map", TWO, false, |docs, dst, src, _| {
+        let op = DataOp::MapValues {
+            spec: MapValues {
+                cols: vec![0],
+                keep_first: true,
+                ..Default::default()
+            },
+            from: Some(MapFrom {
+                doc: src,
+                old: 0,
+                new: 1,
+                header: true,
+            }),
+        };
+        docs.data_op(dst, op).unwrap();
+    });
+}
+
+const LOOKUP: &str = "LOOKUP([id], \"src\", \"id\", \"w\", \"-\")";
+
+#[test]
+fn lookup_column() {
+    into("lookup", TWO, false, |docs, dst, _, _| {
+        let spec = ComputeSpec {
+            expr: LOOKUP.into(),
+            title: "w".into(),
+            keep_first: true,
+            ..Default::default()
+        };
+        docs.data_op(dst, DataOp::Compute { spec }).unwrap();
+    });
+}
+
+#[test]
+fn recipe_step_that_reads_another_tab() {
+    into("recipe-lookup", TWO, false, |docs, dst, _, _| {
+        let spec = ComputeSpec {
+            expr: LOOKUP.into(),
+            title: "w".into(),
+            keep_first: true,
+            ..Default::default()
+        };
+        let recipe: Recipe = serde_json::from_value(json!({"version":1,"header":true,"steps":[
+            {"op":"compute","spec":serde_json::to_value(&spec).unwrap()}
+        ]}))
+        .unwrap();
+        docs.run_recipe(dst, &recipe, &[], 0.0, true).unwrap();
+    });
+}
+
+#[test]
+fn changes_taken_from_a_newer_file_even_when_it_is_closed() {
+    into("updates", TWO, false, |docs, dst, src, _| {
+        use natendo_engine::updates::{Choice, UpdateChoice, UpdateSpec};
+        let spec = UpdateSpec {
+            keys: vec![0],
+            keep_first: true,
+            ..Default::default()
+        };
+        docs.updates_find(dst, src, &spec).unwrap();
+        docs.close(src);
+        let all = Choice {
+            all: true,
+            picked: vec![],
+        };
+        let choice = UpdateChoice {
+            cells_skip_hidden: false,
+            removed_skip_hidden: false,
+            cells: all.clone(),
+            added: all.clone(),
+            removed: all,
+        };
+        docs.updates_accept(dst, &choice).unwrap();
+    });
+}
+
+#[test]
+fn matched_columns_even_when_the_other_list_is_closed() {
+    let texts = [
+        "first,last\r\nWilliam,Sample\r\n",
+        "given,family,ward\r\nBill,Sample,4\r\n",
+    ];
+    into("match", texts, false, |docs, dst, src, _| {
+        use natendo_engine::fuzzy::{FieldKind, MatchField, MatchSpec};
+        let field = |c| MatchField {
+            col: c,
+            other_col: c,
+            kind: FieldKind::Name,
+            weight: 1.0,
+        };
+        let spec = MatchSpec {
+            fields: vec![field(0), field(1)],
+            min_score: 80.0,
+            ..Default::default()
+        };
+        let rep = docs.match_find(dst, Some(src), &spec, &[2]).unwrap();
+        let c = &rep.listed[0];
+        docs.close(src);
+        docs.match_accept(dst, &[(c.id, c.other_row, c.score)])
+            .unwrap();
+    });
+}
+
+#[test]
+fn street_index_columns() {
+    let texts = [
+        "addr\r\n12 Sample Ave\r\n",
+        "street,lo,hi,pct\r\nSample Avenue,1,99,0101\r\n",
+    ];
+    into("streets", texts, false, |docs, dst, src, _| {
+        use natendo_engine::streets::{IndexCols, StreetSpec};
+        let cols = IndexCols {
+            street: 0,
+            low: 1,
+            high: 2,
+            side: None,
+            area: None,
+            bring: vec![3],
+            header: true,
+        };
+        let spec = StreetSpec {
+            address: 0,
+            keep_first: true,
+            ..Default::default()
+        };
+        docs.street_lookup(dst, src, &cols, &spec).unwrap();
+    });
+}
+
+#[test]
+fn a_patch_protected_with_a_phrase() {
+    let dir = crate::testdir::path("nde-into-patch");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("a.csv"), dir.join("b.csv"));
+    std::fs::write(&a, "id,n\r\n1,a\r\n").unwrap();
+    std::fs::write(&b, "id,n\r\n1,z\r\n").unwrap();
+    for phrase in [None, Some("a long made-up phrase".to_string())] {
+        let docs = Docs::default();
+        let (old, new, dst) = (tab(&docs, &a), tab(&docs, &b), tab(&docs, &a));
+        let file = dir.join(format!("{}.ndpatch", phrase.is_some()));
+        let spec = natendo_engine::patch::PatchSpec {
+            keys: vec![0],
+            ..Default::default()
+        };
+        docs.patch_make(old, new, &spec, &file, phrase.clone(), true)
+            .unwrap();
+        docs.patch_preview(dst, &file, phrase.clone()).unwrap();
+        docs.patch_apply(dst).unwrap();
+        let secret = phrase.is_some();
+        assert_eq!(docs.encrypted_copy(dst).unwrap(), secret);
+        assert_eq!(docs.is_private(dst).unwrap(), secret);
+    }
+}
+
+#[test]
+fn columns_dragged_or_sent() {
+    into("cols", TWO, true, |docs, dst, src, _| {
+        docs.xfer_cols(src, 1, 1, true, dst, 1, true, false)
+            .unwrap();
+    });
+}
+
+#[test]
+fn rows_dragged_or_sent() {
+    into("rows", TWO, true, |docs, dst, src, _| {
+        docs.xfer_rows(
+            src,
+            1,
+            1,
+            true,
+            dst,
+            None,
+            true,
+            natendo_engine::xfer::Wider::Cut,
+            true,
+        )
+        .unwrap();
+    });
+}
+
+fn block() -> crate::drops::Area {
+    crate::drops::Area {
+        row: 1,
+        rows: 1,
+        col: 0,
+        cols: 2,
+    }
+}
+
+fn paste_at() -> natendo_engine::ops::PasteSpec {
+    serde_json::from_value(
+        json!({"row":1,"col":0,"op":"none","skip_blanks":false,"transpose":false}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn cells_dragged_or_sent() {
+    into("cells", TWO, true, |docs, dst, src, _| {
+        docs.xfer_cells(src, &[block()], &[], dst, paste_at(), false)
+            .unwrap();
+    });
+}
+
+#[test]
+fn cells_dropped_from_the_other_window() {
+    into("drop", TWO, false, |docs, dst, src, _| {
+        docs.paste_blocks(src, &[block()], &[], dst, paste_at())
+            .unwrap();
+    });
+}
+
+#[test]
+fn copied_rows_inserted() {
+    into("ins-rows", TWO, true, |docs, dst, src, _| {
+        let wider = natendo_engine::xfer::Wider::Cut;
+        docs.insert_copied_rows(dst, 1, "9\tk", Some(src), wider)
+            .unwrap();
+    });
+}
+
+#[test]
+fn copied_columns_inserted() {
+    into("ins-cols", TWO, true, |docs, dst, src, _| {
+        docs.insert_copied_cols(dst, 1, "k", vec!["t".into()], true, Some(src))
+            .unwrap();
+    });
+}
+
+#[test]
+fn pasted_from_the_clipboard_while_it_holds_the_copy() {
+    into("clip", TWO, false, |docs, dst, src, _| {
+        docs.clip_copied(src, Some(7));
+        docs.clip_pasting(dst, Some(7));
+    });
+    // Something else was copied since: nothing is marked.
+    let docs = Docs::default();
+    let (src, dst) = (
+        docs.new_document().unwrap().id,
+        docs.new_document().unwrap().id,
+    );
+    docs.mark_encrypted(src);
+    docs.clip_copied(src, Some(7));
+    docs.clip_pasting(dst, Some(8));
+    docs.clip_pasting(dst, None);
+    assert!(!docs.encrypted_copy(dst).unwrap());
+    assert!(!docs.is_private(dst).unwrap());
+}

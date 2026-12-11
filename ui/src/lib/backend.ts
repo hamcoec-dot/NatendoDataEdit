@@ -2200,6 +2200,10 @@ export interface Backend {
   insertCopiedCols(doc: number, at: number, text: string, titles: string[], keepFirst: boolean, src: number | null): Promise<XferDone>;
   /** The clipboard's change count (any program's change; null where unknown), so the window need not read it. */
   clipboardSeq(): Promise<number | null>;
+  /** Tab `doc`'s cells were just copied; a paste into `doc` is starting. The engine keeps what the copy came
+   *  from, so a private or encrypted file's cells mark the tab they are pasted into. */
+  clipCopied(doc: number): Promise<void>;
+  clipPasting(doc: number): Promise<void>;
   /** A large copy, built and put on the clipboard by the engine (a job); gives the change count after it. Blocks
    *  go side by side (`side`) or one under the other; `names`: those columns' names on top. */
   copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null): Promise<number | null>;
@@ -2933,6 +2937,12 @@ class TauriBackend implements Backend {
   }
   clipboardSeq() {
     return call<number | null>("clipboard_seq");
+  }
+  clipCopied(doc: number) {
+    return call<void>("clip_copied", { doc });
+  }
+  clipPasting(doc: number) {
+    return call<void>("clip_pasting", { doc });
   }
   copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null) {
     return call<number | null>("copy_to_clipboard", { doc, areas, side, skip, names });
