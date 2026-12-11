@@ -496,14 +496,15 @@ fn date_term(value: &str, o: &Options) -> Result<Term, String> {
         }
     } else {
         let (y, m, d) = ymd(rest).ok_or_else(bad)?;
-        let s = civil_days(y, m, d) * DAY_MS - i64::from(o.tz_min) * 60_000;
+        let s = local_midnight(y, m, d, o);
+        let e = local_midnight_next(y, m, d, o);
         match op {
             Op::None | Op::Eq => Range {
                 lo: Some(s),
-                hi: Some(s + DAY_MS),
+                hi: Some(e),
             },
             Op::Gt => Range {
-                lo: Some(s + DAY_MS),
+                lo: Some(e),
                 hi: None,
             },
             Op::Ge => Range {
@@ -516,11 +517,105 @@ fn date_term(value: &str, o: &Options) -> Result<Term, String> {
             },
             Op::Le => Range {
                 lo: None,
-                hi: Some(s + DAY_MS),
+                hi: Some(e),
             },
         }
     };
     Ok(Term::When(g))
+}
+
+/// Local midnight of a date as ms since 1970. On Windows, when the caller is
+/// in this machine's zone, the zone's own rules give each date its own
+/// offset; otherwise one fixed offset is used.
+fn local_midnight(y: i64, m: i64, d: i64, o: &Options) -> i64 {
+    let wall = civil_days(y, m, d) * DAY_MS;
+    #[cfg(windows)]
+    if let Some(ms) = win_tz::to_utc(wall, o) {
+        return ms;
+    }
+    wall - i64::from(o.tz_min) * 60_000
+}
+
+/// Local midnight of the day after a date.
+fn local_midnight_next(y: i64, m: i64, d: i64, o: &Options) -> i64 {
+    let wall = (civil_days(y, m, d) + 1) * DAY_MS;
+    #[cfg(windows)]
+    if let Some(ms) = win_tz::to_utc(wall, o) {
+        return ms;
+    }
+    wall - i64::from(o.tz_min) * 60_000
+}
+
+#[cfg(windows)]
+mod win_tz {
+    use super::{civil_days, Options, DAY_MS};
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::Time::{
+        SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime,
+    };
+
+    fn from_ms(ms: i64) -> Option<SYSTEMTIME> {
+        let days = ms.div_euclid(DAY_MS);
+        let rem = ms.rem_euclid(DAY_MS);
+        // Days since 1970 to a civil date.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        if !(1601..=30_000).contains(&y) {
+            return None;
+        }
+        Some(SYSTEMTIME {
+            wYear: y as u16,
+            wMonth: m as u16,
+            wDayOfWeek: 0,
+            wDay: d as u16,
+            wHour: (rem / 3_600_000) as u16,
+            wMinute: (rem / 60_000 % 60) as u16,
+            wSecond: (rem / 1000 % 60) as u16,
+            wMilliseconds: (rem % 1000) as u16,
+        })
+    }
+
+    fn to_ms(t: &SYSTEMTIME) -> i64 {
+        civil_days(i64::from(t.wYear), i64::from(t.wMonth), i64::from(t.wDay)) * DAY_MS
+            + i64::from(t.wHour) * 3_600_000
+            + i64::from(t.wMinute) * 60_000
+            + i64::from(t.wSecond) * 1000
+    }
+
+    /// This machine's offset from UTC at an instant, in minutes.
+    #[allow(unsafe_code)]
+    pub fn offset_at(utc_ms: i64) -> Option<i32> {
+        let u = from_ms(utc_ms)?;
+        let mut l = u;
+        // SAFETY: both pointers refer to live SYSTEMTIME values; null zone = current.
+        if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &u, &mut l) } == 0 {
+            return None;
+        }
+        i32::try_from((to_ms(&l) - to_ms(&u)) / 60_000).ok()
+    }
+
+    /// The UTC instant of a local wall time, only when the caller's offset is
+    /// this machine's offset right now.
+    #[allow(unsafe_code)]
+    pub fn to_utc(wall_ms: i64, o: &Options) -> Option<i64> {
+        if offset_at(o.now_ms)? != o.tz_min {
+            return None;
+        }
+        let l = from_ms(wall_ms)?;
+        let mut u = l;
+        // SAFETY: as above.
+        if unsafe { TzSpecificLocalTimeToSystemTime(std::ptr::null(), &l, &mut u) } == 0 {
+            return None;
+        }
+        Some(to_ms(&u))
+    }
 }
 
 fn size_term(value: &str) -> Result<Term, String> {

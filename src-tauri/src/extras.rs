@@ -1450,7 +1450,6 @@ mod tests {
     }
 
     /// Made-up files on the list without any of them existing.
-    #[cfg(windows)]
     fn listed(dir: &Path, entries: &[(String, Option<u64>)]) -> Recent {
         let saved: Vec<Saved> = entries
             .iter()
@@ -1466,7 +1465,13 @@ mod tests {
         r
     }
 
-    #[cfg(windows)]
+    /// An absolute made-up path on any platform.
+    fn abs(parts: &[&str]) -> String {
+        let mut p = std::path::PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+        p.extend(parts);
+        p.to_string_lossy().into_owned()
+    }
+
     fn find(r: &Recent, text: &str, ext: &str, when: &str, now: u64) -> RecentList {
         let q = RecentQuery {
             text: text.into(),
@@ -1480,16 +1485,15 @@ mod tests {
         r.search(&q, &[], now, |p, _| vec![None; p.len()])
     }
 
-    #[cfg(windows)]
     #[test]
     fn recent_power_search_operators_fields_and_hints() {
         let dir = crate::testdir::path("natendo-recent-power");
         let now = 100 * DAY_MS;
         let made: Vec<(String, Option<u64>)> = vec![
-            (r"C:\Made\Alpha\Turnout 2026.csv".into(), Some(now)),
-            (r"C:\Made\Beta\roster.tsv".into(), Some(now - 3 * DAY_MS)),
-            (r"C:\Made\Gamma\Étude.csv".into(), None),
-            (r"C:\Made\Gamma\secret.ndenc".into(), None),
+            (abs(&["Made", "Alpha", "Turnout 2026.csv"]), Some(now)),
+            (abs(&["Made", "Beta", "roster.tsv"]), Some(now - 3 * DAY_MS)),
+            (abs(&["Made", "Gamma", "Étude.csv"]), None),
+            (abs(&["Made", "Gamma", "secret.ndenc"]), None),
         ];
         let r = listed(&dir, &made);
         let n = |t: &str| find(&r, t, "", "", now).matched;

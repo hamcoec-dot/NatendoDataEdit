@@ -472,3 +472,33 @@ fn random_strings_never_panic() {
         }
     }
 }
+
+/// A summer date searched from a winter "now" uses the summer offset of this
+/// machine's zone, for both day edges.
+#[cfg(windows)]
+#[test]
+fn dates_use_the_offset_of_their_own_day() {
+    let winter = civil_days(2026, 12, 11) * DAY_MS + 15 * 3_600_000;
+    let tz_min = win_tz::offset_at(winter).unwrap();
+    let o = Options {
+        now_ms: winter,
+        tz_min,
+        size_ok: true,
+    };
+    let edge = |d: i64| {
+        let wall = civil_days(2026, 7, d) * DAY_MS;
+        let noon = wall + 12 * 3_600_000;
+        // Offset in force around that midnight (zones change at night or not at all).
+        let off = win_tz::offset_at(noon - 12 * 3_600_000 - 3_600_000).unwrap();
+        wall - i64::from(off) * 60_000
+    };
+    let q = Query::parse("opened:2026-07-04", &o);
+    let row = |when| Row {
+        when: Some(when),
+        ..Default::default()
+    };
+    assert!(q.matches(&row(edge(4))));
+    assert!(q.matches(&row(edge(5) - 1)));
+    assert!(!q.matches(&row(edge(4) - 1)));
+    assert!(!q.matches(&row(edge(5))));
+}
