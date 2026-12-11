@@ -230,6 +230,18 @@ impl Recent {
         s.file || s.folder
     }
 
+    /// Whether any of these files, already resolved by [`place`], is in private file mode now. Reads no files.
+    pub(crate) fn private_any(&self, places: &std::collections::BTreeSet<PathBuf>) -> bool {
+        let list = self.private.lock().unwrap_or_else(|p| p.into_inner());
+        // Paths order by their parts, so what is in a folder comes right after it.
+        list.iter().map(|p| local_share(p)).any(|p| {
+            places
+                .range(p.clone()..)
+                .next()
+                .is_some_and(|k| k.starts_with(&p))
+        })
+    }
+
     /// Put a file or folder in private file mode, or take it out. Paths are
     /// kept resolved (links, junctions, mapped network drives) and a
     /// computer's own administrative share (`\\localhost\C$\...`) as its

@@ -119,11 +119,13 @@ fn is_database(path: &std::path::Path) -> bool {
 
 /// The tables of the database at `path`, which becomes the picked one.
 fn pick_database(
+    recent: &Recent,
     path: &std::path::Path,
 ) -> CmdResult<(String, Vec<natendo_engine::sqlite::DbTable>)> {
     let list = natendo_engine::sqlite::tables(path)?;
     *SQLITE_PICKED.lock().unwrap_or_else(|p| p.into_inner()) = Some(path.to_path_buf());
-    clip_keep(&CLIP_DATABASES, &[path.to_path_buf()]);
+    clip_keeping(&CLIP_DATABASES);
+    clip_keep(recent, &CLIP_DATABASES, &[path.to_path_buf()]);
     Ok((path.display().to_string(), list))
 }
 
@@ -180,7 +182,7 @@ fn open_any(
             doc: None,
             import: None,
             zip: None,
-            sqlite: Some(pick_database(path)?),
+            sqlite: Some(pick_database(recent, path)?),
         }
     } else if zips::is_zip_path(path) {
         // A zip of tables: one opens at once; several are listed to pick.
@@ -1814,9 +1816,11 @@ async fn pick_search_folder(
 /// Search the table files in a folder (see `natendo_engine::folder`).
 #[tauri::command]
 async fn search_folder(
+    recent: RecentState<'_>,
     dir: String,
     spec: natendo_engine::folder::FolderSearch,
 ) -> CmdResult<natendo_engine::folder::FolderReport> {
+    let recent = recent.inner().clone();
     blocking(move || {
         let dir = PathBuf::from(dir);
         if !dir.is_dir() {
@@ -1835,7 +1839,10 @@ async fn search_folder(
         let r = r?;
         let mut found: Vec<PathBuf> = r.hits.iter().map(|h| h.path.clone()).collect();
         found.dedup();
-        clip_keep(&CLIP_FOUND, &found);
+        // Read off this path, so the results are not held back; marked until done.
+        clip_keeping(&CLIP_FOUND);
+        let list = found.clone();
+        std::thread::spawn(move || clip_keep(&recent, &CLIP_FOUND, &list));
         *FOLDER_FOUND.lock().unwrap_or_else(|p| p.into_inner()) = found;
         Ok(r)
     })
@@ -2038,7 +2045,9 @@ static SQLITE_PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
 #[tauri::command]
 async fn sqlite_pick(
     window: WebviewWindow,
+    recent: RecentState<'_>,
 ) -> CmdResult<Option<(String, Vec<natendo_engine::sqlite::DbTable>)>> {
+    let recent = recent.inner().clone();
     blocking(move || {
         let Some(path) = rfd::FileDialog::new()
             .set_title("Open a table from a database")
@@ -2048,7 +2057,7 @@ async fn sqlite_pick(
         else {
             return Ok(None);
         };
-        pick_database(&path).map(Some)
+        pick_database(&recent, &path).map(Some)
     })
     .await
 }
@@ -2366,22 +2375,83 @@ fn clip_copied(docs: DocsState<'_>, doc: u32) {
     docs.clip_copied(doc, clip::sequence());
 }
 
-/// Every file a folder search listed, every patch and every database picked since the app started. All of them are
-/// looked at, not only the latest, so a newer search or pick (in another window) never unmarks an older list's copy.
-type ClipKept = Mutex<std::collections::BTreeSet<PathBuf>>;
-static CLIP_FOUND: ClipKept = Mutex::new(std::collections::BTreeSet::new());
-static CLIP_PATCHES: ClipKept = Mutex::new(std::collections::BTreeSet::new());
-static CLIP_DATABASES: ClipKept = Mutex::new(std::collections::BTreeSet::new());
+/// What is known of all the files a folder search listed, all the patches or all the databases picked since the
+/// app started. Marks only add up, so a newer search or pick (in another window) never unmarks an older list's copy.
+/// Each file is read when it is kept, never at copy time.
+struct Kept {
+    /// (private, encrypted) when the files were kept; `None`: none yet.
+    marks: Option<(bool, bool)>,
+    /// Where the files are, while not marked private: private file mode may be switched on later.
+    places: std::collections::BTreeSet<PathBuf>,
+    /// Lists still being read: a copy meanwhile counts as marked.
+    reading: usize,
+}
+type ClipKept = Mutex<Kept>;
+const NOTHING_KEPT: Kept = Kept {
+    marks: None,
+    places: std::collections::BTreeSet::new(),
+    reading: 0,
+};
+static CLIP_FOUND: ClipKept = Mutex::new(NOTHING_KEPT);
+static CLIP_PATCHES: ClipKept = Mutex::new(NOTHING_KEPT);
+static CLIP_DATABASES: ClipKept = Mutex::new(NOTHING_KEPT);
 
-fn clip_keep(kept: &ClipKept, paths: &[PathBuf]) {
-    let mut kept = kept.lock().unwrap_or_else(|p| p.into_inner());
-    kept.extend(paths.iter().cloned());
+/// Announce a list before its files are read; [`clip_keep`] must follow.
+fn clip_keeping(kept: &ClipKept) {
+    kept.lock().unwrap_or_else(|p| p.into_inner()).reading += 1;
 }
 
-/// The files behind a copy from something the window names only by kind: folder-search results, a patch, a
-/// database. `true`: nothing is kept for one asked for, so the copy counts as marked.
-fn clip_kept_files(folder_search: bool, patch: bool, database: bool) -> (Vec<PathBuf>, bool) {
-    let (mut files, mut unknown) = (Vec::new(), false);
+fn clip_keep(recent: &Recent, kept: &ClipKept, paths: &[PathBuf]) {
+    let (mut p, mut e) = kept
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .marks
+        .unwrap_or_default();
+    let mut places = std::collections::BTreeSet::new();
+    for path in paths {
+        // Fully marked already: no other file can change that.
+        if p && e {
+            break;
+        }
+        let mut head = [0u8; 8];
+        let read =
+            std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head));
+        match (read, extras::place(path)) {
+            (Ok(n), Some(place)) => {
+                if natendo_engine::crypt::is_encrypted(&head[..n]) {
+                    (p, e) = (true, true);
+                } else {
+                    places.insert(place);
+                }
+            }
+            // One that cannot be read counts as marked.
+            _ => (p, e) = (true, true),
+        }
+    }
+    p |= recent.private_any(&places);
+    let mut kept = kept.lock().unwrap_or_else(|p| p.into_inner());
+    kept.reading = kept.reading.saturating_sub(1);
+    if paths.is_empty() {
+        return;
+    }
+    let (kp, ke) = kept.marks.unwrap_or_default();
+    kept.marks = Some((p || kp, e || ke));
+    if p || kp {
+        kept.places.clear();
+    } else {
+        kept.places.append(&mut places);
+    }
+}
+
+/// The marks of a copy from something the window names only by kind: folder-search results, a patch, a database.
+/// Nothing kept (or still being read) for one asked for counts as marked. Reads no files.
+fn clip_kept_marks(
+    recent: &Recent,
+    folder_search: bool,
+    patch: bool,
+    database: bool,
+) -> (bool, bool) {
+    let (mut p, mut e) = (false, false);
     for (asked, kept) in [
         (folder_search, &CLIP_FOUND),
         (patch, &CLIP_PATCHES),
@@ -2389,19 +2459,25 @@ fn clip_kept_files(folder_search: bool, patch: bool, database: bool) -> (Vec<Pat
     ] {
         if asked {
             let kept = kept.lock().unwrap_or_else(|p| p.into_inner());
-            unknown |= kept.is_empty();
-            files.extend(kept.iter().cloned());
+            let (kp, ke) = match kept.marks {
+                Some((kp, ke)) if kept.reading == 0 => (kp || recent.private_any(&kept.places), ke),
+                _ => (true, true),
+            };
+            p |= kp;
+            e |= ke;
         }
     }
-    (files, unknown)
+    (p, e)
 }
 
 /// The window copied from a list or preview of files that are not open. It never names a file: only what kind
-/// of list, and the backend looks at the files it kept for it.
+/// of list, and the backend knows the marks of the files it kept for it.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn clip_copied_files(
     docs: DocsState<'_>,
     imports: ImportsState<'_>,
+    recent: RecentState<'_>,
     previews: Vec<u32>,
     combine: Option<u64>,
     folder_search: bool,
@@ -2410,13 +2486,14 @@ async fn clip_copied_files(
 ) -> CmdResult<()> {
     let seq = clip::sequence();
     let (docs, imports) = (docs.inner().clone(), imports.inner().clone());
+    let recent = recent.inner().clone();
     blocking(move || {
-        let (files, unknown) = clip_kept_files(folder_search, patch, database);
-        let also = previews.iter().fold((unknown, unknown), |(p, e), &id| {
+        let kept = clip_kept_marks(&recent, folder_search, patch, database);
+        let also = previews.iter().fold(kept, |(p, e), &id| {
             let s = imports.clip_secret(id, &docs);
             (p || s.0, e || s.1)
         });
-        docs.clip_copied_files(&files, combine, also, seq);
+        docs.clip_copied_files(&[], combine, also, seq);
         Ok(())
     })
     .await
@@ -2454,7 +2531,8 @@ async fn patch_pick_save(
 
 /// A patch file to apply, and whether it needs a phrase.
 #[tauri::command]
-async fn patch_pick(window: WebviewWindow) -> CmdResult<Option<String>> {
+async fn patch_pick(window: WebviewWindow, recent: RecentState<'_>) -> CmdResult<Option<String>> {
+    let recent = recent.inner().clone();
     blocking(move || {
         let picked = rfd::FileDialog::new()
             .set_title("Apply a patch")
@@ -2462,7 +2540,8 @@ async fn patch_pick(window: WebviewWindow) -> CmdResult<Option<String>> {
             .set_parent(&window)
             .pick_file();
         if let Some(path) = &picked {
-            clip_keep(&CLIP_PATCHES, std::slice::from_ref(path));
+            clip_keeping(&CLIP_PATCHES);
+            clip_keep(&recent, &CLIP_PATCHES, std::slice::from_ref(path));
         }
         Ok(picked.map(|p| p.display().to_string()))
     })
@@ -6973,11 +7052,16 @@ mod clip_kept_tests {
         p
     }
 
-    fn mark(folder_search: bool, patch: bool, database: bool) -> (bool, bool) {
+    fn mark(recent: &Recent, folder_search: bool, patch: bool, database: bool) -> (bool, bool) {
         let docs = Docs::default();
-        let (files, unknown) = clip_kept_files(folder_search, patch, database);
-        docs.clip_copied_files(&files, None, (unknown, unknown), Some(1));
+        let kept = clip_kept_marks(recent, folder_search, patch, database);
+        docs.clip_copied_files(&[], None, kept, Some(1));
         docs.clip_mark(Some(1))
+    }
+
+    fn keep(recent: &Recent, kept: &ClipKept, paths: &[PathBuf]) {
+        clip_keeping(kept);
+        clip_keep(recent, kept, paths);
     }
 
     fn plain(name: &str) -> PathBuf {
@@ -6989,19 +7073,55 @@ mod clip_kept_tests {
     // One test per kind: each is the only one to touch its kept files. The last step of each is a newer plain
     // search or pick (another window's), which must not unmark the older list.
     fn newer_never_unmarks(kept: &ClipKept, ask: (bool, bool, bool), name: &str) {
-        let mark = || mark(ask.0, ask.1, ask.2);
+        let recent = Recent::default();
+        let mark = || mark(&recent, ask.0, ask.1, ask.2);
         assert_eq!(mark(), (true, true), "nothing kept");
-        clip_keep(kept, &[plain(&format!("{name}-a"))]);
+        let first = plain(&format!("{name}-a"));
+        keep(&recent, kept, std::slice::from_ref(&first));
         assert_eq!(mark(), (false, false));
-        clip_keep(kept, &[sealed(&format!("{name}-b"))]);
+        clip_keeping(kept);
+        assert_eq!(mark(), (true, true), "while a newer list is read");
+        clip_keep(&recent, kept, &[]);
+        // Private file mode switched on after keeping, for the file or a folder above it.
+        for target in [first.as_path(), first.parent().unwrap()] {
+            recent.set_private(target, true).unwrap();
+            assert_eq!(mark(), (true, false), "private switched on later");
+            recent.set_private(target, false).unwrap();
+            assert_eq!(mark(), (false, false));
+        }
+        keep(&recent, kept, &[sealed(&format!("{name}-b"))]);
         assert_eq!(mark(), (true, true));
-        clip_keep(kept, &[plain(&format!("{name}-c"))]);
+        keep(&recent, kept, &[plain(&format!("{name}-c"))]);
         assert_eq!(mark(), (true, true), "after a newer plain one");
     }
 
     #[test]
     fn a_folder_search_copy_looks_at_the_files_found() {
         newer_never_unmarks(&CLIP_FOUND, (true, false, false), "found");
+    }
+
+    #[test]
+    fn a_copy_after_a_large_search_is_decided_quickly() {
+        let recent = Recent::default();
+        let other = plain("large-private");
+        recent.set_private(&other, true).unwrap();
+        // A list of its own: 20,000 places, none private.
+        let kept: ClipKept = Mutex::new(NOTHING_KEPT);
+        let places = (0..20_000)
+            .map(|i| crate::testdir::path(&format!("clipkept-made-up-{i}.csv")))
+            .collect::<std::collections::BTreeSet<_>>();
+        kept.lock().unwrap().places = places;
+        let started = std::time::Instant::now();
+        assert!(!recent.private_any(&kept.lock().unwrap().places));
+        assert!(started.elapsed() < std::time::Duration::from_millis(50));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_when_kept_is_marked() {
+        let kept: ClipKept = Mutex::new(NOTHING_KEPT);
+        let gone = crate::testdir::path("clipkept-not-there.csv");
+        keep(&Recent::default(), &kept, &[gone]);
+        assert_eq!(kept.lock().unwrap().marks, Some((true, true)));
     }
 
     #[test]
