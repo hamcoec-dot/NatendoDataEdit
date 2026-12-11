@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { copiedFrom, nativeCopy, onScreen, showing } from "./clipmark";
+import { clipPasting, copiedFrom, nativeCopy,onScreen, showing } from "./clipmark";
 
 const sources = Object.entries(import.meta.glob("../**/*.{svelte,ts}", { query: "?raw", import: "default", eager: true }) as Record<string, string>).filter(
   ([f]) => !/(\.test\.ts|\/clipmark\.ts|\/mock\.ts|^\.\/clipmark\.ts|^\.\/mock\.ts)$/.test(f),
@@ -31,6 +31,16 @@ describe("clipboard writes", () => {
     expect(named.filter(Boolean)).toEqual([]);
   });
 
+  it("never name a file: the engine looks only at files it kept itself", () => {
+    const FILE = /\{\s*file\s*[:}]|"file" in|clipCopiedFiles\([^)]*(files|string)/;
+    const own = Object.values(import.meta.glob("./clipmark.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>)[0] ?? "";
+    expect(own).toContain("export type Source");
+    expect(own).not.toMatch(FILE);
+    expect(own.split("\n").find((l) => l.startsWith("export type Source"))).not.toContain("string");
+    const named = sources.flatMap(([f, text]) => text.split("\n").flatMap((line) => (/showing\(|copiedFrom\(|nativeCopy\(|writeClipboard|clipCopiedFiles/.test(line) && FILE.test(line) ? [`${f}: ${line.trim()}`] : [])));
+    expect(named).toEqual([]);
+  });
+
   it("include what dialogs and lists show of other tabs and files", () => {
     const shows: Record<string, string> = {
       FindPanel: "results",
@@ -42,10 +52,11 @@ describe("clipboard writes", () => {
       ValueEditor: "other",
       ChecksDialog: "others",
       ImportDialog: "preview: start.id",
-      FolderSearchDialog: "report?.hits",
-      PatchDialog: "file: path",
+      FolderSearchDialog: "folderSearch: true",
+      PatchDialog: "patch: true",
       CombineMapper: "combine: session.token",
-      SqliteDialog: "file: path",
+      SqliteDialog: "database: true",
+      SetsDialog: "lists.map",
     };
     for (const [name, what] of Object.entries(shows)) {
       const text = sources.find(([f]) => f.endsWith(`/${name}.svelte`))?.[1] ?? "";
@@ -84,10 +95,28 @@ describe("a copy by the browser itself", () => {
 
   it("tells of files that are not open", () => {
     const files = vi.spyOn(backend(), "clipCopiedFiles").mockResolvedValue();
-    const stop = showing(() => [{ file: "C:/made-up/a.csv" }, { preview: 3 }]);
+    const stop = showing(() => [{ folderSearch: true }, { preview: 3 }]);
     copiedFrom(...onScreen());
     stop();
-    expect(files).toHaveBeenCalledWith(["C:/made-up/a.csv"], [3], null);
+    expect(files).toHaveBeenCalledWith([3], null, { folderSearch: true, patch: false, database: false });
+    copiedFrom({ patch: true }, { database: true });
+    expect(files).toHaveBeenLastCalledWith([], null, { folderSearch: false, patch: true, database: true });
     expect(onScreen()).toEqual([]);
+  });
+
+  it("is waited for by a paste, which asks again once it is told", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const asked: number[] = [];
+    vi.spyOn(backend(), "clipboardSeq").mockImplementation(async () => (Date.now() < 900 ? 7 : 8));
+    vi.spyOn(backend(), "clipCopied").mockResolvedValue();
+    vi.spyOn(backend(), "clipPasting").mockImplementation(async () => void asked.push(Date.now()));
+    void nativeCopy([{ id: 1 }]);
+    void clipPasting(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(asked).toEqual([0, 1000]);
+    // Nothing pending: asked once, at once.
+    void clipPasting(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(asked).toEqual([0, 1000, 5000]);
   });
 });

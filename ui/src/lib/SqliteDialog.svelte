@@ -71,7 +71,7 @@
   const ok = $derived(mode === "save" ? !!table.trim() && !/^sqlite_/i.test(table.trim()) : !!picked);
 
   // A copy made here also comes from what is listed.
-  $effect(() => showing(() => (path ? [{ file: path }] : [])));
+  $effect(() => showing(() => (path ? [{ database: true }] : [])));
 </script>
 
 <FormShell title={mode === "save" ? "Save as a table in a database" : "Open a table from a database"} {onClose}>

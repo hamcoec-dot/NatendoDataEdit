@@ -103,7 +103,7 @@
   }
 
   // A copy made here also comes from what is listed.
-  $effect(() => showing(() => [...(save ? [{ id: save.a }, { id: save.b }] : []), ...(apply ? [{ id: apply.doc }] : []), ...(path ? [{ file: path }] : [])]));
+  $effect(() => showing(() => [...(save ? [{ id: save.a }, { id: save.b }] : []), ...(apply ? [{ id: apply.doc }] : []), ...(path ? [{ patch: true as const }] : [])]));
 </script>
 
 <FormShell title={save ? "Save changes as a patch" : "Apply a patch"} wide={!!apply} onClose={() => { if (busy) onCancelRun(); onClose(); }}>

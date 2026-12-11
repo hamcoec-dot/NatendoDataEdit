@@ -4,6 +4,7 @@
   import { tick as drawn, untrack } from "svelte";
   import AllNone from "./AllNone.svelte";
   import FormShell from "./FormShell.svelte";
+  import { showing } from "./clipmark";
   import { countsText, listsIn, MAX_LISTS, MAX_SET_KEYS, sliceName, type SetsRun, type SetsSpec } from "./sets";
 
   export interface SetsTab {
@@ -70,6 +71,8 @@
       void titlesOf(tab, header).then((t) => (read[key] = t));
     }
   });
+  // A copy made here also comes from the tabs picked, before and after Compare.
+  $effect(() => showing(() => lists.map((l) => ({ id: l.tab }))));
   const letter = (i: number) => String.fromCharCode(65 + i);
   const spec = $derived<SetsSpec>({
     lists: lists.map((l) => ({ cols: [...l.cols].sort((a, b) => a - b), header: l.header })),

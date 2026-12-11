@@ -91,11 +91,13 @@ describe("a result tab of an encrypted file", () => {
 
   it("marks the tab for a paste into any text box, before the grid paste's early return", () => {
     const body = app.slice(app.indexOf("function onPaste("));
-    const mark = body.indexOf("if (tab && inTextField(e.target)) void backend().clipPasting(tab.id)");
+    const mark = body.indexOf("if (tab && inTextField(e.target)) void clipPasting(tab.id)");
+    // Every paste goes through clipmark, which waits for a copy still being told.
+    expect(app).not.toContain("backend().clipPasting");
     expect(mark).toBeGreaterThan(0);
     expect(mark).toBeLessThan(body.indexOf("if (dialog "));
     // Paste special reads the clipboard itself.
-    expect(app).toMatch(/kind === "paste_special"\) \{[^{}]*?await backend\(\)\.clipPasting\(tab\.id\)/);
+    expect(app).toMatch(/kind === "paste_special"\) \{[^{}]*?await clipPasting\(tab\.id\)/);
   });
 
   it("is asked about by Save itself, whatever opened the tab", () => {

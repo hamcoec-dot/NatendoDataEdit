@@ -16,7 +16,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { offersEncryption } from "./lib/encryptedCopy";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
-  import { copiedFrom, engineCopy, filledFrom, nativeCopy, onScreen, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
+  import { clipPasting, copiedFrom, engineCopy,filledFrom, nativeCopy, onScreen, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
   import { SECOND_WINDOW } from "./lib/windowRole";
   import { invisibleNote, xrayNote } from "./lib/invisible";
   import { GUARD_LABEL, guardNote } from "./lib/csvguard";
@@ -2831,7 +2831,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function pasteText(text: string, big: ClipShape | null = null): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
-    await backend().clipPasting(t.id).catch(() => {});
+    await clipPasting(t.id);
     // Names this app copied as a line of text (split by commas or the
     // file's delimiter) paste one name per column, as a tab row does; other
     // programs' comma text ("Dayton, OH") stays in one cell.
@@ -3692,7 +3692,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     let clip = "";
     if (kind === "paste_special") {
       // Its box is filled from the clipboard with no paste event.
-      if (tab) await backend().clipPasting(tab.id).catch(() => {});
+      if (tab) await clipPasting(tab.id);
       try {
         clip = await navigator.clipboard.readText();
       } catch {
@@ -4037,7 +4037,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function insertCopied(): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
-    await backend().clipPasting(t.id).catch(() => {});
+    await clipPasting(t.id);
     const now = await readClipNow();
     if (t.cut && t.cut.kind !== "cells") {
       // (Something else on the clipboard: the cut is dropped, as Paste drops it.)
@@ -6002,7 +6002,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function pasteColumnNames(): Promise<void> {
     const t = tab;
     if (!t || !ready()) return;
-    await backend().clipPasting(t.id).catch(() => {});
+    await clipPasting(t.id);
     if (t.info.read_only) {
       say("This file is locked (read-only); unlock it to change its column names.");
       return;
@@ -9628,7 +9628,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   function onPaste(e: ClipboardEvent): void {
     // Pasted into a text box (cell editor, formula bar, form, dialog): it may be committed into this tab, so the
     // copy's marks go on now, before any value is written. (If in doubt, mark.)
-    if (tab && inTextField(e.target)) void backend().clipPasting(tab.id).catch(() => {});
+    if (tab && inTextField(e.target)) void clipPasting(tab.id);
     if (dialog || opDialog || formRow !== null || symbols || saveAsReq || exportOpen || importing || joinKind || inTextField(e.target) || !tab) return;
     const text = e.clipboardData?.getData("text/plain");
     if (text === undefined) return;

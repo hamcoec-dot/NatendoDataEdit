@@ -99,7 +99,7 @@
   const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
 
   // A copy made here also comes from what is listed.
-  $effect(() => showing(() => [...new Set(report?.hits.map((h) => h.path))].map((file) => ({ file }))));
+  $effect(() => showing(() => (report?.hits.length ? [{ folderSearch: true }] : [])));
 </script>
 
 <FormShell title="Search a folder of files" wide {onClose} onEnter={() => void run()}>

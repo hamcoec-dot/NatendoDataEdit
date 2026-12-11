@@ -2204,8 +2204,9 @@ export interface Backend {
    *  from, so a private or encrypted file's cells mark the tab they are pasted into. */
   clipCopied(doc: number): Promise<void>;
   clipPasting(doc: number): Promise<void>;
-  /** Copied from a list or preview of files that are not open (`previews`: import screens). */
-  clipCopiedFiles(files: string[], previews: number[], combine: number | null): Promise<void>;
+  /** Copied from a list or preview of files that are not open (`previews`: import screens). No file is named:
+   *  `kept` says which of the files the engine itself kept were listed. */
+  clipCopiedFiles(previews: number[], combine: number | null, kept: { folderSearch: boolean; patch: boolean; database: boolean }): Promise<void>;
   /** A large copy, built and put on the clipboard by the engine (a job); gives the change count after it. Blocks
    *  go side by side (`side`) or one under the other; `names`: those columns' names on top. */
   copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null): Promise<number | null>;
@@ -2943,8 +2944,8 @@ class TauriBackend implements Backend {
   clipCopied(doc: number) {
     return call<void>("clip_copied", { doc });
   }
-  clipCopiedFiles(files: string[], previews: number[], combine: number | null) {
-    return call<void>("clip_copied_files", { files, previews, combine });
+  clipCopiedFiles(previews: number[], combine: number | null, kept: { folderSearch: boolean; patch: boolean; database: boolean }) {
+    return call<void>("clip_copied_files", { previews, combine, ...kept });
   }
   clipPasting(doc: number) {
     return call<void>("clip_pasting", { doc });
