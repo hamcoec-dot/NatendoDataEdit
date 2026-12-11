@@ -6,6 +6,32 @@
 //! saved.
 
 use super::*;
+use natendo_engine::document::duplicate::RowScope;
+
+/// A tab and ranges of its shown rows.
+type CopySource = (Arc<Entry>, Vec<std::ops::Range<u64>>);
+
+/// A copy of shown or hidden cells: its tab name ("" for none),
+/// whether it takes the hidden rows rather than the shown ones, and its
+/// columns.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CellsPart {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub hidden_rows: bool,
+    pub cols: Vec<u32>,
+}
+
+impl CellsPart {
+    fn scope(&self) -> RowScope {
+        if self.hidden_rows {
+            RowScope::Hidden
+        } else {
+            RowScope::Shown
+        }
+    }
+}
 
 /// Memory left free after the copy, so the rest of the app keeps working.
 const KEEP_FREE: u64 = 256 << 20;
@@ -122,6 +148,83 @@ impl Docs {
         cols: &[u32],
         header: bool,
     ) -> CmdResult<DocInfo> {
+        let part = CellsPart {
+            title: String::new(),
+            hidden_rows: false,
+            cols: cols.to_vec(),
+        };
+        self.copy_part(id, rows, &part, header)
+    }
+
+    /// [`Docs::copy_selection`] of shown or hidden rows, named as `part`
+    /// says. A Cancel, an error or closing `id` leaves no new tab.
+    pub fn copy_part(
+        &self,
+        id: u32,
+        rows: &[(u64, u64)],
+        part: &CellsPart,
+        header: bool,
+    ) -> CmdResult<DocInfo> {
+        let (entry, ranges) = self.copy_source(id, rows)?;
+        let job = entry.start("Copying to a new file")?;
+        let copy = {
+            let d = entry.read();
+            if !d.is_indexed() {
+                return Err(Error::StillLoading.into());
+            }
+            room_for(
+                d.copy_scoped_bytes(part.scope(), &ranges, &part.cols)?,
+                natendo_engine::sysmem::available_bytes(),
+            )?;
+            d.copy_scoped(part.scope(), &ranges, &part.cols, header, &job.progress)?
+        };
+        if job.progress.cancel.load(Ordering::Relaxed) || entry.closed.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled.into());
+        }
+        let nid = self.add_derived(copy, &[id])?;
+        let title: String = part.title.trim().chars().take(200).collect();
+        if !title.is_empty() {
+            self.set_title_of(nid, title);
+        }
+        self.info(nid)
+    }
+
+    /// That table as tab-separated text, built as a job and handed
+    /// to `put` (the clipboard). Nothing is put unless all of it was built.
+    pub fn copy_part_text(
+        &self,
+        id: u32,
+        rows: &[(u64, u64)],
+        part: &CellsPart,
+        header: bool,
+        put: impl FnOnce(&str) -> CmdResult<()>,
+    ) -> CmdResult<()> {
+        let (entry, ranges) = self.copy_source(id, rows)?;
+        let job = entry.start("Copying")?;
+        let out = entry.read().scoped_text(
+            part.scope(),
+            &ranges,
+            &part.cols,
+            header,
+            &job.progress,
+            '\t',
+            push_tsv,
+            MAX_COPY_BYTES,
+        )?;
+        copy_guard(out.len())?;
+        job.progress.step(0)?;
+        put(&out)
+    }
+
+    /// How many hidden rows `rows` of tab `id` span, the title row aside.
+    pub fn hidden_rows_in(&self, id: u32, rows: &[(u64, u64)], header: bool) -> CmdResult<u64> {
+        let (entry, ranges) = self.copy_source(id, rows)?;
+        let n = entry.read().hidden_in(&ranges, header);
+        Ok(n)
+    }
+
+    /// The tab and shown-row ranges of a copy from it.
+    fn copy_source(&self, id: u32, rows: &[(u64, u64)]) -> CmdResult<CopySource> {
         let entry = self.get(id)?;
         if entry.peeking.load(Ordering::Relaxed) {
             return Err(CmdError::new(
@@ -132,23 +235,11 @@ impl Docs {
         if rows.len() > MAX_AREAS {
             return Err(CmdError::new("too_large", "too many blocks at once"));
         }
-        let ranges: Vec<std::ops::Range<u64>> = rows
+        let ranges = rows
             .iter()
             .map(|&(at, n)| at..at.saturating_add(n))
             .collect();
-        let copy = {
-            let job = entry.start("Copying to a new file")?;
-            let d = entry.read();
-            if !d.is_indexed() {
-                return Err(Error::StillLoading.into());
-            }
-            room_for(
-                d.copy_shown_bytes(&ranges, cols)?,
-                natendo_engine::sysmem::available_bytes(),
-            )?;
-            d.copy_shown(&ranges, cols, header, &job.progress)?
-        };
-        self.add_copy(entry, id, copy)
+        Ok((entry, ranges))
     }
 
     /// List an unsaved copy made from tab `id`, private when `id` is.
@@ -402,5 +493,56 @@ mod tests {
         assert!(room_for(10, None).is_ok());
         let e = room_for(11, Some(KEEP_FREE + 10)).unwrap_err();
         assert_eq!(e.kind, "too_large");
+    }
+
+    #[test]
+    fn a_hidden_cells_copy_is_named_marked_and_leaves_the_source() {
+        let docs = Docs::default();
+        let p = dir().join("h.csv");
+        std::fs::write(&p, "id,city\r\n1,Ames\r\n2,Bly\r\n3,Cody\r\n").unwrap();
+        let id = open(&docs, &p);
+        docs.get(id).unwrap().write().hide_rows(2, 1).unwrap();
+        docs.get(id)
+            .unwrap()
+            .encrypted_copy
+            .store(true, Ordering::SeqCst);
+        let before = docs.info(id).unwrap();
+        let part = |cols: &[u32]| CellsPart {
+            title: "h (hidden)".into(),
+            hidden_rows: true,
+            cols: cols.to_vec(),
+        };
+        let all = [(0, u64::MAX)];
+        assert_eq!(docs.hidden_rows_in(id, &all, true).unwrap(), 1);
+        let d = docs.copy_part(id, &all, &part(&[0, 1]), true).unwrap();
+        assert_eq!((d.name.as_str(), d.rows, d.cols), ("h (hidden)", 2, 2));
+        assert!(docs.is_private(d.id).unwrap() && docs.encrypted_copy(d.id).unwrap());
+        assert!(d.modified && d.path.is_none() && !d.can_undo);
+        let after = docs.info(id).unwrap();
+        assert_eq!(
+            (before.rows, before.history_pos, before.modified),
+            (after.rows, after.history_pos, after.modified)
+        );
+        // The clipboard text.
+        let mut got = String::new();
+        docs.copy_part_text(id, &all, &part(&[0, 1]), true, |t| {
+            got = t.into();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(got, "id\tcity\r\n2\tBly\r\n");
+        // A bad column or no room: no tab and nothing on the clipboard.
+        let n = docs.map().len();
+        assert!(docs.copy_part(id, &all, &part(&[9]), true).is_err());
+        docs.get(id)
+            .unwrap()
+            .write()
+            .set_cell(0, 1, "x".repeat(1 << 20))
+            .unwrap();
+        TEST_FREE.set(Some(0));
+        let e = docs.copy_part_text(id, &all, &part(&[1]), true, |_| panic!("put"));
+        TEST_FREE.set(None);
+        assert_eq!(e.unwrap_err().kind, "too_large");
+        assert_eq!(docs.map().len(), n);
     }
 }

@@ -34,7 +34,7 @@ import type {
   Condition,
   DataOp,
   Dir,
-  DocInfo,
+  CellsPart, DocInfo,
   NotePlace,
   ReportNotes,
   TotalRow,
@@ -1671,6 +1671,39 @@ export class MockBackend implements Backend {
     for (const [at, n] of rows) for (let r = at; r < Math.min(at + n, this.rowCount(d)); r++) if (!header || this.pos(d, r) !== 0) out.push(take(r));
     const info = this.fromRows("Untitled", out);
     return this.derived(info, [doc]);
+  }
+  /** The positions of the shown or hidden rows that the shown-row ranges `rows` span. */
+  private places(d: MockDoc, rows: [number, number][], hidden: boolean): number[] {
+    const shown = this.rowCount(d);
+    const showing = new Set(Array.from({ length: shown }, (_, r) => this.pos(d, r)));
+    const seen = new Set<number>();
+    for (const [at, n] of rows) {
+      if (!hidden) for (let r = at; r < Math.min(at + n, shown); r++) seen.add(this.pos(d, r));
+      else {
+        const from = at ? this.pos(d, at) : 0;
+        const to = at + n >= shown ? this.totalRows(d) : this.pos(d, at + n - 1) + 1;
+        for (let p = from; p < to; p++) if (!showing.has(p)) seen.add(p);
+      }
+    }
+    return [...seen];
+  }
+  private partRows(d: MockDoc, rows: [number, number][], part: CellsPart, header: boolean): string[][] {
+    const places = this.places(d, rows, part.hidden_rows).filter((p) => !header || p !== 0);
+    return (header ? [0, ...places] : places).map((p) => part.cols.map((c) => this.valueAt(d, p, c)));
+  }
+  async copyPartDoc(doc: number, rows: [number, number][], part: CellsPart, header: boolean): Promise<DocInfo> {
+    this.calls.push("copyPartDoc");
+    const info = this.fromRows(part.title || "Untitled", this.partRows(this.get(doc), rows, part, header));
+    return this.derived(info, [doc]);
+  }
+  async copyPartToClipboard(doc: number, rows: [number, number][], part: CellsPart, header: boolean): Promise<number | null> {
+    this.calls.push("copyPartToClipboard");
+    countClipWrites();
+    await navigator.clipboard.writeText(toTsv(this.partRows(this.get(doc), rows, part, header)));
+    return this.clipboardSeq();
+  }
+  async hiddenRowsIn(doc: number, rows: [number, number][], header: boolean): Promise<number> {
+    return this.places(this.get(doc), rows, true).filter((p) => !header || p !== 0).length;
   }
   async encryptedCopy(doc: number): Promise<boolean> {
     return this.encryptedCopies.has(doc);

@@ -1,3 +1,5 @@
+#![allow(clippy::single_range_in_vec_init)]
+use super::duplicate::RowScope;
 use super::*;
 use crate::save::SaveOptions;
 use proptest::prelude::*;
@@ -190,7 +192,7 @@ fn a_copy_of_a_selection_takes_shown_rows_chosen_columns_and_titles() {
     d.hide_rows(2, 1).unwrap();
     // Rows 1..4 of what shows (the title row is outside the selection).
     let c = d
-        .copy_shown(&[1..4], &[1, 2], true, &Progress::new())
+        .copy_scoped(RowScope::Shown, &[1..4], &[1, 2], true, &Progress::new())
         .unwrap();
     assert_eq!(
         all(&c),
@@ -205,13 +207,19 @@ fn a_copy_of_a_selection_takes_shown_rows_chosen_columns_and_titles() {
     assert!(c.path().is_none());
     assert_eq!(c.history_pos(), 0);
     // The title row is not copied twice, and without titles nothing is added.
-    let c = d.copy_shown(&[0..2], &[0], true, &Progress::new()).unwrap();
+    let c = d
+        .copy_scoped(RowScope::Shown, &[0..2], &[0], true, &Progress::new())
+        .unwrap();
     assert_eq!(all(&c), [["id"], ["1"]]);
     let c = d
-        .copy_shown(&[1..2], &[0], false, &Progress::new())
+        .copy_scoped(RowScope::Shown, &[1..2], &[0], false, &Progress::new())
         .unwrap();
     assert_eq!(all(&c), [["1"]]);
-    assert!(d.copy_shown_bytes(&[0..4], &[0, 1, 2]).unwrap() > 40);
+    assert!(
+        d.copy_scoped_bytes(RowScope::Shown, &[0..4], &[0, 1, 2])
+            .unwrap()
+            > 40
+    );
 }
 
 #[test]
@@ -220,14 +228,187 @@ fn a_copy_of_a_selection_has_no_cell_limit_and_can_be_cancelled() {
     let text: String = (0..300_000).map(|i| format!("{i},a,b,c\n")).collect();
     let d = doc(&text);
     let c = d
-        .copy_shown(&[0..300_000], &[0, 1, 2, 3], false, &Progress::new())
+        .copy_scoped(
+            RowScope::Shown,
+            &[0..300_000],
+            &[0, 1, 2, 3],
+            false,
+            &Progress::new(),
+        )
         .unwrap();
     assert_eq!(c.total_rows(), 300_000);
     assert_eq!(c.col_count(), 4);
     let p = Progress::new();
     p.cancel.store(true, Ordering::Relaxed);
     assert!(matches!(
-        d.copy_shown(&[0..300_000], &[0], false, &p),
+        d.copy_scoped(RowScope::Shown, &[0..300_000], &[0], false, &p),
         Err(Error::Cancelled)
     ));
+}
+
+// ---- Shown cells and hidden cells ----
+
+fn scoped(d: &Document, scope: RowScope, cols: &[u32], header: bool) -> Vec<Vec<String>> {
+    let rows = [0..u64::MAX];
+    all(&d
+        .copy_scoped(scope, &rows, cols, header, &Progress::new())
+        .unwrap())
+}
+
+fn lines(v: &[&str]) -> Vec<Vec<String>> {
+    v.iter()
+        .map(|l| l.split(',').map(String::from).collect())
+        .collect()
+}
+
+const FIVE: &str = "id,city\r\n1,Ames\r\n2,Bly\r\n3,Cody\r\n4,Ames\r\n";
+
+fn city_is_ames(d: &mut Document) {
+    use crate::filter::{ColumnFilter, FilterSpec, Rule};
+    let rule = Rule::Values {
+        values: vec!["Ames".into()],
+        blanks: false,
+    };
+    d.set_filter(&FilterSpec {
+        columns: vec![ColumnFilter::new(1, rule)],
+        keep_first: true,
+        ..Default::default()
+    })
+    .unwrap();
+}
+
+// The four cases of "hidden cells only". The window says which columns are
+// hidden (by Filter columns or by hand); rows are hidden by a filter, by
+// hand, or both.
+
+fn hide_by_filter_and_hand(d: &mut Document) {
+    city_is_ames(d); // 2 Bly and 3 Cody filtered out
+    d.hide_rows(2, 1).unwrap(); // 4 Ames hidden by hand
+}
+
+#[test]
+fn only_rows_hidden_gives_the_hidden_rows_with_every_column() {
+    let mut d = doc(FIVE);
+    hide_by_filter_and_hand(&mut d);
+    assert_eq!(
+        scoped(&d, RowScope::Hidden, &[0, 1], true),
+        lines(&["id,city", "2,Bly", "3,Cody", "4,Ames"])
+    );
+    assert_eq!(
+        scoped(&d, RowScope::Shown, &[0, 1], true),
+        lines(&["id,city", "1,Ames"])
+    );
+    assert_eq!(d.hidden_in(&[0..u64::MAX], true), 3);
+}
+
+#[test]
+fn rows_and_columns_hidden_gives_only_where_they_cross() {
+    let mut d = doc(FIVE);
+    hide_by_filter_and_hand(&mut d);
+    assert_eq!(
+        scoped(&d, RowScope::Hidden, &[1], true),
+        lines(&["city", "Bly", "Cody", "Ames"])
+    );
+}
+
+#[test]
+fn only_columns_hidden_gives_every_row_of_those_columns() {
+    let d = doc(FIVE);
+    assert_eq!(d.hidden_in(&[0..u64::MAX], true), 0);
+    assert_eq!(
+        scoped(&d, RowScope::Shown, &[1], true),
+        lines(&["city", "Ames", "Bly", "Cody", "Ames"])
+    );
+}
+
+#[test]
+fn nothing_hidden_gives_what_is_shown_and_no_hidden_rows() {
+    let d = doc(FIVE);
+    assert_eq!(scoped(&d, RowScope::Shown, &[0, 1], true), all(&d));
+    assert_eq!(scoped(&d, RowScope::Hidden, &[0], true), lines(&["id"]));
+}
+
+#[test]
+fn the_title_row_is_carried_even_when_it_is_hidden_and_never_twice() {
+    let mut d = doc(FIVE);
+    d.hide_rows(4, 1).unwrap();
+    d.hide_rows(0, 1).unwrap();
+    assert_eq!(
+        scoped(&d, RowScope::Hidden, &[0], true),
+        lines(&["id", "4"])
+    );
+    assert_eq!(
+        scoped(&d, RowScope::Shown, &[0], true),
+        lines(&["id", "1", "2", "3"])
+    );
+    assert_eq!(d.hidden_in(&[0..u64::MAX], true), 1);
+    // Without a title row the first line is an ordinary hidden row.
+    assert_eq!(
+        scoped(&d, RowScope::Hidden, &[0], false),
+        lines(&["id", "4"])
+    );
+    assert_eq!(d.hidden_in(&[0..u64::MAX], false), 2);
+}
+
+#[test]
+fn hidden_rows_of_a_selection_are_those_between_its_first_and_last_rows() {
+    let mut d = doc("n\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n");
+    d.hide_rows(2, 1).unwrap();
+    d.hide_rows(4, 1).unwrap(); // shown now: n 1 3 4 6 (2 and 5 hidden)
+    assert_eq!(d.hidden_in(&[1..3], true), 1);
+    assert_eq!(d.hidden_in(&[2..4], true), 0);
+    assert_eq!(d.hidden_in(&[1..3, 2..5], true), 2);
+    let c = d
+        .copy_scoped(
+            RowScope::Hidden,
+            &[1..3, 1..3],
+            &[0],
+            true,
+            &Progress::new(),
+        )
+        .unwrap();
+    assert_eq!(all(&c), lines(&["n", "2"]), "each row once");
+}
+
+#[test]
+fn blank_cells_in_one_column_lose_no_rows() {
+    let mut d = doc("a,b\r\n,1\r\n,2\r\n,3\r\n");
+    d.hide_rows(1, 1).unwrap();
+    assert_eq!(scoped(&d, RowScope::Shown, &[0], false).len(), 3);
+    assert_eq!(scoped(&d, RowScope::Hidden, &[0], false).len(), 1);
+}
+
+#[test]
+fn types_and_protection_follow_their_columns_and_the_source_is_not_changed() {
+    let mut d = doc(FIVE);
+    d.set_protected(&[1]);
+    d.hide_rows(1, 1).unwrap();
+    let before = (
+        d.revision(),
+        d.history_pos(),
+        d.is_modified(),
+        d.row_count(),
+        d.protected_cols(),
+    );
+    let c = d
+        .copy_scoped(
+            RowScope::Hidden,
+            &[0..u64::MAX],
+            &[1, 0],
+            true,
+            &Progress::new(),
+        )
+        .unwrap();
+    assert_eq!(c.protected_cols(), vec![0]);
+    assert!(c.is_modified() && !c.can_undo() && !c.is_filtered());
+    assert_eq!(
+        before,
+        (
+            d.revision(),
+            d.history_pos(),
+            d.is_modified(),
+            d.row_count(),
+            d.protected_cols()
+        )
+    );
 }

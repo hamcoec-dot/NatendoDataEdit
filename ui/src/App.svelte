@@ -16,7 +16,8 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { offersEncryption } from "./lib/encryptedCopy";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
-  import { clipPasting, copiedFrom, engineCopy,filledFrom, nativeCopy, onScreen, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
+  import { ALL_ROWS, cellsName, hiddenPick, hiddenSaid, lookFor } from "./lib/hiddenCells";
+  import { clipPasting, copiedFrom, engineCopy, engineCopyPart, filledFrom, nativeCopy, onScreen, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
   import { SECOND_WINDOW } from "./lib/windowRole";
   import { invisibleNote, xrayNote } from "./lib/invisible";
   import { GUARD_LABEL, guardNote } from "./lib/csvguard";
@@ -5682,12 +5683,12 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const a = await ask(
       move ? "Move the selection to which file?" : "Copy the selection to which file?",
       `Whole columns go in to the right of that file's selected column, whole rows below its selected row, other cells at its selected cell${move ? "; they are taken out here once they are there" : ""}.${others.length > shown.length ? ` (Only the first ${shown.length} other files are listed.)` : ""}`,
-      [...(move ? [] : [{ id: "new", label: "New untitled file", primary: !shown.length }]), ...shown.map((x, i) => ({ id: String(i), label: x.name, primary: i === 0 })), { id: "cancel", label: "Cancel" }],
+      [...(move ? [] : [{ id: "new", label: "New untitled file", primary: !shown.length }, { id: "newHidden", label: "New file from the hidden cells" }]), ...shown.map((x, i) => ({ id: String(i), label: x.name, primary: i === 0 })), { id: "cancel", label: "Cancel" }],
       "cancel",
     );
-    if (a === "new") {
+    if (a === "new" || a === "newHidden") {
       const b = tabs.includes(src) ? dropBlocks(src) : null;
-      if (b) await copyToNewFile(src, b);
+      if (b) await copyToNewFile(src, b, null, a === "newHidden");
       return;
     }
     const dst = a === "cancel" ? undefined : shown[Number(a)];
@@ -6686,22 +6687,112 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (r) await copyToNewFile(t, { areas: [r], side: true });
   }
 
+  /** The hidden cells inside the selection (see lib/hiddenCells) as a new, unsaved tab. */
+  async function hiddenSelectionToTab(): Promise<void> {
+    const t = tab;
+    if (!t) return;
+    const r = oneBlock(t);
+    if (r) await copyToNewFile(t, { areas: [r], side: true }, null, true);
+  }
+
+  /** "Make a copy of this tab: shown cells only" and "...: hidden cells only". */
+  async function copyTabCells(kind: "shown" | "hidden"): Promise<void> {
+    const t = tab;
+    if (!t) return;
+    const why = duplicateWhy();
+    if (why) {
+      say(`Can't copy this tab: ${why}.`);
+      return;
+    }
+    if (grid?.isEditing() && !(await grid.commitEdit())) return;
+    const hidden = new Set(hiddenColsOf(t));
+    const every = Array.from({ length: t.info.cols }, (_, c) => c);
+    const header = t.header;
+    const name = cellsName(t.info.name, kind, tabs.map((x) => x.info.name));
+    const look = t.columns.snapshot();
+    let said = "Shown cells only";
+    let cols = every.filter((c) => !hidden.has(c));
+    let d: DocInfo | null;
+    try {
+      let hiddenRows = false;
+      if (kind === "hidden") {
+        const pick = hiddenPick(every, hidden, await backend().hiddenRowsIn(t.id, ALL_ROWS, header));
+        said = hiddenSaid(pick, hidden);
+        hiddenRows = pick.hidden_rows;
+        if (!pick.nothing) cols = pick.cols;
+      }
+      if (!cols.length) {
+        say("Every column is hidden, so no cells are shown.");
+        return;
+      }
+      d = await runJob("Copying to a new file", () => backend().copyPartDoc(t.id, ALL_ROWS, { title: name, hidden_rows: hiddenRows, cols }, header), t.id);
+    } catch (e) {
+      say(errorText(e));
+      return;
+    }
+    if (!d) return;
+    addTab(d, false);
+    const nt = tabs[tabs.length - 1];
+    if (!nt) return;
+    // Beside the original.
+    const at = tabs.indexOf(t) + 1;
+    if (at > 0 && at < tabs.length - 1) {
+      tabs.splice(tabs.length - 1, 1);
+      tabs.splice(at, 0, nt);
+    }
+    active = tabs.indexOf(nt);
+    nt.columns.restore(lookFor(look, cols));
+    nt.header = header;
+    nt.headerTouched = true;
+    nt.colour = t.colour;
+    nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => true);
+    nt.baseline();
+    nt.bump();
+    say(`${said}: ${plural(d.rows - (header ? 1 : 0), "row")} × ${plural(cols.length, "column")} in ${name}. ${t.info.name} is unchanged. It is not saved yet (Ctrl+S).`);
+  }
+
+  /** Edit > Copy hidden cells: the tab's hidden cells (see lib/hiddenCells), with the column names, to the clipboard. */
+  async function copyHidden(): Promise<void> {
+    const t = tab;
+    if (!t || !ready()) return;
+    if (grid?.isEditing() && !(await grid.commitEdit())) return;
+    const hidden = new Set(hiddenColsOf(t));
+    const every = Array.from({ length: t.info.cols }, (_, c) => c);
+    const header = t.header;
+    try {
+      const gone = await backend().hiddenRowsIn(t.id, ALL_ROWS, header);
+      const pick = hiddenPick(every, hidden, gone);
+      const cols = pick.nothing ? every.filter((c) => !hidden.has(c)) : pick.cols;
+      if (!cols.length) return;
+      const rows = pick.hidden_rows ? gone : t.info.rows - (header ? 1 : 0);
+      if (rows * cols.length >= LARGE_COPY && !(await privacyGate("The copy goes to the clipboard, where other programs can read it.", [cols[0]!, cols[cols.length - 1]! - cols[0]! + 1], t))) return;
+      clearCopyMarks();
+      const done = await runJob("Copying", async () => ({ seq: await engineCopyPart(t, ALL_ROWS, { title: "", hidden_rows: pick.hidden_rows, cols }, header) }), t.id);
+      if (!done) return;
+      noteOurClip();
+      copyRec = null;
+      say(`${hiddenSaid(pick, hidden)}: copied ${plural(rows, "row")} × ${plural(cols.length, "column")}${header ? " with the column names on top" : ""}.`);
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
   /** A new, untouched tab with nothing in it (as Ctrl+N makes). */
   const blankNew = (t: Tab): boolean => !t.info.path && !t.info.modified && !t.info.history_pos && t.info.rows <= 1 && t.info.cols <= 1;
 
   /** The selected blocks' shown rows and columns in a new, unsaved file. The engine copies them straight
    *  across (no clipboard text), so only memory limits the size. `blank`: an empty new tab it replaces. */
-  async function copyToNewFile(src: Tab, b: DropBlocks, blank: Tab | null = null): Promise<void> {
+  async function copyToNewFile(src: Tab, b: DropBlocks, blank: Tab | null = null, onlyHidden = false): Promise<void> {
     if (!src.info.indexed || src.busy) {
       say("Please wait until the file has been read, then try again.");
       return;
     }
     const hidden = new Set(hiddenColsOf(src));
-    const cols: number[] = [];
+    let cols: number[] = [];
     let left = 0;
     for (const a of b.side ? b.areas : b.areas.slice(0, 1))
       for (let c = a.col; c < a.col + a.cols; c++) {
-        if (hidden.has(c)) left++;
+        if (hidden.has(c) && !onlyHidden) left++;
         else cols.push(c);
       }
     if (!cols.length) {
@@ -6712,8 +6803,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const header = src.header;
     const look = src.columns.snapshot();
     let d: DocInfo | null;
+    let said = "";
     try {
-      d = await runJob("Copying to a new file", () => backend().copySelectionDoc(src.id, rows, cols, header), src.id);
+      if (onlyHidden) {
+        const pick = hiddenPick(cols, hidden, await backend().hiddenRowsIn(src.id, rows, header));
+        // Nothing hidden: what is shown of the selection.
+        cols = pick.cols;
+        said = hiddenSaid(pick, hidden);
+        d = await runJob("Copying to a new file", () => backend().copyPartDoc(src.id, rows, { title: "", hidden_rows: pick.hidden_rows, cols }, header), src.id);
+      } else d = await runJob("Copying to a new file", () => backend().copySelectionDoc(src.id, rows, cols, header), src.id);
     } catch (e) {
       say(errorText(e));
       return;
@@ -6723,10 +6821,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const nt = tabs[tabs.length - 1];
     if (!nt) return;
     // Widths, formats and alignment come with their columns.
-    const to = new Map(cols.map((c, i) => [c, i]));
-    const pairs = <T,>(list: [number, T][] | undefined): [number, T][] => (list ?? []).flatMap(([c, v]): [number, T][] => (to.has(c) ? [[to.get(c)!, v]] : []));
-    const only = (list: number[] | undefined): number[] => (list ?? []).flatMap((c) => (to.has(c) ? [to.get(c)!] : []));
-    nt.columns.restore({ defaultWidth: look.defaultWidth, widths: pairs(look.widths), hiddenWas: [], formats: pairs(look.formats), wraps: only(look.wraps), aligns: pairs(look.aligns), clips: only(look.clips), totals: pairs(look.totals) });
+    nt.columns.restore(lookFor(look, cols));
     nt.header = header;
     nt.headerTouched = true;
     nt.encryptedCopy = await backend().encryptedCopy(nt.id).catch(() => true);
@@ -6741,6 +6836,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
     const n = d.rows - (header ? 1 : 0);
     const skipped = left ? ` (${plural(left, "hidden column")} left out)` : "";
+    if (onlyHidden) {
+      say(`${said}: ${plural(n, "row")} × ${plural(cols.length, "column")} from the selection, in a new tab. It is not saved yet (Ctrl+S).`);
+      return;
+    }
     say(`Copied ${plural(n, "row")} × ${plural(cols.length, "column")} into a new tab${skipped}. Rows a filter or hiding leaves out were not copied; highlights and data checks stay behind. It is not saved yet (Ctrl+S).`);
   }
 
@@ -8788,6 +8887,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "edit.cancelCut", label: "Ca&ncel cut", run: cancelCut, enabled: () => !!tab?.cut },
     { id: "edit.copyNames", label: "Copy column &names", run: () => void copyColumnNames(false), enabled: () => !!tab?.info.indexed },
     { id: "edit.copyNamesText", label: "Copy column names as a text line (for text files)", run: () => void copyColumnNames(true), enabled: () => !!tab?.info.indexed },
+    { id: "edit.copyHidden", label: "Copy hidden cells", run: () => void copyHidden(), enabled: ready },
     { id: "edit.copyWithNames", label: "Copy with column names", keys: ["Ctrl+Shift+C"], run: () => void copyWithNames(), enabled: hasTab },
     { id: "edit.pasteNames", label: "Paste as column names", run: () => void pasteColumnNames(), enabled: () => ready() && !tab?.info.read_only },
     { id: "edit.pasteSpecial", label: "Paste &special…", keys: ["Ctrl+Alt+V"], run: () => openOp("paste_special"), enabled: ready },
@@ -9071,6 +9171,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "tools.stack", label: "Columns to &one column…", run: () => openTools("stack"), enabled: ready },
     { id: "tools.sample", label: "Random s&ample…", run: () => openTools("sample"), enabled: ready },
     { id: "tools.selectionTab", label: "Selection to a &new tab", run: () => void selectionToTab(), enabled: ready },
+    { id: "tools.selectionTabHidden", label: "Hidden cells in the selection to a new tab", run: () => void hiddenSelectionToTab(), enabled: ready },
     { id: "tools.watch", label: "&Watch a folder (run a recipe on new files)…", run: () => { watchOpen = true; } },
     { id: "tools.verifyReceipt", label: "&Verify a processing receipt…", run: () => { receiptOpen = true; } },
     { id: "tools.recipeFiles", label: "Run recipe on &files…", run: () => { recipeFilesOpen = true; } },
@@ -9085,6 +9186,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "file.revert", label: "Re&vert to saved", run: () => void revertFile(), enabled: () => !!tab?.info.path },
     { id: "file.rename", label: "Rena&me…", run: () => void renameFile(), enabled: () => !!tab && !tab.info.read_only },
     { id: "file.duplicate", label: "Make a copy of this tab", run: () => void duplicateTab(), enabled: () => duplicateWhy() === "", why: duplicateWhy },
+    { id: "file.duplicateShown", label: "Make a copy of this tab: shown cells only", run: () => void copyTabCells("shown"), enabled: () => duplicateWhy() === "", why: duplicateWhy },
+    { id: "file.duplicateHidden", label: "Make a copy of this tab: hidden cells only", run: () => void copyTabCells("hidden"), enabled: () => duplicateWhy() === "", why: duplicateWhy },
     { id: "file.tabColour", label: "Tab colour…", run: () => openTabColours(), enabled: hasTab },
     ...TAB_COLOURS.map((c, k) => ({ id: `file.tabColour.${c.name}`, label: `Tab colour: ${c.name}`, run: () => setTabColour(k), enabled: hasTab, checked: () => tab?.colour === k })),
     { id: "file.tabColour.none", label: "Tab colour: none", run: () => setTabColour(null), enabled: hasTab, checked: () => !!tab && tab.colour === null },
@@ -9189,11 +9292,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   reg.setOverrides(cleanShortcuts(prefs.data.shortcuts, (id) => !!reg.get(id)));
 
   const menus: Menu[] = [
-    { label: "&File", items: ["file.new", "file.open", "file.recent", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
+    { label: "&File", items: ["file.new", "file.open", "file.recent", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
     {
       label: "&Edit",
       items: [
-        "edit.undo", "edit.redo", "edit.repeat", "-", "edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "edit.pasteSpecial", "edit.copyToTab", "edit.moveToTab", "edit.clear", "edit.sanitize", "-",
+        "edit.undo", "edit.redo", "edit.repeat", "-", "edit.cut", "edit.copy", "edit.copyHidden", "edit.paste", "edit.moveCut", "edit.cancelCut", "edit.pasteSpecial", "edit.copyToTab", "edit.moveToTab", "edit.clear", "edit.sanitize", "-",
         "edit.copyNames", "edit.copyNamesText", "edit.copyWithNames", "edit.pasteNames", "-",
         "edit.fillDown", "edit.fillRight", "edit.fillUp", "edit.fillLeft", "edit.fillSeries", "-", "edit.cell", "edit.today", "edit.pickDate", "edit.now", "-", "edit.selectAll", "edit.goto", "edit.gotoSpecial", "-", "edit.note", "edit.changes", "edit.checkpoint", "edit.sinceCheckpoint", "-",
         "edit.deleteRows", "edit.deleteCols", "edit.moveRowsUp", "edit.moveRowsDown", "edit.moveColsLeft", "edit.moveColsRight",
@@ -9241,7 +9344,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       items: [
         "tools.fillBlanks", "tools.countRepeats", "tools.blankRepeats", "tools.breaks", "-",
         "tools.flip", "tools.deleteHidden", "tools.deleteHiddenCols", "-",
-        "tools.reshape", "tools.stack", "tools.sample", "tools.selectionTab", "-",
+        "tools.reshape", "tools.stack", "tools.sample", "tools.selectionTab", "tools.selectionTabHidden", "-",
         "tools.compare", "tools.updates", "tools.split", "tools.combine", "tools.searchFolder", "tools.recipe", "tools.recipeFiles", "tools.watch", "tools.verifyReceipt", "tools.encoding", "-",
         "tools.nextChange", "tools.prevChange", "tools.largest", "tools.smallest", "-",
         "tools.findPrivate",
@@ -9258,8 +9361,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   const contextItems: Record<string, string[]> = {
     tabcolour: [...TAB_COLOURS.map((c) => `file.tabColour.${c.name}`), "-", "file.tabColour.none"],
     totals: [...TOTAL_CHOICES.map(([c]) => `view.total.${c}`), "view.total.auto", "-", "view.copyTotal", "view.copyTotals", "-", "view.totalsRow"],
-    tab: ["file.save", "file.saveAs", "-", "data.compareLists", "data.patchSave", "data.patchApply", "tools.encoding", "edit.checkpoint", "edit.sinceCheckpoint", "data.pivotRefresh", "view.panelSteps", "tools.recipe", "tools.recipeFiles", "-", "file.rename", "file.duplicate", "file.tabColour", "file.copyPath", "file.showFolder", "format.forgetHeader", "-", "window.moveTabLeft", "window.moveTabRight", "window.moveToNew", "window.moveToMain", "-", "file.close", "file.closeOthers", "file.closeRight", "file.closeUnchanged", "file.reopenClosed"],
-    cell: ["data.countsShow", "data.countsHide", "-", "edit.cut", "edit.copy", "edit.copyWithNames", "edit.paste", "edit.pasteNames", "edit.moveCut", "edit.cancelCut", "edit.pasteSpecial", "format.pasteLook", "edit.copyToTab", "edit.moveToTab", "edit.clear", "-", "edit.cell", "edit.pickList", "edit.note", "edit.gotoSpecial", "view.panelRecord", "data.repairRow", "data.checkDates", "data.reviewDates", "data.nextDate", "data.dateMarksOff", "data.nextLeftBlank", "data.fillMarksOff", "edit.checkpoint", "edit.sinceCheckpoint", "-", "find.thisValue", "find.replaceValue", "find.allInColumn", "find.ghosts", "-", "data.filterBySel", "data.sortAsc", "data.sortDesc", "data.orderFromCells", "data.gaps", "clean.matrixHere", "view.totalsRow", "-", "insert.cellsAsk", "insert.copied", "edit.deleteCellsAsk", "-", "insert.rowsAbove", "insert.rowsBelow", "edit.deleteRows", "-", "insert.colsLeft", "insert.colsRight", "edit.deleteCols", "-", "format.hideRows", "format.hideCols", "-", "edit.fillDown", "edit.fillRight", "-", "view.showEdits", "edit.changes", "-", "data.nextProblem", "data.diffNext", "data.diffPrev", "data.diffClear", "-", "file.printSel"],
+    tab: ["file.save", "file.saveAs", "-", "data.compareLists", "data.patchSave", "data.patchApply", "tools.encoding", "edit.checkpoint", "edit.sinceCheckpoint", "data.pivotRefresh", "view.panelSteps", "tools.recipe", "tools.recipeFiles", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.copyPath", "file.showFolder", "format.forgetHeader", "-", "window.moveTabLeft", "window.moveTabRight", "window.moveToNew", "window.moveToMain", "-", "file.close", "file.closeOthers", "file.closeRight", "file.closeUnchanged", "file.reopenClosed"],
+    cell: ["data.countsShow", "data.countsHide", "-", "edit.cut", "edit.copy", "edit.copyWithNames", "edit.copyHidden", "edit.paste", "edit.pasteNames", "edit.moveCut", "edit.cancelCut", "edit.pasteSpecial", "format.pasteLook", "edit.copyToTab", "edit.moveToTab", "edit.clear", "-", "edit.cell", "edit.pickList", "edit.note", "edit.gotoSpecial", "view.panelRecord", "data.repairRow", "data.checkDates", "data.reviewDates", "data.nextDate", "data.dateMarksOff", "data.nextLeftBlank", "data.fillMarksOff", "edit.checkpoint", "edit.sinceCheckpoint", "-", "find.thisValue", "find.replaceValue", "find.allInColumn", "find.ghosts", "-", "data.filterBySel", "data.sortAsc", "data.sortDesc", "data.orderFromCells", "data.gaps", "clean.matrixHere", "view.totalsRow", "-", "insert.cellsAsk", "insert.copied", "edit.deleteCellsAsk", "-", "insert.rowsAbove", "insert.rowsBelow", "edit.deleteRows", "-", "insert.colsLeft", "insert.colsRight", "edit.deleteCols", "-", "format.hideRows", "format.hideCols", "-", "edit.fillDown", "edit.fillRight", "-", "view.showEdits", "edit.changes", "-", "data.nextProblem", "data.diffNext", "data.diffPrev", "data.diffClear", "-", "file.printSel"],
     row: ["edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "-", "view.panelRecord", "-", "insert.rowsAbove", "insert.rowsBelow", "insert.rowsMany", "insert.copied", "edit.deleteRows", "-", "edit.moveRowsUp", "edit.moveRowsDown", "edit.copyToTab", "edit.moveToTab", "-", "format.hideRows", "format.showRows", "tools.deleteHidden", "-", "format.rowHeightSet", "format.rowHeightFit", "format.rowHeightReset", "-", "data.shuffle", "data.repairRow", "data.ragged", "-", "format.makeHeader", "data.headersStartHere", "data.setAsideFoot", "-", "edit.clear"],
     type: ["col.typeAuto", "col.typeText", "col.typeNumber", "col.typeDate", "col.typeDateDmy", "col.typeDateMdy", "col.typeId"],
     col: ["format.renameCol", "format.tidyTitles", "format.askHeaderAgain", "-", "edit.copyNames", "edit.pasteNames", "-", "edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "-", "col.typeAuto", "col.typeText", "col.typeNumber", "col.typeDate", "col.typeDateDmy", "col.typeDateMdy", "col.typeId", "-", "data.sortAsc", "data.sortDesc", "data.filterMenu", "data.filterColumns", "data.filterFormula", "data.counts", "data.profile", "data.checkDates", "data.reviewDates", "data.gaps", "clean.matrixHere", "data.values", "data.valuesLookalikes", "data.explode", "-", "data.changeFormula", "-", "insert.colsLeft", "insert.colsRight", "insert.colsMany", "insert.copied", "edit.deleteCols", "-", "edit.moveColsLeft", "edit.moveColsRight", "edit.copyToTab", "edit.moveToTab", "-", "format.display", "format.copyLook", "format.pasteLook", "format.wrap", "format.autofit", "format.colWidth", "format.hideCols", "format.showCols", "-", "format.protectCols", "data.compareCols", "data.compareLists", "data.relations", "data.uniqueTogether", "data.existsCheck", "data.tableChecks", "-", "view.autoSumCol", "view.panelSummary", "-", "edit.clear"],

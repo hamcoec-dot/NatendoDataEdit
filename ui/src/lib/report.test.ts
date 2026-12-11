@@ -65,6 +65,7 @@ describe("a result tab of an encrypted file", () => {
     ["disk compare", async (m, a) => (await m.diskCompare(a))[1]],
     ["duplicate", (m, a) => m.duplicateDoc(a, "copy")],
     ["selection", (m, a) => m.copySelectionDoc(a, [[1, 1]], [0], true)],
+    ["hidden cells", (m, a) => m.copyPartDoc(a, [[0, 5]], { title: "", hidden_rows: false, cols: [0] }, true)],
     ["report", async (m, a) => (await m.reportTab("t (x)", { kind: "rows", from: [a], columns: ["a"], rows: [["1"]], total: 1 })).info],
   ];
 

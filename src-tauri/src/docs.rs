@@ -10961,6 +10961,7 @@ pub mod xfer;
 
 #[path = "docs_dup.rs"]
 pub mod dup;
+pub use dup::CellsPart;
 
 #[path = "docs_newtab.rs"]
 pub mod newtab;

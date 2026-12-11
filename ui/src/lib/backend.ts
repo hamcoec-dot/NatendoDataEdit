@@ -2146,6 +2146,12 @@ export interface Backend {
   /** The shown rows `rows` ([first, count]) and columns `cols` in a new, unsaved tab; the title row
    *  first with `header`. No cell limit. */
   copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean): Promise<DocInfo>;
+  /** Shown or hidden cells (see lib/hiddenCells) in a new, unsaved tab. `rows` as for copySelectionDoc. */
+  copyPartDoc(doc: number, rows: [number, number][], part: CellsPart, header: boolean): Promise<DocInfo>;
+  /** The same put on the clipboard by the engine (only through lib/clipmark). */
+  copyPartToClipboard(doc: number, rows: [number, number][], part: CellsPart, header: boolean): Promise<number | null>;
+  /** How many hidden rows the shown-row ranges `rows` span, the title row aside. */
+  hiddenRowsIn(doc: number, rows: [number, number][], header: boolean): Promise<number>;
   /** The tab is a Duplicate of a tab from an encrypted file (Save offers encryption first). */
   encryptedCopy(doc: number): Promise<boolean>;
   closeDocument(doc: number): Promise<void>;
@@ -2838,6 +2844,15 @@ class TauriBackend implements Backend {
   }
   copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean) {
     return call<DocInfo>("copy_selection_doc", { doc, rows, cols, header });
+  }
+  copyPartDoc(doc: number, rows: [number, number][], part: CellsPart, header: boolean) {
+    return call<DocInfo>("copy_part_doc", { doc, rows, part, header });
+  }
+  copyPartToClipboard(doc: number, rows: [number, number][], part: CellsPart, header: boolean) {
+    return call<number | null>("copy_part_to_clipboard", { doc, rows, part, header });
+  }
+  hiddenRowsIn(doc: number, rows: [number, number][], header: boolean) {
+    return call<number>("hidden_rows_in", { doc, rows, header });
   }
   encryptedCopy(doc: number) {
     return call<boolean>("encrypted_copy", { doc });
@@ -3971,4 +3986,12 @@ function guarded(b: Backend): Backend {
 export function backend(): Backend {
   instance ??= guarded(inTauri() ? new TauriBackend() : new MockBackend());
   return instance;
+}
+
+/** A copy of shown or hidden cells: the new tab's name ("" for none), whether it takes the hidden rows rather
+ *  than the shown ones, and its columns. */
+export interface CellsPart {
+  title: string;
+  hidden_rows: boolean;
+  cols: number[];
 }

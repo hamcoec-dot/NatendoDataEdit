@@ -22,6 +22,15 @@ const INDEX_STEP: usize = 4 << 20;
 /// Rows read to judge how big a copy of a selection will be.
 const SAMPLE_ROWS: u64 = 1_000;
 
+/// Which rows a copy takes: the shown ones, or those a filter or hiding
+/// leaves out. The two together are every row, each once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowScope {
+    #[default]
+    Shown,
+    Hidden,
+}
+
 impl Document {
     /// Memory a duplicate takes: the bytes, the row index and the edited rows.
     pub fn duplicate_bytes(&self) -> u64 {
@@ -134,103 +143,203 @@ impl Document {
         self.mark_modified();
     }
 
-    /// Memory a copy of these shown rows and columns takes (see
-    /// [`Document::copy_shown`]): judged from rows sampled across them.
-    pub fn copy_shown_bytes(&self, rows: &[Range<u64>], cols: &[u32]) -> Result<u64, Error> {
+    /// The document positions that ranges of shown rows span, merged: from
+    /// each range's first row to its last, hidden rows between them taken in.
+    /// A range from the first shown row also takes the hidden rows above it,
+    /// and one to the last shown row those below it.
+    fn spans(&self, rows: &[Range<u64>]) -> Vec<Range<u64>> {
+        let (shown, all) = (self.row_count(), self.total_rows());
+        let mut spans: Vec<Range<u64>> = rows
+            .iter()
+            .map(|r| {
+                let from = match r.start {
+                    0 => 0,
+                    a => self.row_number(a).unwrap_or(all),
+                };
+                let to = if r.end >= shown {
+                    all
+                } else {
+                    r.end
+                        .checked_sub(1)
+                        .and_then(|b| self.row_number(b))
+                        .map_or(0, |p| p + 1)
+                };
+                from..to
+            })
+            .filter(|r| r.start < r.end)
+            .collect();
+        spans.sort_by_key(|r| r.start);
+        spans.dedup_by(|next, kept| {
+            let joined = next.start <= kept.end;
+            if joined {
+                kept.end = kept.end.max(next.end);
+            }
+            joined
+        });
+        spans
+    }
+
+    /// The ids of the rows `scope` takes of `rows` (ranges of shown row
+    /// numbers), in document order within each range.
+    fn scope_ids<'a>(
+        &'a self,
+        scope: RowScope,
+        rows: &'a [Range<u64>],
+    ) -> Box<dyn Iterator<Item = Option<u32>> + 'a> {
+        match scope {
+            RowScope::Shown => {
+                let end = self.row_count();
+                Box::new(
+                    rows.iter()
+                        .flat_map(move |r| r.start..r.end.min(end))
+                        .map(|row| self.id_at(row)),
+                )
+            }
+            RowScope::Hidden => Box::new(
+                self.spans(rows)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| self.id_of_pos(p))
+                    .filter(|&id| !self.is_shown(id))
+                    .map(Some),
+            ),
+        }
+    }
+
+    fn scope_len(&self, scope: RowScope, rows: &[Range<u64>]) -> u64 {
+        match scope {
+            RowScope::Shown => {
+                let end = self.row_count();
+                rows.iter()
+                    .map(|r| r.end.min(end).saturating_sub(r.start))
+                    .sum()
+            }
+            RowScope::Hidden => self.scope_ids(scope, rows).count() as u64,
+        }
+    }
+
+    /// How many hidden rows `rows` (ranges of shown row numbers) span, not
+    /// counting the title row when `header`.
+    pub fn hidden_in(&self, rows: &[Range<u64>], header: bool) -> u64 {
+        let title = if header { self.id_of_pos(0) } else { None };
+        self.scope_ids(RowScope::Hidden, rows)
+            .filter(|&id| id != title)
+            .count() as u64
+    }
+
+    /// Memory a copy of these rows and columns takes (see
+    /// [`Document::copy_scoped`]): judged from rows sampled across them.
+    pub fn copy_scoped_bytes(
+        &self,
+        scope: RowScope,
+        rows: &[Range<u64>],
+        cols: &[u32],
+    ) -> Result<u64, Error> {
         self.ready_for_bulk()?;
         crate::ops::check_cols(self, cols)?;
-        let end = self.row_count();
-        let total: u64 = rows
-            .iter()
-            .map(|r| r.end.min(end).saturating_sub(r.start))
-            .sum();
+        let total = self.scope_len(scope, rows);
         let reader = Cols::new(self, cols);
         let mut buf = Vec::new();
         let (mut seen, mut bytes) = (0u64, 0u64);
-        for r in rows {
-            let (a, b) = (r.start, r.end.min(end));
-            let step = (total / SAMPLE_ROWS).max(1) as usize;
-            for row in (a..b).step_by(step) {
-                let id = self.id_at(row).ok_or(Error::OutOfRange)?;
-                reader.read(self, id, &mut buf);
-                seen += 1;
-                bytes += (0..cols.len())
-                    .map(|k| reader.get(&buf, k).len() as u64 + 1)
-                    .sum::<u64>()
-                    + 1;
-            }
+        let step = (total / SAMPLE_ROWS).max(1) as usize;
+        for id in self.scope_ids(scope, rows).step_by(step) {
+            reader.read(self, id.ok_or(Error::OutOfRange)?, &mut buf);
+            seen += 1;
+            bytes += (0..cols.len())
+                .map(|k| reader.get(&buf, k).len() as u64 + 1)
+                .sum::<u64>()
+                + 1;
         }
         let each = bytes.checked_div(seen).unwrap_or(0) + 1;
         // The text, and the row index over it.
         Ok(total.saturating_mul(each + 16))
     }
 
-    /// A new, unsaved comma-separated document holding the shown rows in
-    /// `rows` (ranges of shown row numbers) and the columns `cols`, in that
-    /// order, with the columns' types. With `header` the title row comes
-    /// first whether or not the ranges take it in. Rows a filter leaves out
-    /// or the user hid are not copied. Cancel stops it with
-    /// [`Error::Cancelled`] and nothing kept.
-    pub fn copy_shown(
+    /// The rows `scope` takes of `rows` and the columns `cols`, in that
+    /// order, as lines of `sep`-separated fields written by `field`. With
+    /// `header` the title row comes first whether or not the rows take it in.
+    /// Text past `cap` bytes is an error, never cut short.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scoped_text(
         &self,
+        scope: RowScope,
         rows: &[Range<u64>],
         cols: &[u32],
         header: bool,
         progress: &Progress,
-    ) -> Result<Document, Error> {
+        sep: char,
+        field: impl Fn(&str, &mut String),
+        cap: usize,
+    ) -> Result<String, Error> {
         self.ready_for_bulk()?;
         crate::ops::check_cols(self, cols)?;
         if cols.is_empty() {
             return Err(Error::Invalid("choose at least one column".into()));
         }
-        let end = self.row_count();
-        let total: u64 = rows
-            .iter()
-            .map(|r| r.end.min(end).saturating_sub(r.start))
-            .sum();
-        progress.start(total);
+        progress.start(self.scope_len(scope, rows));
         let title = if header { self.id_of_pos(0) } else { None };
         let reader = Cols::new(self, cols);
-        let dialect = Dialect::new(b',', Some(b'"'))?;
-        let expect = usize::try_from(self.copy_shown_bytes(rows, cols)?).unwrap_or(0);
+        let expect = usize::try_from(self.copy_scoped_bytes(scope, rows, cols)?).unwrap_or(0);
+        let no_room = |_| Error::Io(std::io::Error::from(std::io::ErrorKind::OutOfMemory));
         let mut out = String::new();
         // Only a head start: the text still grows if the sample ran short.
-        out.try_reserve(expect)
-            .map_err(|_| Error::Io(std::io::Error::from(std::io::ErrorKind::OutOfMemory)))?;
+        out.try_reserve(expect.min(cap)).map_err(no_room)?;
         let mut buf = Vec::new();
         let mut put = |id: u32, out: &mut String| {
             reader.read(self, id, &mut buf);
             for k in 0..cols.len() {
                 if k > 0 {
-                    out.push(',');
+                    out.push(sep);
                 }
-                scan::write_field(reader.get(&buf, k), dialect, out);
+                field(reader.get(&buf, k), out);
             }
             out.push_str("\r\n");
+            if out.len() > cap {
+                return Err(Error::Invalid(format!(
+                    "this is more than {} MB of text, too large to copy: copy it to a new tab, or export it to a file",
+                    cap >> 20
+                )));
+            }
+            Ok(())
         };
         if let Some(id) = title {
-            put(id, &mut out);
+            put(id, &mut out)?;
         }
         let mut since = 0u64;
-        for r in rows {
-            for row in r.start..r.end.min(end) {
-                let id = self.id_at(row).ok_or(Error::OutOfRange)?;
-                if Some(id) != title {
-                    if out.capacity() - out.len() < 1 << 20 {
-                        out.try_reserve(CHUNK).map_err(|_| {
-                            Error::Io(std::io::Error::from(std::io::ErrorKind::OutOfMemory))
-                        })?;
-                    }
-                    put(id, &mut out);
+        for id in self.scope_ids(scope, rows) {
+            let id = id.ok_or(Error::OutOfRange)?;
+            if Some(id) != title {
+                if out.capacity() - out.len() < 1 << 20 {
+                    out.try_reserve(CHUNK).map_err(no_room)?;
                 }
-                since += 1;
-                if since == COPY_STEP {
-                    progress.step(since)?;
-                    since = 0;
-                }
+                put(id, &mut out)?;
+            }
+            since += 1;
+            if since == COPY_STEP {
+                progress.step(since)?;
+                since = 0;
             }
         }
         progress.step(since)?;
+        Ok(out)
+    }
+
+    /// A new, unsaved comma-separated document holding the rows `scope`
+    /// takes of `rows` (ranges of shown row numbers) and the columns `cols`,
+    /// in that order, with the columns' types and protection. With `header`
+    /// the title row comes first. Cancel stops it with [`Error::Cancelled`]
+    /// and nothing kept.
+    pub fn copy_scoped(
+        &self,
+        scope: RowScope,
+        rows: &[Range<u64>],
+        cols: &[u32],
+        header: bool,
+        progress: &Progress,
+    ) -> Result<Document, Error> {
+        let dialect = Dialect::new(b',', Some(b'"'))?;
+        let field = |v: &str, out: &mut String| scan::write_field(v, dialect, out);
+        let out = self.scoped_text(scope, rows, cols, header, progress, ',', field, usize::MAX)?;
         let opts = OpenOptions {
             dialect: Some(dialect),
             encoding: Some(Encoding::Utf8),
@@ -250,6 +359,12 @@ impl Document {
             })
             .collect();
         doc.set_column_types(crate::coltype::ColumnTypes::from_list(types));
+        let protected: Vec<u32> = (0u32..)
+            .zip(cols)
+            .filter(|&(_, &c)| self.is_protected(c))
+            .map(|(k, _)| k)
+            .collect();
+        doc.set_protected(&protected);
         doc.mark_modified();
         progress.step(0)?;
         Ok(doc)

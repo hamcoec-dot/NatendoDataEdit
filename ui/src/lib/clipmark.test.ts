@@ -8,7 +8,7 @@ const sources = Object.entries(import.meta.glob("../**/*.{svelte,ts}", { query: 
 const app = sources.find(([f]) => f.endsWith("/App.svelte"))?.[1] ?? "";
 
 /** Anything that fills the clipboard (or takes hold of it to do so). */
-const WRITES = /navigator\s*\??\.\s*clipboard(?!\.readText\()|execCommand|clipboardData\??\.setData|\.copyToClipboard\(/;
+const WRITES = /navigator\s*\??\.\s*clipboard(?!\.readText\()|execCommand|clipboardData\??\.setData|\.copyToClipboard\(|\.copyPartToClipboard\(/;
 
 describe("clipboard writes", () => {
   it("all go through clipmark, which records the tab they came from", () => {
@@ -23,10 +23,10 @@ describe("clipboard writes", () => {
   });
 
   it("each name what they copy from", () => {
-    const CALL = /(?<![\w.]|function )(writeClipboard|writeClipboardItems|copiedFrom|engineCopy|nativeCopy)\(/;
+    const CALL = /(?<![\w.]|function )(writeClipboard|writeClipboardItems|copiedFrom|engineCopy|engineCopyPart|nativeCopy)\(/;
     const calls = sources.flatMap(([f, text]) => text.split("\n").flatMap((line) => (CALL.test(line) ? [`${f.split("/").pop()}: ${line.trim()}`] : [])));
     // A new call goes in here with the sources of what it copies: every tab or file the data was read from.
-    const named = calls.map((c) => /(\[[^[\]]*\]\)|, (from|setsFrom|relationsFrom|gapsFrom)\)|copiedFrom\(\)|engineCopy\(t,|onScreen\(\)\]\))/.test(c) ? "" : c);
+    const named = calls.map((c) => /(\[[^[\]]*\]\)|, (from|setsFrom|relationsFrom|gapsFrom)\)|copiedFrom\(\)|engineCopy\(t,|engineCopyPart\(t,|onScreen\(\)\]\))/.test(c) ? "" : c);
     expect(calls.length).toBeGreaterThan(10);
     expect(named.filter(Boolean)).toEqual([]);
   });

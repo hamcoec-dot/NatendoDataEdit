@@ -1,7 +1,7 @@
 // Every clipboard write goes through here, so the app knows which tabs the clipboard was filled from: a paste or
 // Import from clipboard of data from a private or encrypted tab keeps that tab's marks. (clipmark.test.ts fails on a
 // write anywhere else.)
-import { backend, type DropArea } from "./backend";
+import { backend, type CellsPart, type DropArea } from "./backend";
 
 /** What copied data came from: a tab, or something not open: an import screen's preview, the files of a combine, or
  *  files the engine kept itself (folder-search results, the picked patch or database). Never a file by name. */
@@ -91,6 +91,13 @@ export async function writeClipboardItems(items: ClipboardItems, from: Source[])
 /** A large copy, put on the clipboard by the engine. */
 export async function engineCopy(from: { id: number }, areas: DropArea[], side: boolean, skip: number[], names: number[] | null): Promise<number | null> {
   const seq = await backend().copyToClipboard(from.id, areas, side, skip, names);
+  copiedFrom(from);
+  return seq;
+}
+
+/** Hidden cells (or, with none, the shown ones), put on the clipboard by the engine. */
+export async function engineCopyPart(from: { id: number }, rows: [number, number][], part: CellsPart, header: boolean): Promise<number | null> {
+  const seq = await backend().copyPartToClipboard(from.id, rows, part, header);
   copiedFrom(from);
   return seq;
 }

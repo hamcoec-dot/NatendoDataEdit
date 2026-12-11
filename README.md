@@ -470,6 +470,15 @@ everything is also in command search.
   copy of a private file is private, and a copy of a tab from an encrypted
   file is private and offers to save encrypted. It is refused while the file
   loads, is busy, or shows an earlier step.
+- **Shown cells only and hidden cells only**: right-click a tab (or the File
+  menu) › Make a copy of this tab: shown cells only, or hidden cells only.
+  Row filters and hand-hidden rows, Filter columns and hand-hidden columns all
+  count. Hidden cells only gives one new tab: the hidden rows, the hidden
+  columns, or (with both) where they cross; with nothing hidden it copies what
+  is shown and says so. The same is there for a selection (Tools › Hidden
+  cells in the selection to a new tab, or Copy selection to another file ›
+  New file from the hidden cells) and for the clipboard (Edit › Copy hidden
+  cells). The column names come along and your tab is not changed.
 - **Tab colour** (right-click a tab › Tab colour…, or File menu): eight
   colours and none, drawn as a thick line under the tab (a line Windows high
   contrast keeps), and said by screen readers ("march.csv, tab colour

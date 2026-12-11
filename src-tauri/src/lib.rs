@@ -2363,6 +2363,59 @@ async fn copy_selection_doc(
     blocking(move || docs.copy_selection(doc, &rows, &cols, header)).await
 }
 
+/// Shown or hidden cells of tab `doc` in a new tab.
+#[tauri::command]
+async fn copy_part_doc(
+    docs: DocsState<'_>,
+    doc: u32,
+    rows: Vec<(u64, u64)>,
+    part: docs::CellsPart,
+    header: bool,
+) -> CmdResult<DocInfo> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.copy_part(doc, &rows, &part, header)).await
+}
+
+/// The same put on the clipboard. Gives the clipboard's change count.
+#[tauri::command]
+async fn copy_part_to_clipboard(
+    window: tauri::Window,
+    docs: DocsState<'_>,
+    doc: u32,
+    rows: Vec<(u64, u64)>,
+    part: docs::CellsPart,
+    header: bool,
+) -> CmdResult<Option<u32>> {
+    let docs = docs.inner().clone();
+    #[cfg(windows)]
+    let owner = window.hwnd().map_or(0, |h| h.0 as isize);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        0
+    };
+    blocking(move || {
+        docs.copy_part_text(doc, &rows, &part, header, |text| {
+            clip::set_text(text, owner).map_err(|e| CmdError::new("clipboard", e))
+        })?;
+        let seq = clip::sequence();
+        docs.clip_copied(doc, seq);
+        Ok(seq)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn hidden_rows_in(
+    docs: DocsState<'_>,
+    doc: u32,
+    rows: Vec<(u64, u64)>,
+    header: bool,
+) -> CmdResult<u64> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.hidden_rows_in(doc, &rows, header)).await
+}
+
 /// Whether tab `doc` is a Duplicate of a tab from an encrypted file.
 #[tauri::command]
 fn encrypted_copy(docs: DocsState<'_>, doc: u32) -> CmdResult<bool> {
@@ -6629,6 +6682,9 @@ pub fn run() {
             data_op_new_tab,
             recipe_run_new_tab,
             copy_selection_doc,
+            copy_part_doc,
+            copy_part_to_clipboard,
+            hidden_rows_in,
             encrypted_copy,
             clip_copied,
             clip_copied_files,
