@@ -6206,6 +6206,13 @@ async fn recovery_discard(index: u32) -> CmdResult<()> {
 
 /// Everything kept (recovery copies and earlier saves) for the Recovery
 /// files window: names, short folders, sizes and opaque ids, no paths.
+/// Which rows of the last Recovery files listing match a search text; reads
+/// nothing from the disk. Answers with ids and the search's number only.
+#[tauri::command]
+async fn recovery_manage_search(text: String, seq: u64, tz: i32) -> CmdResult<recovery::Found> {
+    blocking(move || recovery::manage_search(&text, seq, tz)).await
+}
+
 #[tauri::command]
 async fn recovery_manage_list(docs: DocsState<'_>) -> CmdResult<recovery::ManagedList> {
     let docs = docs.inner().clone();
@@ -6773,6 +6780,7 @@ pub fn run() {
             recovery_open,
             recovery_discard,
             recovery_manage_list,
+            recovery_manage_search,
             recovery_manage_open,
             recovery_manage_open_earlier,
             recovery_manage_compare,

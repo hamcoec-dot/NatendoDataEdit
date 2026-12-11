@@ -73,6 +73,7 @@ pub mod pdf;
 pub mod pivot;
 pub mod privacy;
 pub mod profile;
+pub mod qsearch;
 pub mod receipt;
 pub mod recipe;
 pub mod relations;

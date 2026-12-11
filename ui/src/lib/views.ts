@@ -141,6 +141,10 @@ export interface RecentQuery {
   when?: "" | "today" | "week" | "month" | "older";
   /** Local midnight today, in milliseconds. */
   today?: number;
+  /** Minutes the local time is ahead of UTC (dates in the text). */
+  tz?: number;
+  /** This search's number; the answer carries it back. */
+  seq?: number;
   limit?: number;
 }
 
@@ -149,6 +153,9 @@ export interface RecentList {
   total: number;
   matched: number;
   types: string[];
+  seq: number;
+  /** One line when the typed text was searched as plain words. */
+  hint: string | null;
 }
 export interface FolderItem {
   index: number;

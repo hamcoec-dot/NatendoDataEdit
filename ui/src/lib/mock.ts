@@ -77,7 +77,7 @@ import { parseTsv, toTsv } from "./tsv";
 import { runCleaner, type Cleaner, type CleanPreview, type CleanSpec, type ExampleSpec } from "./clean";
 import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentList, RecentQuery, Summary, View } from "./views";
 import type { Finding, PrivateKind, PrivateState, SafeCopy, SafeCopyReport, SplitReport, Written, TableReport, RaggedList, RowText, RowRepair, SameShape, DateScan, Totals } from "./backend";
-import type { Autosaved, ManagedDeleted, ManagedItem, ManagedKind, ManagedList, ManagedOlder, ManagedTotals, RecoveryItem, Suggestions, VersionItem } from "./m9";
+import type { Autosaved, ManagedDeleted, ManagedFound, ManagedItem, ManagedKind, ManagedList, ManagedOlder, ManagedTotals, RecoveryItem, Suggestions, VersionItem } from "./m9";
 import { tidyTitleList } from "./titles";
 import { apartTitles } from "./newtab";
 import type { NewTabResult } from "./backend";
@@ -95,6 +95,7 @@ import { shapeMatches, stubInsights } from "./insights";
 import { describe as ruleWords, mockFormula, mockLearn, PREVIEW_LOOK, PREVIEW_ROWS, MAX_OUTLIERS, programCols, ruleProblem, runParts, shape as ruleShape, type LearnReport, type OddKind, type Outliers, type Program, type RulePreview } from "./rule";
 import { stubFacets } from "./facets";
 import { previewOf, simulateJoin } from "./joins";
+import { fold, qsearch } from "./mockQsearch";
 import * as cm from "./contractMock";
 
 const FIRST = ["Ada", "Bo", "Cy", "Dee", "Eli", "Fay", "Gus", "Hal", "Ivy", "Jo"];
@@ -3956,22 +3957,23 @@ export class MockBackend implements Backend {
     const name = (p: string) => p.split("/").at(-1)!;
     const ext = (p: string) => name(p).split(".").at(-1)!.toLowerCase();
     const plainText = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-    const words = plainText(q.text ?? "").split(/\s+/).filter(Boolean);
+    const parsed = qsearch(q.text ?? "", { now: Date.now(), tz: q.tz ?? 0, sizeOk: false });
     const since = (t: number | null, ms: number) => t !== null && t >= ms;
     const days = (n: number) => Date.now() - n * 86_400_000;
     const found = this.recent.filter(([, p, t]) => {
       const when = q.when === "today" ? since(t, q.today ?? 0) : q.when === "week" ? since(t, days(7)) : q.when === "month" ? since(t, days(30)) : q.when === "older" ? !since(t, days(30)) : true;
-      const hay = plainText(p.replace(/\//g, "\\"));
-      return when && (!q.ext || ext(p) === q.ext) && words.every((w) => hay.includes(w));
+      const full = p.replace(/\//g, "\\");
+      const folder = full.slice(0, full.lastIndexOf("\\"));
+      return when && (!q.ext || ext(p) === q.ext) && parsed.matches({ path: plainText(full), name: plainText(name(p)), folder: plainText(folder), ext: ext(p), when: t, size: null });
     });
-    const plain = !words.length && !q.ext && !q.when;
+    const plain = !(q.text ?? "").trim() && !q.ext && !q.when;
     const shown = found.slice(0, Math.min(q.limit ?? (plain ? 15 : 200), 200));
     const items = shown.map(([id, p, opened]) => {
       const parts = p.split("/").slice(1, -1);
       const twin = shown.some(([j, other]) => j !== id && name(other) === name(p));
       return { id, name: name(p), folder: (parts.length ? parts : ["C:"]).slice(twin ? -2 : -1).join("\\"), open_doc: this.openAt(p), opened };
     });
-    return { items, total: this.recent.length, matched: found.length, types: [...new Set(this.recent.map(([, p]) => ext(p)))].sort() };
+    return { items, total: this.recent.length, matched: found.length, types: [...new Set(this.recent.map(([, p]) => ext(p)))].sort(), seq: q.seq ?? 0, hint: parsed.hint };
   }
   async recentRemove(ids: string[]): Promise<void> {
     this.recent = this.recent.filter(([id]) => !ids.includes(id));
@@ -4102,6 +4104,18 @@ export class MockBackend implements Backend {
     this.calls.push("recoveryManageList");
     if (this.managedDelay) await new Promise((r) => setTimeout(r, this.managedDelay));
     return { items: this.managed.map((i) => ({ ...i })), totals: this.managedTotals(), truncated: false };
+  }
+  async recoveryManageSearch(text: string, seq: number, tz: number): Promise<ManagedFound> {
+    this.calls.push(`recoveryManageSearch:${text}`);
+    const q = qsearch(text, { now: Date.now(), tz, sizeOk: true });
+    const ids = this.managed
+      .filter((i) => {
+        const name = i.private ? "Private file" : i.name;
+        const folder = i.private ? "" : i.folder;
+        return q.matches({ path: fold(folder ? `${folder}\\${name}` : name), name: fold(name), folder: fold(folder), ext: i.private ? "" : (name.split(".").at(-1) ?? "").toLowerCase(), when: i.saved * 1000, size: i.bytes });
+      })
+      .map((i) => i.id);
+    return { seq, ids, hint: q.hint };
   }
   private managedItem(id: number): ManagedItem {
     const m = this.managed.find((i) => i.id === id);

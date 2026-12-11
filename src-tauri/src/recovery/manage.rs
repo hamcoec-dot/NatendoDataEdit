@@ -84,9 +84,67 @@ struct Rec {
     damaged: bool,
 }
 
+/// What a search looks at in one row (all folded, kept from the listing so a
+/// search never reads the disk). A private row offers only its label.
+#[derive(Debug, Clone)]
+struct Hay {
+    id: u64,
+    path: String,
+    name: String,
+    /// The full folder; it never leaves the backend.
+    folder: String,
+    ext: String,
+    saved_ms: i64,
+    bytes: u64,
+}
+
+fn hay_of(id: u64, name: &str, folder: &Path, saved: u64, bytes: u64, private: bool) -> Hay {
+    use natendo_engine::qsearch::fold;
+    let (name, folder, ext) = if private {
+        ("Private file".to_string(), String::new(), String::new())
+    } else {
+        let folder = if folder.as_os_str().is_empty() {
+            String::new()
+        } else {
+            crate::extras::shown_path(folder)
+        };
+        let ext = Path::new(name)
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        (name.to_string(), folder, ext)
+    };
+    let path = if folder.is_empty() {
+        name.clone()
+    } else {
+        format!("{folder}\\{name}")
+    };
+    Hay {
+        id,
+        path: fold(&path),
+        name: fold(&name),
+        folder: fold(&folder),
+        ext: fold(&ext),
+        saved_ms: i64::try_from(saved.saturating_mul(1000)).unwrap_or(i64::MAX),
+        bytes,
+    }
+}
+
+/// The rows a search keeps.
+#[derive(Debug, Clone, Serialize)]
+pub struct Found {
+    /// The number of the search this answers.
+    pub seq: u64,
+    /// Ids of the matching rows (newest first); never names or paths.
+    pub ids: Vec<u64>,
+    /// A one-line note when the text was searched as plain words.
+    pub hint: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Listing {
     recs: Vec<Rec>,
+    hay: Vec<Hay>,
     totals: Totals,
     next_id: u64,
 }
@@ -217,6 +275,7 @@ fn list_with(s: &Store, private: &dyn Fn(&Path) -> bool, max_rows: usize) -> Man
     let mut totals = Totals::default();
     let mut recs: Vec<Rec> = Vec::new();
     let mut items: Vec<ManagedItem> = Vec::new();
+    let mut hay: Vec<Hay> = Vec::new();
     let mut next = lock(&s.managed).next_id;
     let mut truncated = false;
     let session = format!("{}-", s.session);
@@ -286,6 +345,17 @@ fn list_with(s: &Store, private: &dyn Fn(&Path) -> bool, max_rows: usize) -> Man
             };
             let bytes = md.len() + meta_len.unwrap_or(0);
             let can_compare = source.as_deref().is_some_and(&mut originals);
+            hay.push(hay_of(
+                next,
+                &name,
+                source
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new("")),
+                saved,
+                bytes,
+                is_private,
+            ));
             items.push(ManagedItem {
                 id: next,
                 kind: Kind::Unsaved,
@@ -360,6 +430,17 @@ fn list_with(s: &Store, private: &dyn Fn(&Path) -> bool, max_rows: usize) -> Man
                     .and_then(|x| x.to_str())
                     .and_then(|x| x.parse::<u64>().ok())
                     .map_or_else(|| secs_of(md.modified()), |ms| ms / 1000);
+                hay.push(hay_of(
+                    next,
+                    &name,
+                    source
+                        .as_deref()
+                        .and_then(Path::parent)
+                        .unwrap_or(Path::new("")),
+                    saved,
+                    md.len(),
+                    secret,
+                ));
                 items.push(ManagedItem {
                     id: next,
                     kind: Kind::Earlier,
@@ -391,6 +472,7 @@ fn list_with(s: &Store, private: &dyn Fn(&Path) -> bool, max_rows: usize) -> Man
     items.sort_by_key(|i| std::cmp::Reverse(i.saved));
     *lock(&s.managed) = Listing {
         recs,
+        hay,
         totals: totals.clone(),
         next_id: next,
     };
@@ -398,6 +480,45 @@ fn list_with(s: &Store, private: &dyn Fn(&Path) -> bool, max_rows: usize) -> Man
         items,
         totals,
         truncated,
+    }
+}
+
+/// Which rows of the last listing match `text` (see `natendo_engine::qsearch`).
+/// Looks only at what the listing kept in memory.
+pub fn manage_search(text: &str, seq: u64, tz: i32) -> CmdResult<Found> {
+    Ok(search_in(store()?, text, seq, tz, now_secs() * 1000))
+}
+
+fn search_in(s: &Store, text: &str, seq: u64, tz: i32, now_ms: u64) -> Found {
+    use natendo_engine::qsearch::{Options, Query, Row};
+    let q = Query::parse(
+        text,
+        &Options {
+            now_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
+            tz_min: tz,
+            size_ok: true,
+        },
+    );
+    let l = lock(&s.managed);
+    let ids = l
+        .hay
+        .iter()
+        .filter(|h| {
+            q.matches(&Row {
+                path: &h.path,
+                name: &h.name,
+                folder: &h.folder,
+                ext: &h.ext,
+                when: Some(h.saved_ms),
+                size: Some(h.bytes),
+            })
+        })
+        .map(|h| h.id)
+        .collect();
+    Found {
+        seq,
+        ids,
+        hint: q.hint().map(str::to_string),
     }
 }
 
@@ -1258,6 +1379,52 @@ mod tests {
         let d = delete_in(&s, &ids);
         assert_eq!(d.removed.len(), 2);
         assert!(!s.versions.join("k9").exists());
+    }
+
+    #[test]
+    fn search_uses_the_listing_in_memory_and_never_names_a_private_file() {
+        let s = store_at("nde-manage-search");
+        let secret = abs(&["Secret", "Folder", "roster.csv"]);
+        let secret_dir = PathBuf::from(abs(&["Secret"]));
+        put_copy(&s, "dead-1", 1, "roster.csv", Some(&secret), 100);
+        put_version(&s, "k9", &secret, 7_000_000);
+        let t = abs(&["Made", "Alpha", "Turnout 2026.csv"]);
+        put_copy(&s, "dead-1", 2, "Turnout 2026.csv", Some(&t), 90);
+        let e = abs(&["Made", "Beta", "\u{c9}tude.tsv"]);
+        put_version(&s, "k1", &e, 5_000_000);
+        let l = list_in(&s, &|p: &Path| p.starts_with(&secret_dir));
+        let id_of_name = |n: &str| l.items.iter().find(|i| i.name == n).unwrap().id;
+        let (tid, eid) = (id_of_name("Turnout 2026.csv"), id_of_name("\u{c9}tude.tsv"));
+        let now = 1_000_000_000_000;
+        let find = |text: &str| search_in(&s, text, 3, 0, now);
+        assert_eq!(find("").ids.len(), 4);
+        let f = find("turnout OR etude");
+        assert_eq!((f.seq, f.hint.is_none()), (3, true));
+        assert_eq!(f.ids.len(), 2);
+        assert!(f.ids.contains(&tid) && f.ids.contains(&eid));
+        assert_eq!(find("tur*out 20?6").ids, vec![tid]);
+        assert_eq!(find("-turnout -private").ids, vec![eid]);
+        assert_eq!(find("ext:tsv").ids, vec![eid]);
+        assert_eq!(find("folder:beta").ids, vec![eid]);
+        assert_eq!(find("size:<1mb").ids.len(), 4);
+        assert_eq!(find("size:>1gb").ids.len(), 0);
+        assert_eq!(find("saved:1970-01-01").ids.len(), 4);
+        assert_eq!(find("saved:>1970-01-01").ids.len(), 0);
+        // A private row has no name, folder or type to find; only its label.
+        assert!(find("roster").ids.is_empty());
+        assert!(find("secret").ids.is_empty());
+        assert!(find("folder:secret").ids.is_empty());
+        assert!(find("ext:csv").ids.len() == 1);
+        assert_eq!(find("private").ids.len(), 2);
+        // A mistake gives a hint and plain words; the reply holds ids only.
+        let bad = find("turnout OR");
+        assert!(bad
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.contains("plain words")));
+        assert!(bad.ids.is_empty());
+        let json = serde_json::to_string(&find("folder:made")).unwrap();
+        assert!(!json.contains("Made") && !json.contains("Alpha"), "{json}");
     }
 
     #[test]

@@ -84,6 +84,10 @@ pub struct RecentQuery {
     pub when: String,
     /// Local midnight today, in milliseconds (the page knows the time zone).
     pub today: u64,
+    /// Minutes the local time is ahead of UTC (for dates in the text).
+    pub tz: i32,
+    /// The page's search number, sent back so it can drop old answers.
+    pub seq: u64,
     pub limit: Option<usize>,
 }
 
@@ -95,6 +99,10 @@ pub struct RecentList {
     pub matched: usize,
     /// The file types on the list.
     pub types: Vec<String>,
+    /// The number of the search this answers.
+    pub seq: u64,
+    /// A one-line note when the typed text was searched as plain words.
+    pub hint: Option<String>,
 }
 
 const DAY_MS: u64 = 86_400_000;
@@ -621,8 +629,15 @@ impl Recent {
             .collect();
         let total = list.len();
         let text: String = q.text.chars().take(500).collect();
-        let words: Vec<String> = text.split_whitespace().map(searchable).collect();
-        let plain = words.is_empty() && q.ext.is_empty() && q.when.is_empty();
+        let parsed = natendo_engine::qsearch::Query::parse(
+            &text,
+            &natendo_engine::qsearch::Options {
+                now_ms: now.min(i64::MAX as u64) as i64,
+                tz_min: q.tz,
+                size_ok: false,
+            },
+        );
+        let plain = parsed.is_empty() && q.ext.is_empty() && q.when.is_empty();
         list.retain(|e| {
             let since = |ms: u64| e.opened.is_some_and(|t| t >= ms);
             let when = match q.when.as_str() {
@@ -634,9 +649,20 @@ impl Recent {
                 _ => true,
             };
             when && (q.ext.is_empty() || extension_of(&e.path) == q.ext) && {
-                words.is_empty() || {
-                    let hay = searchable(&shown_path(&e.path));
-                    words.iter().all(|w| hay.contains(w.as_str()))
+                parsed.is_empty() || {
+                    // Private files are gone from the list already, so no
+                    // private name can be matched here.
+                    let path = searchable(&shown_path(&e.path));
+                    let name = searchable(&name_of(&e.path));
+                    let folder = e.path.parent().map(|d| searchable(&shown_path(d)));
+                    parsed.matches(&natendo_engine::qsearch::Row {
+                        path: &path,
+                        name: &name,
+                        folder: folder.as_deref().unwrap_or(""),
+                        ext: &extension_of(&e.path),
+                        when: e.opened.map(|t| t.min(i64::MAX as u64) as i64),
+                        size: None,
+                    })
                 }
             }
         });
@@ -667,6 +693,8 @@ impl Recent {
             total,
             matched,
             types: types.into_iter().collect(),
+            seq: q.seq,
+            hint: parsed.hint().map(str::to_string),
         }
     }
 
@@ -1445,9 +1473,69 @@ mod tests {
             ext: ext.into(),
             when: when.into(),
             today: now - 1_000,
+            tz: 0,
+            seq: 0,
             limit: None,
         };
         r.search(&q, &[], now, |p, _| vec![None; p.len()])
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_power_search_operators_fields_and_hints() {
+        let dir = crate::testdir::path("natendo-recent-power");
+        let now = 100 * DAY_MS;
+        let made: Vec<(String, Option<u64>)> = vec![
+            (r"C:\Made\Alpha\Turnout 2026.csv".into(), Some(now)),
+            (r"C:\Made\Beta\roster.tsv".into(), Some(now - 3 * DAY_MS)),
+            (r"C:\Made\Gamma\Étude.csv".into(), None),
+            (r"C:\Made\Gamma\secret.ndenc".into(), None),
+        ];
+        let r = listed(&dir, &made);
+        let n = |t: &str| find(&r, t, "", "", now).matched;
+        assert_eq!(n("turnout OR roster"), 2);
+        assert_eq!(n("turnout | roster"), 2);
+        assert_eq!(n("NOT turnout"), 2);
+        assert_eq!(n("-turnout -roster"), 1);
+        assert_eq!(n("tur*out 20?6"), 1);
+        assert_eq!(n("etude"), 1);
+        assert_eq!(n("folder:gamma"), 1);
+        assert_eq!(n("ext:csv"), 2);
+        assert_eq!(n("ext:csv,tsv name:ro*"), 1);
+        assert_eq!(n("opened:1970-04-11"), 1);
+        assert_eq!(n("saved:>=1970-04-01 opened:<=1970-04-11"), 2);
+        assert_eq!(n("opened:7d"), 2);
+        // Old entries with no time never match a date term.
+        assert_eq!(n("opened:<1d"), 1);
+        // The encrypted file is never matched, not even by name.
+        assert_eq!(n("secret"), 0);
+        assert_eq!(n("secret OR zzz"), 0);
+        // The dropdowns still combine with the typed text.
+        assert_eq!(find(&r, "turnout OR roster", "tsv", "", now).matched, 1);
+        assert_eq!(find(&r, "turnout OR roster", "", "today", now).matched, 1);
+        // A mistake gives a hint and plain words; the answer carries the number.
+        let q = RecentQuery {
+            text: "turnout OR".into(),
+            seq: 7,
+            ..Default::default()
+        };
+        let l = r.search(&q, &[], now, |p, _| vec![None; p.len()]);
+        assert_eq!(l.seq, 7);
+        assert_eq!(l.matched, 0);
+        assert!(l.hint.as_deref().is_some_and(|h| h.contains("plain words")));
+        assert_eq!(n("size:>1mb"), 0);
+        let q = RecentQuery {
+            text: "size:>1mb".into(),
+            ..Default::default()
+        };
+        let l = r.search(&q, &[], now, |p, _| vec![None; p.len()]);
+        assert_eq!(
+            l.hint.as_deref(),
+            Some("size: works in Recovery files, searching as plain words")
+        );
+        // Any typed text lists up to the larger number; none lists the newest 15.
+        assert!(find(&r, "", "", "", now).hint.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

@@ -247,6 +247,62 @@ const plantVersion = (key, original, ms, text) => {
     await sleep(600);
     ok(!fs.existsSync(tmp), "the old temporary file was removed");
 
+    // ---- speed: 10,000 made-up copies, worst-case wildcard searches ----
+    await p.getByRole("button", { name: "Close", exact: true }).click();
+    for (const f of fs.readdirSync(REC)) fs.rmSync(path.join(REC, f), { force: true, recursive: true });
+    for (const f of fs.readdirSync(VER)) fs.rmSync(path.join(VER, f), { force: true, recursive: true });
+    const text9 = csv(2, "P");
+    for (let i = 0; i < 10000; i++) plantCopy(100 + i, `turnout ${i}.${i % 3 ? "csv" : "tsv"}`, path.join(ORIG, `Archive ${i % 37}`, `turnout ${i}.csv`), i % 90, text9);
+    await openWindow(p);
+    await p.locator(".rec-list li").first().waitFor({ timeout: 60000 });
+    const WORST = [
+      "turnout",
+      "*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*z",
+      Array.from({ length: 20 }, (_, i) => `*a*e*i*o*u*t*r*n*s*${i % 2 ? "?" : ""}z`).join(" OR "),
+      "?".repeat(100) + "z",
+      "turnout 9?? NOT (archiv* OR sample*) ext:csv,tsv size:>1b saved:<60d",
+      "folder:*sample*made* name:*turn*out* *1*2*3*4*5*6*7*8*9*0*",
+      '"turnout 99',
+    ];
+    const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    for (const text of WORST) {
+      const ts = [];
+      let last = null;
+      for (let i = 0; i < 7; i++) {
+        const r = await p.evaluate(async (t) => {
+          const t0 = performance.now();
+          const f = await window.__TAURI_INTERNALS__.invoke("recovery_manage_search", { text: t, seq: 1, tz: 0 });
+          return { ms: performance.now() - t0, n: f.ids.length, hint: f.hint, keys: Object.keys(f).join(",") };
+        }, text);
+        ts.push(r.ms);
+        last = r;
+      }
+      ok(med(ts) < 100, `recovery_manage_search "${text.slice(0, 40)}${text.length > 40 ? "..." : ""}" over 10,000 rows: median ${med(ts).toFixed(1)} ms (max ${Math.max(...ts).toFixed(1)}), ${last.n} ids${last.hint ? `, hint "${last.hint}"` : ""}`);
+      ok(last.keys === "seq,ids,hint", "the answer holds only the number, ids and a hint");
+    }
+    // Typed text to the matching rows on screen (includes the 120 ms pause).
+    const typed = await p.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const input = document.querySelector(".rec-search");
+          const start = performance.now();
+          const seen = new MutationObserver(() => {
+            if (!/\b2 match/.test(document.body.innerText)) return;
+            seen.disconnect();
+            resolve(performance.now() - start);
+          });
+          seen.observe(document.body, { subtree: true, childList: true, characterData: true });
+          input.value = '"turnout 999." OR "turnout 998."';
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }),
+    );
+    ok(typed < 100 + 120 + 80, `typed search on screen with 10,000 rows: ${typed.toFixed(1)} ms (includes the 120 ms pause)`);
+    ok((await p.locator("body").innerText()).includes("2 match"), "an OR search of 10,000 rows lists the 2 files");
+    await p.screenshot({ path: path.join(WORK, "search-10000.png") });
+    await p.getByRole("button", { name: "Close", exact: true }).click();
+    await openWindow(p);
+    await p.getByRole("button", { name: "Show folder…" }).waitFor({ timeout: 60000 });
+
     // ---- Show folder warns first ----
     await p.getByRole("button", { name: "Show folder…" }).click();
     await ask.waitFor();

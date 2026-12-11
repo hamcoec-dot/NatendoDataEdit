@@ -10,7 +10,7 @@ import type { ColumnType, ColumnTypes } from "./readers";
 import type { FillRule, LearnReport, Outliers, Program, RulePreview } from "./rule";
 import type { Cleaner, CleanPreview, CleanSpec, ExampleSpec, SplitName } from "./clean";
 import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentList, RecentQuery, SubtotalSpec, Summary, View } from "./views";
-import type { Autosaved, ManagedDeleted, ManagedKind, ManagedList, ManagedOlder, ManagedTotals, RecoveryItem, Suggestions, VersionItem } from "./m9";
+import type { Autosaved, ManagedDeleted, ManagedFound, ManagedKind, ManagedList, ManagedOlder, ManagedTotals, RecoveryItem, Suggestions, VersionItem } from "./m9";
 
 import { decodeViewport, type ViewportData } from "./binary";
 import { MockBackend } from "./mock";
@@ -2474,6 +2474,8 @@ export interface Backend {
   recoveryDiscard(index: number): Promise<void>;
   /** The Recovery files window: every kept copy and earlier save (names, short folders, ids). */
   recoveryManageList(): Promise<ManagedList>;
+  /** Which rows of the last listing match a search text (ids; reads no disk). */
+  recoveryManageSearch(text: string, seq: number, tz: number): Promise<ManagedFound>;
   recoveryManageOpen(id: number): Promise<DocInfo>;
   recoveryManageOpenEarlier(id: number, label: string): Promise<DocInfo>;
   /** The kept copy and the differences from its original, as two new tabs. */
@@ -3441,6 +3443,9 @@ class TauriBackend implements Backend {
   }
   recoveryManageList() {
     return call<ManagedList>("recovery_manage_list");
+  }
+  recoveryManageSearch(text: string, seq: number, tz: number) {
+    return call<ManagedFound>("recovery_manage_search", { text, seq, tz });
   }
   recoveryManageOpen(id: number) {
     return call<DocInfo>("recovery_manage_open", { id });

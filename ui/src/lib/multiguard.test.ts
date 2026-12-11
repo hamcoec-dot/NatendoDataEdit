@@ -208,6 +208,7 @@ const NOT_WRITES = [
   "recoveryOpen",
   "recoveryDiscard",
   "recoveryManageList",
+  "recoveryManageSearch",
   "recoveryManageOpen",
   "recoveryManageOpenEarlier",
   "recoveryManageCompare",

@@ -4,9 +4,11 @@
   // once; a middle-click opens one in a new tab and keeps the list open, so
   // several middle-clicks open several files. What is typed stays here and
   // in the search call: it is never logged or saved.
+  import { untrack } from "svelte";
   import { backend } from "./backend";
   import FormShell from "./FormShell.svelte";
   import RecentMenu from "./RecentMenu.svelte";
+  import SearchHelp from "./SearchHelp.svelte";
   import type { RecentItem, RecentList, RecentQuery } from "./views";
 
   interface Props {
@@ -37,18 +39,37 @@
   const items = $derived(found?.items ?? []);
   const filtered = $derived(!!(text.trim() || ext || when));
 
+  // Each search has a number and only the newest answer is used. Typing
+  // waits a moment (~120 ms) so a fast typist sends fewer searches; the
+  // first search (the newest 15) and the dropdowns go at once.
   $effect(() => {
     void version;
-    const query: RecentQuery = { text, ext, when, today: new Date().setHours(0, 0, 0, 0) };
-    const mine = ++asked;
-    waiting = backend()
-      .recentFiles(query)
-      .then((l) => {
-        if (mine !== asked) return;
-        found = l;
-        if (!l.total) picked = new Map();
-      })
-      .catch(() => {});
+    const t = text;
+    const query: RecentQuery = { text: t, ext, when, today: new Date().setHours(0, 0, 0, 0), tz: -new Date().getTimezoneOffset() };
+    const run = (): Promise<void> => {
+      const mine = ++asked;
+      return backend()
+        .recentFiles({ ...query, seq: mine })
+        .then((l) => {
+          if (mine !== asked || l.seq !== mine) return;
+          found = l;
+          if (!l.total) picked = new Map();
+        })
+        .catch(() => {});
+    };
+    if (untrack(() => found) === null || !t.trim()) {
+      waiting = run();
+      return;
+    }
+    // Replies to older searches are dropped; Enter waits for this one, so it opens what the typed text found.
+    asked++;
+    let release = (): void => {};
+    waiting = new Promise<void>((res) => (release = res));
+    const timer = setTimeout(() => void run().then(release), 120);
+    return () => {
+      clearTimeout(timer);
+      release();
+    };
   });
 
   const isOpen = (r: RecentItem) => r.open_doc != null && openDocs.has(r.open_doc);
@@ -113,7 +134,8 @@
 <FormShell title="Open recent" wide {onClose} onEnter={() => void openPicked()}>
   <p class="note">Tick the files to open (each gets its own tab), double-click one, or middle-click files to open each in a new tab while this list stays open. Up and Down move; Enter opens; Delete takes a file off the list. Removing or clearing never touches a file, or Windows' own list of recent files.</p>
   <div class="row">
-    <input type="text" class="recent-search" aria-label="Search recent files" placeholder="Search by name or folder" autocomplete="off" spellcheck="false" bind:this={search} bind:value={text} onkeydown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); list?.querySelector("input")?.focus(); } }} />
+    <input type="text" class="recent-search" aria-label="Search recent files" placeholder="Search by name or folder (? for syntax)" autocomplete="off" spellcheck="false" bind:this={search} bind:value={text} onkeydown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); list?.querySelector("input")?.focus(); } }} />
+    <SearchHelp where="recent" />
     <select aria-label="File type" bind:value={ext}>
       <option value="">Any type</option>
       {#each found?.types ?? [] as t (t)}<option value={t}>.{t}</option>{/each}
@@ -126,6 +148,7 @@
       <option value="older">Older</option>
     </select>
   </div>
+  {#if found?.hint}<p class="note qhint" role="status">{found.hint}</p>{/if}
   {#if found}
     <p class="note count" role="status">
       {#if !found.total}

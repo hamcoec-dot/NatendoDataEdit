@@ -9,6 +9,7 @@
   import type { DialogButton } from "./Dialog.svelte";
   import FormShell from "./FormShell.svelte";
   import RecentMenu from "./RecentMenu.svelte";
+  import SearchHelp from "./SearchHelp.svelte";
   import type { ManagedItem, ManagedKind, ManagedTotals } from "./m9";
 
   interface Props {
@@ -29,6 +30,10 @@
   let truncated = $state(false);
   let failed = $state("");
   let text = $state("");
+  /** The rows the typed search keeps (null: no search). It is answered from the last listing in memory. */
+  let found = $state<Set<number> | null>(null);
+  let hint = $state("");
+  let asked = 0;
   let sort = $state<Sort>("newest");
   let days = $state(30);
   let picked = $state<Set<number>>(new Set());
@@ -62,17 +67,36 @@
     if (!secs) return "an unknown time";
     return new Date(secs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
-  const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  // Typing searches after a short pause. Each search has a number and only
+  // the newest answer is used. The backend looks at the last listing it made
+  // (nothing is read from the disk) and answers with ids; a private leftover
+  // can only be found by its label, never by its name or folder.
+  $effect(() => {
+    void items;
+    const t = text;
+    if (!t.trim()) {
+      asked++;
+      found = null;
+      hint = "";
+      return;
+    }
+    const timer = setTimeout(() => {
+      const mine = ++asked;
+      backend()
+        .recoveryManageSearch(t, mine, -new Date().getTimezoneOffset())
+        .then((r) => {
+          if (mine !== asked || r.seq !== mine) return;
+          found = new Set(r.ids);
+          hint = r.hint ?? "";
+        })
+        .catch(() => {});
+    }, 120);
+    return () => clearTimeout(timer);
+  });
 
-  /** What the search keeps: private leftovers have no name to find, so a search never lists them. */
+  /** What the search keeps. */
   const matching = $derived.by(() => {
-    const words = plain(text).split(/\s+/).filter(Boolean);
-    const list = (items ?? []).filter((i) => {
-      if (!words.length) return true;
-      if (i.private) return false;
-      const hay = plain(`${i.name} ${i.folder}`);
-      return words.every((w) => hay.includes(w));
-    });
+    const list = (items ?? []).filter((i) => !found || found.has(i.id));
     const by: Record<Sort, (a: ManagedItem, b: ManagedItem) => number> = {
       newest: (a, b) => b.saved - a.saved,
       oldest: (a, b) => a.saved - b.saved,
@@ -276,6 +300,7 @@
   </p>
   <div class="row">
     <input type="text" class="rec-search" aria-label="Search recovery files" placeholder="Search by file name or folder" autocomplete="off" spellcheck="false" bind:value={text} />
+    <SearchHelp where="recovery" />
     <select aria-label="Sort by" bind:value={sort}>
       <option value="newest">Newest first</option>
       <option value="oldest">Oldest first</option>
@@ -285,6 +310,7 @@
       <option value="za">Name Z to A</option>
     </select>
   </div>
+  {#if hint}<p class="note qhint" role="status">{hint}</p>{/if}
   {#if !items}
     <p class="note" role="status">Looking…</p>
   {:else}

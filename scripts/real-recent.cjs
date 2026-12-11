@@ -78,6 +78,15 @@ const start = async () => {
 const made = (n) =>
   Array.from({ length: n }, (_, i) => ({ path: `\\\\?\\C:\\MadeUp\\Archivé ${i % 37}\\Sample county\\turnout ${i}.${i % 3 ? "csv" : "tsv"}`, opened: Date.now() - i * 3_600_000 }));
 const seed = (n) => fs.writeFileSync(path.join(DATA, "recent.json"), JSON.stringify(made(n)));
+const WORST = [
+  // Worst-case wildcards: stars everywhere, 20 OR terms of 10 stars, brackets, NOT, fields, a bad query.
+  ["*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*z", ""],
+  [Array.from({ length: 20 }, (_, i) => `*a*e*i*o*u*t*r*n*s*${i % 2 ? "?" : ""}z`).join(" OR "), ""],
+  ["?".repeat(100) + "z", ""],
+  ["turnout 9?? NOT (archiv* OR sample*) ext:csv,tsv", ""],
+  ["folder:*county*made* name:*turn*out* *1*2*3*4*5*6*7*8*9*0*", ""],
+  ['"turnout 99', "plain"],
+];
 const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 
 (async () => {
@@ -140,9 +149,26 @@ const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
           }),
         [text, expect],
       );
-    for (const [text, expect] of [["turnout", "800 more"], ["999 archive", "1 file"], ["county sample 12", "file"], ["nothing here", "No recent file"], ["csv", "466 more"]]) {
+    // Typed text to the answer on screen: the 120 ms pause before a typed search is part of it.
+    for (const [text, expect] of [["turnout", "800 more"], ["999 archive", "1 file"], ["county sample 12", "file"], ["nothing here", "No recent file"], ["csv", "466 more"], ["turnout 999 OR 998", "2 files"], ["turnout NOT csv ext:tsv", "more"]]) {
       const ms = await timed(text, expect);
-      ok(ms < 100, `search "${text}": ${ms.toFixed(1)} ms`);
+      ok(ms < 100 + 120 + 80, `search "${text}" typed to screen: ${ms.toFixed(1)} ms (includes the 120 ms pause)`);
+    }
+    // The backend call itself, 1,000 entries, worst-case wildcard queries (median of 7).
+    for (const [text, kind] of [["turnout", ""], ...WORST]) {
+      const ts = [];
+      let last = null;
+      for (let i = 0; i < 7; i++) {
+        const r = await p.evaluate(async (t) => {
+          const t0 = performance.now();
+          const l = await window.__TAURI_INTERNALS__.invoke("recent_files", { query: { text: t, seq: 1, tz: 0, today: 0 } });
+          return { ms: performance.now() - t0, matched: l.matched, hint: l.hint };
+        }, text);
+        ts.push(r.ms);
+        last = r;
+      }
+      ok(median(ts) < 100, `recent_files "${text.slice(0, 40)}${text.length > 40 ? "..." : ""}": median ${median(ts).toFixed(1)} ms (max ${Math.max(...ts).toFixed(1)}), ${last.matched} matched${last.hint ? `, hint "${last.hint}"` : ""}`);
+      if (kind) ok(!!last.hint, "the bad query gave a hint");
     }
     await box.fill("999 archive");
     await sleep(400);

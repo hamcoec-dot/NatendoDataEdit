@@ -589,6 +589,12 @@ export interface ManagedItem {
   damaged: boolean;
   can_compare: boolean;
 }
+/** The rows of the last listing a search keeps (ids only). */
+export interface ManagedFound {
+  seq: number;
+  ids: number[];
+  hint: string | null;
+}
 export interface ManagedTotals {
   unsaved_bytes: number;
   unsaved_count: number;

@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.10_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.11_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -275,7 +275,8 @@ everything is also in command search.
   Alt+Q) shows every recovery copy and every earlier save in one window, with
   the space they take and the free space on the drive. Each row shows a name,
   the end of its folder, when it was kept, its rows and its size; search by
-  name or folder, and sort by time, size or name. **Open** brings a copy back
+  name or folder (with the same power search as Open recent, including
+  `size:>10mb` and `saved:`), and sort by time, size or name. **Open** brings a copy back
   as a new tab, **Compare** opens a kept copy and what it changed in the file
   on disk (the file is only read, never written), and **Delete** removes
   ticked copies, or **Delete older than** a number of days, after asking and
@@ -642,6 +643,43 @@ everything is also in command search.
   Opening a file that has been moved or deleted says so and offers to remove
   it. Private and encrypted files are never listed, and what you search for
   is not saved.
+- **Power search (Open recent and Recovery files):** the two search boxes
+  understand more than words. A **?** button next to each box lists examples.
+  Capitals and accents never matter.
+  - Words must all be found (`turnout 2024`); `OR` or `|` means either
+    (`roster OR ballots`); `NOT` or a dash at the start of a word leaves
+    files out (`turnout NOT draft`, `turnout -draft`); brackets group
+    (`(roster OR ballots) NOT old`); quotes search an exact phrase
+    (`"precinct list"`). `AND`, `OR` and `NOT` work only in capitals: in
+    lower case they are ordinary words. A dash inside a word (`2024-05`,
+    `a-b.csv`) is just a dash. A search of only `NOT` words means
+    everything except those.
+  - `*` stands for any run of letters and `?` for one letter (`turn*out`,
+    `20?4`). A lone `*` matches everything.
+  - Fields: `name:`, `folder:` (the whole folder path), `ext:csv` or
+    `ext:csv,tsv`, `opened:` and `saved:` (the same field in both boxes), and
+    `size:` (Recovery files only).
+  - Dates are in your local time: `opened:2026-12-01` or `opened:12/1/2026`
+    means that whole day; `>` is after that day, `<` before it, `>=` and
+    `<=` include it; `opened:7d`, `2w` or `3m` (30 days) look back from now
+    (`opened:>7d` is within the last 7 days, `opened:<7d` is older). Two
+    date words together make a range
+    (`opened:>=2026-11-01 opened:<=2026-11-30`). A recent file saved in the
+    old format with no opened time never matches a date word.
+  - Sizes: `size:>10mb`, `size:<=500kb`, `size:>1gb` (B, KB, MB, GB, 1 KB =
+    1,024 bytes, as shown); a bare number is bytes.
+  - The file type and "opened" drop-downs still narrow the typed search. With
+    nothing typed Open recent shows the newest 15; with anything typed it
+    shows up to 200 matches.
+  - If a search cannot be read (an unclosed quote or bracket, an unknown
+    field, a date or size that is not one, a word like `OR` at the end, more
+    than 20 words or 5 brackets inside brackets), a one-line note says why
+    and the whole text is searched as plain words, every symbol as typed.
+  - Private files never match by name, folder or type: a private leftover
+    in Recovery files has only the label "Private file" (and its date and
+    size) to find, and private and encrypted files are not in Open recent at
+    all. What you type is never logged or saved. Searches are numbered and
+    an older answer never replaces a newer one.
 
 ![The Open recent list with three files open and two voters.csv files told apart by folder](docs/screenshots/open-recent.png)
 *File > Open recent after a few middle-clicks: each opened in its own tab and is marked "open".*
