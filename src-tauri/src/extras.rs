@@ -16,9 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::docs::{CmdError, CmdResult};
 
 /// Most recent files kept.
-pub const MAX_RECENT: usize = 20;
-/// Largest recent-files list file, in bytes.
-const MAX_RECENT_FILE: u64 = 64 << 10;
+pub const MAX_RECENT: usize = 1_000;
+/// Largest recent-files (or private-files) list file, in bytes.
+const MAX_RECENT_FILE: u64 = 1 << 20;
+/// Files listed before anything is typed, and at most for a search.
+pub const FIRST_RECENT: usize = 15;
+pub const MAX_RECENT_SHOWN: usize = 200;
 /// Most entries listed from a folder.
 pub const MAX_LISTED: usize = 2_000;
 /// Largest view file, in bytes.
@@ -40,12 +43,165 @@ fn io(what: &str) -> impl Fn(std::io::Error) -> CmdError + '_ {
 #[derive(Default)]
 pub struct Recent {
     file: Mutex<Option<PathBuf>>,
-    list: Mutex<Vec<PathBuf>>,
+    list: Mutex<Vec<Entry>>,
+    /// Held from a change of the list until it is on disk: one writer at a
+    /// time (both windows use this one list), so the file is never older
+    /// than the list.
+    writing: Mutex<()>,
     private_file: Mutex<Option<PathBuf>>,
     private: Mutex<Vec<PathBuf>>,
     /// Random key for the recent files' ids (new each run, so an id says
     /// nothing about the path and cannot be guessed from it).
     ids: std::collections::hash_map::RandomState,
+}
+
+/// One remembered file.
+#[derive(Debug, Clone)]
+struct Entry {
+    path: PathBuf,
+    /// When it was last opened, in milliseconds since 1970 (none in lists
+    /// saved before this was kept).
+    opened: Option<u64>,
+}
+
+/// An entry as saved; a bare string is the older form.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Path(String),
+    Dated { path: String, opened: Option<u64> },
+}
+
+/// What the page asks for. Never logged or saved.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct RecentQuery {
+    /// Words, in any order, each found in the file's name or folder path.
+    pub text: String,
+    /// A file type (extension), or "" for any.
+    pub ext: String,
+    /// "", "today", "week", "month" or "older".
+    pub when: String,
+    /// Local midnight today, in milliseconds (the page knows the time zone).
+    pub today: u64,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecentList {
+    pub items: Vec<RecentItem>,
+    /// Files on the list, and how many of them match.
+    pub total: usize,
+    pub matched: usize,
+    /// The file types on the list.
+    pub types: Vec<String>,
+}
+
+const DAY_MS: u64 = 86_400_000;
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// A stored (already resolved) path as text without the `\\?\` form.
+pub(crate) fn shown_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(r) => format!(r"\\{r}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+    }
+}
+
+/// The same file, however its letters are cased. Reads no files.
+fn same_key(p: &Path) -> String {
+    shown_path(p).to_lowercase()
+}
+
+/// Lower case without accents, for searching.
+fn searchable(s: &str) -> String {
+    natendo_engine::clean::fold_accents(&s.to_lowercase()).into_owned()
+}
+
+fn extension_of(p: &Path) -> String {
+    p.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+/// Whether a listed file must not be shown: private (itself or a folder
+/// above it) or encrypted. `private` holds [`same_key`]s. Reads no files.
+fn hidden(p: &Path, private: &[String]) -> bool {
+    let key = same_key(p);
+    extension_of(p) == "ndenc"
+        || private.iter().any(|d| {
+            key.strip_prefix(d.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || d.ends_with('\\'))
+        })
+}
+
+/// Read the saved list; one that is damaged or too large is set aside as
+/// `recent.json.bad` and the list starts empty. No listed file is touched.
+fn read_recent(file: &Path) -> Vec<Entry> {
+    let Ok(meta) = std::fs::metadata(file) else {
+        return Vec::new();
+    };
+    let saved = if meta.len() <= MAX_RECENT_FILE {
+        let Ok(bytes) = std::fs::read(file) else {
+            return Vec::new();
+        };
+        serde_json::from_slice::<Vec<Saved>>(&bytes).ok()
+    } else {
+        None
+    };
+    let Some(saved) = saved else {
+        let _ = std::fs::rename(file, file.with_extension("json.bad"));
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    saved
+        .into_iter()
+        .map(|s| match s {
+            Saved::Path(p) => (p, None),
+            Saved::Dated { path, opened } => (path, opened),
+        })
+        .map(|(p, opened)| Entry {
+            path: PathBuf::from(p),
+            opened,
+        })
+        .filter(|e| e.path.is_absolute() && seen.insert(same_key(&e.path)))
+        .take(MAX_RECENT)
+        .collect()
+}
+
+/// Write the list: a new temporary file, then moved into place. The oldest
+/// are left out if it would pass the size limit (errors are ignored: a
+/// later change writes again).
+fn save_recent(file: &Path, list: &[Entry]) {
+    let mut keep = list.len();
+    loop {
+        let saved: Vec<Saved> = list[..keep]
+            .iter()
+            .map(|e| Saved::Dated {
+                path: e.path.to_string_lossy().into_owned(),
+                opened: e.opened,
+            })
+            .collect();
+        let Ok(bytes) = serde_json::to_vec(&saved) else {
+            return;
+        };
+        if bytes.len() as u64 > MAX_RECENT_FILE {
+            keep = keep * 9 / 10;
+            continue;
+        }
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = write_atomic(file, &bytes);
+        return;
+    }
 }
 
 /// Most files and folders in private file mode.
@@ -107,6 +263,8 @@ pub struct RecentItem {
     pub folder: String,
     /// The open tab showing this file, if any (matched by full path here).
     pub open_doc: Option<u32>,
+    /// When last opened (milliseconds since 1970), if known.
+    pub opened: Option<u64>,
 }
 
 fn name_of(p: &Path) -> String {
@@ -189,21 +347,7 @@ impl Recent {
     /// Load the list from `dir` (missing or unreadable: empty).
     pub fn load(&self, dir: &Path) {
         let file = dir.join("recent.json");
-        let mut list: Vec<PathBuf> = Vec::new();
-        let small = std::fs::metadata(&file).is_ok_and(|m| m.len() <= MAX_RECENT_FILE);
-        if small {
-            if let Ok(bytes) = std::fs::read(&file) {
-                if let Ok(paths) = serde_json::from_slice::<Vec<String>>(&bytes) {
-                    list = paths
-                        .into_iter()
-                        .take(MAX_RECENT)
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_absolute())
-                        .collect();
-                }
-            }
-        }
-        *self.list.lock().unwrap_or_else(|p| p.into_inner()) = list;
+        *self.list.lock().unwrap_or_else(|p| p.into_inner()) = read_recent(&file);
         *self.file.lock().unwrap_or_else(|p| p.into_inner()) = Some(file);
         let pfile = dir.join("private.json");
         *self.private.lock().unwrap_or_else(|p| p.into_inner()) = read_list(&pfile, MAX_PRIVATE);
@@ -281,73 +425,115 @@ impl Recent {
         Ok(())
     }
 
-    /// Take private files off the recent list (and save it if it changed).
-    fn drop_private(&self) {
+    /// Change the list and save it if `f` says it changed.
+    fn change(&self, f: impl FnOnce(&mut Vec<Entry>) -> bool) {
+        let _writer = self.writing.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = {
             let mut list = self.list.lock().unwrap_or_else(|p| p.into_inner());
-            let before = list.len();
-            let private = self.private.lock().unwrap_or_else(|p| p.into_inner());
-            list.retain(|f| !private.iter().any(|p| f.starts_with(p)));
-            (list.len() != before).then(|| list.clone())
-        };
-        let file = self.file.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if let (Some(list), Some(file)) = (snapshot, file) {
-            write_list(&file, &list);
-        }
-    }
-
-    /// Put `path` first and save the list (errors saving are ignored: the
-    /// list is a convenience).
-    pub fn add(&self, path: &Path) {
-        let Ok(path) = std::fs::canonicalize(path) else {
-            return;
-        };
-        if self.is_private(&path) {
-            return;
-        }
-        let snapshot = {
-            let mut list = self.list.lock().unwrap_or_else(|p| p.into_inner());
-            list.retain(|p| *p != path);
-            list.insert(0, path);
-            list.truncate(MAX_RECENT);
+            if !f(&mut list) {
+                return;
+            }
             list.clone()
         };
         let file = self.file.lock().unwrap_or_else(|p| p.into_inner()).clone();
         if let Some(file) = file {
-            let strings: Vec<String> = snapshot
-                .iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect();
-            if let Ok(bytes) = serde_json::to_vec(&strings) {
-                if let Some(dir) = file.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let tmp = file.with_extension("json.saving");
-                if std::fs::write(&tmp, bytes).is_ok() {
-                    let _ = std::fs::rename(&tmp, &file);
-                }
-            }
+            save_recent(&file, &snapshot);
         }
+    }
+
+    fn private_keys(&self) -> Vec<String> {
+        let list = self.private.lock().unwrap_or_else(|p| p.into_inner());
+        list.iter().map(|p| same_key(&local_share(p))).collect()
+    }
+
+    /// Take private files off the recent list (and save it if it changed).
+    fn drop_private(&self) {
+        let private = self.private_keys();
+        self.change(|list| {
+            let before = list.len();
+            list.retain(|e| !hidden(&e.path, &private));
+            list.len() != before
+        });
+    }
+
+    /// Put `path` first and save the list. Private and encrypted files are
+    /// never listed.
+    pub fn add(&self, path: &Path) {
+        let Some(path) = place(path) else {
+            return;
+        };
+        let mut head = [0u8; 8];
+        let encrypted = std::fs::File::open(&path)
+            .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+            .is_ok_and(|n| natendo_engine::crypt::is_encrypted(&head[..n]));
+        if encrypted || self.is_private(&path) {
+            return;
+        }
+        let key = same_key(&path);
+        self.change(|list| {
+            list.retain(|e| same_key(&e.path) != key);
+            let opened = Some(now_ms());
+            list.insert(0, Entry { path, opened });
+            list.truncate(MAX_RECENT);
+            true
+        });
+    }
+
+    /// Take these files (by id) off the list. No file is touched.
+    pub fn remove(&self, ids: &[String]) {
+        let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        self.change(|list| {
+            let before = list.len();
+            list.retain(|e| !ids.contains(self.id_of(&e.path).as_str()));
+            list.len() != before
+        });
+    }
+
+    /// Empty the list. No file is touched.
+    pub fn clear(&self) {
+        self.change(|list| {
+            list.clear();
+            true
+        });
+    }
+
+    /// Take the file at `path` off the list (it was saved encrypted).
+    pub fn forget(&self, path: &Path) {
+        let key = same_key(&place(path).unwrap_or_else(|| path.to_path_buf()));
+        self.change(|list| {
+            let before = list.len();
+            list.retain(|e| same_key(&e.path) != key);
+            list.len() != before
+        });
     }
 
     /// Folders where saves may have left temporary files: those of the
     /// recent files and of the files and folders in private file mode.
     pub fn temp_sweep_dirs(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = Vec::new();
-        let list = self.list.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        // The newest recent files only, and none of them looked at: the list
+        // is long and may name slow network drives.
+        let recent: Vec<PathBuf> = self
+            .list
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .take(20)
+            .filter_map(|e| e.path.parent().map(Path::to_path_buf))
+            .collect();
         let private = self
             .private
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        for p in list.iter().chain(private.iter()) {
-            let d = if p.is_dir() {
-                p.clone()
-            } else if let Some(parent) = p.parent() {
-                parent.to_path_buf()
+        let private = private.iter().filter_map(|p| {
+            if p.is_dir() {
+                Some(p.clone())
             } else {
-                continue;
-            };
+                p.parent().map(Path::to_path_buf)
+            }
+        });
+        let mut out: Vec<PathBuf> = Vec::new();
+        for d in recent.into_iter().chain(private) {
             if !out.contains(&d) {
                 out.push(d);
             }
@@ -364,37 +550,97 @@ impl Recent {
         self.items_with(|l| vec![None; l.len()])
     }
 
-    /// The list, each with the open tab showing it (`open` is asked once,
-    /// with all the full paths; it is not held under the list's lock).
+    #[cfg(test)]
     pub fn items_with(&self, open: impl FnOnce(&[PathBuf]) -> Vec<Option<u32>>) -> Vec<RecentItem> {
-        let list = self.list.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        let folders = folder_labels(&list);
-        let docs = open(&list);
-        list.iter()
-            .zip(folders)
-            .enumerate()
-            .map(|(i, (p, folder))| RecentItem {
-                id: self.id_of(p),
-                name: name_of(p),
-                folder,
-                open_doc: docs.get(i).copied().flatten(),
-            })
-            .collect()
+        let q = RecentQuery {
+            limit: Some(MAX_RECENT_SHOWN),
+            ..Default::default()
+        };
+        self.search(&q, &[], now_ms(), |l, _| open(l)).items
     }
 
-    /// The file with this id (from `items`).
+    /// The files matching `q`, newest first. Private files and the files of
+    /// open encrypted tabs (`encrypted`) are left out. No listed file is
+    /// looked at here. `open` is asked once, with the shown files' paths and
+    /// whether to match them by text alone; it is not called under the
+    /// list's lock.
+    pub fn search(
+        &self,
+        q: &RecentQuery,
+        encrypted: &[PathBuf],
+        now: u64,
+        open: impl FnOnce(&[PathBuf], bool) -> Vec<Option<u32>>,
+    ) -> RecentList {
+        let private = self.private_keys();
+        let encrypted: Vec<String> = encrypted.iter().map(|p| same_key(p)).collect();
+        let mut list = self.list.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        list.retain(|e| {
+            !hidden(&e.path, &private)
+                && (encrypted.is_empty() || !encrypted.contains(&same_key(&e.path)))
+        });
+        let types: std::collections::BTreeSet<String> = list
+            .iter()
+            .map(|e| extension_of(&e.path))
+            .filter(|x| !x.is_empty())
+            .collect();
+        let total = list.len();
+        let text: String = q.text.chars().take(500).collect();
+        let words: Vec<String> = text.split_whitespace().map(searchable).collect();
+        let plain = words.is_empty() && q.ext.is_empty() && q.when.is_empty();
+        list.retain(|e| {
+            let since = |ms: u64| e.opened.is_some_and(|t| t >= ms);
+            let when = match q.when.as_str() {
+                "today" => since(q.today),
+                "week" => since(now.saturating_sub(7 * DAY_MS)),
+                "month" => since(now.saturating_sub(30 * DAY_MS)),
+                // Files with no date were opened before dates were kept.
+                "older" => !since(now.saturating_sub(30 * DAY_MS)),
+                _ => true,
+            };
+            when && (q.ext.is_empty() || extension_of(&e.path) == q.ext) && {
+                words.is_empty() || {
+                    let hay = searchable(&shown_path(&e.path));
+                    words.iter().all(|w| hay.contains(w.as_str()))
+                }
+            }
+        });
+        let matched = list.len();
+        let most = if plain {
+            FIRST_RECENT
+        } else {
+            MAX_RECENT_SHOWN
+        };
+        list.truncate(q.limit.unwrap_or(most).min(MAX_RECENT_SHOWN));
+        let paths: Vec<PathBuf> = list.iter().map(|e| e.path.clone()).collect();
+        let folders = folder_labels(&paths);
+        let docs = open(&paths, !plain || paths.len() > FIRST_RECENT);
+        let items = list
+            .iter()
+            .zip(folders)
+            .enumerate()
+            .map(|(i, (e, folder))| RecentItem {
+                id: self.id_of(&e.path),
+                name: name_of(&e.path),
+                folder,
+                open_doc: docs.get(i).copied().flatten(),
+                opened: e.opened,
+            })
+            .collect();
+        RecentList {
+            items,
+            total,
+            matched,
+            types: types.into_iter().collect(),
+        }
+    }
+
+    /// The file with this id (from `search`).
     pub fn path(&self, id: &str) -> CmdResult<PathBuf> {
         let list = self.list.lock().unwrap_or_else(|p| p.into_inner());
         list.iter()
-            .find(|p| self.id_of(p) == id)
-            .cloned()
+            .find(|e| self.id_of(&e.path) == id)
+            .map(|e| e.path.clone())
             .ok_or_else(|| CmdError::new("bad_request", "that recent file is no longer listed"))
-    }
-
-    /// Forget a file (it could not be opened).
-    pub fn forget(&self, path: &Path) {
-        let mut list = self.list.lock().unwrap_or_else(|p| p.into_inner());
-        list.retain(|p| p != path);
     }
 }
 
@@ -1099,7 +1345,7 @@ mod tests {
         let open = r.items_with(|l| l.iter().map(|p| (*p == ca).then_some(7)).collect());
         let mark: Vec<Option<u32>> = open.iter().map(|i| i.open_doc).collect();
         assert_eq!(mark, vec![None, Some(7)]);
-        r.forget(&ca);
+        r.remove(std::slice::from_ref(&older));
         assert!(r.path(&older).is_err());
         // With only one left, its folder's own name is enough again.
         assert_eq!(r.items()[0].folder, "Data");
@@ -1137,6 +1383,189 @@ mod tests {
             p(r"\\b\s\Users\Nate\Data\v.csv"),
         ];
         assert_eq!(folder_labels(&unc), vec![r"\\a\s\…\Data", r"\\b\s\…\Data"]);
+    }
+
+    /// Made-up files on the list without any of them existing.
+    #[cfg(windows)]
+    fn listed(dir: &Path, entries: &[(String, Option<u64>)]) -> Recent {
+        let saved: Vec<Saved> = entries
+            .iter()
+            .map(|(p, opened)| Saved::Dated {
+                path: p.clone(),
+                opened: *opened,
+            })
+            .collect();
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("recent.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
+        let r = Recent::default();
+        r.load(dir);
+        r
+    }
+
+    #[cfg(windows)]
+    fn find(r: &Recent, text: &str, ext: &str, when: &str, now: u64) -> RecentList {
+        let q = RecentQuery {
+            text: text.into(),
+            ext: ext.into(),
+            when: when.into(),
+            today: now - 1_000,
+            limit: None,
+        };
+        r.search(&q, &[], now, |p, _| vec![None; p.len()])
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_old_format_loads_and_dates_are_added() {
+        let dir = crate::testdir::path("natendo-recent-old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = [r"C:\Made\a.csv", r"c:\made\A.CSV", r"C:\Made\b.tsv"];
+        std::fs::write(dir.join("recent.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        let r = Recent::default();
+        r.load(&dir);
+        // The same file in other letters is listed once.
+        let items = r.items();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|i| i.opened.is_none()));
+        let f = dir.join("new.csv");
+        std::fs::write(&f, b"x\r\n").unwrap();
+        r.add(&f);
+        let r2 = Recent::default();
+        r2.load(&dir);
+        let items = r2.items();
+        assert_eq!(items.len(), 3);
+        assert!(items[0].opened.is_some() && items[1].opened.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_or_oversized_recent_list_is_set_aside() {
+        let big = vec![b' '; MAX_RECENT_FILE as usize + 1];
+        for (n, bytes) in [b"[{broken".to_vec(), big].into_iter().enumerate() {
+            let dir = crate::testdir::path(&format!("natendo-recent-bad{n}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("recent.json"), &bytes).unwrap();
+            let r = Recent::default();
+            r.load(&dir);
+            assert!(r.items().is_empty());
+            assert_eq!(std::fs::read(dir.join("recent.json.bad")).unwrap(), bytes);
+            assert!(!dir.join("recent.json").exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Both windows opening files at once: every one is kept and the saved
+    /// file is whole.
+    #[test]
+    fn concurrent_adds_are_all_saved() {
+        let dir = crate::testdir::path("natendo-recent-two");
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = std::sync::Arc::new(Recent::default());
+        r.load(&dir);
+        let threads: Vec<_> = (0..2)
+            .map(|w| {
+                let (r, dir) = (r.clone(), dir.clone());
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        let f = dir.join(format!("w{w}-{i}.csv"));
+                        std::fs::write(&f, b"x\r\n").unwrap();
+                        r.add(&f);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(read_recent(&dir.join("recent.json")).len(), 50);
+        assert!(!dir.join("recent.json.bad").exists());
+        let temp = natendo_engine::save::TEMP_PREFIX;
+        let left = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(temp))
+            .count();
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recent_is_capped_searched_removed_and_cleared() {
+        let dir = crate::testdir::path("natendo-recent-search");
+        let now = 100 * DAY_MS;
+        let at = |p: &str, days: u64| (p.to_string(), Some(now - days * DAY_MS));
+        let mut made = vec![
+            at(r"C:\Made\Élections 2026\Précinct list.csv", 0),
+            at(r"C:\Made\week\turnout.tsv", 3),
+            at(r"C:\Made\month\turnout.csv", 20),
+            at(r"C:\Made\old\turnout.csv", 40),
+            (r"C:\Made\old\secret.ndenc".to_string(), None),
+        ];
+        made.extend((0..1_100).map(|i| (format!(r"C:\Made\bulk\file{i}.txt"), None)));
+        let r = listed(&dir, &made);
+        let all = find(&r, "", "", "", now);
+        // Capped at 1,000; the encrypted file is never shown.
+        assert_eq!((all.total, all.items.len()), (999, FIRST_RECENT));
+        assert_eq!(all.types, vec!["csv", "tsv", "txt"]);
+        // Any order, any case, accents ignored, folder path included.
+        let hit = find(&r, "LIST elections precinct", "", "", now);
+        assert_eq!(hit.matched, 1);
+        assert_eq!(hit.items[0].name, "Précinct list.csv");
+        assert_eq!(find(&r, "precinct nothing", "", "", now).matched, 0);
+        let bulk = find(&r, "bulk", "", "", now);
+        assert_eq!((bulk.matched, bulk.items.len()), (995, MAX_RECENT_SHOWN));
+        assert_eq!(find(&r, "turnout", "csv", "", now).matched, 2);
+        assert_eq!(find(&r, "turnout", "", "today", now).matched, 0);
+        assert_eq!(find(&r, "", "", "today", now).matched, 1);
+        assert_eq!(find(&r, "turnout", "", "week", now).matched, 1);
+        assert_eq!(find(&r, "turnout", "", "month", now).matched, 2);
+        assert_eq!(find(&r, "turnout", "", "older", now).matched, 1);
+        // The page gets names and short folders, never a path.
+        let json = serde_json::to_string(&hit).unwrap();
+        assert!(!json.contains("Made") && !json.contains("C:"), "{json}");
+        // A file of an open encrypted tab is not shown.
+        let enc = [PathBuf::from(r"c:\made\week\TURNOUT.tsv")];
+        let q = RecentQuery::default();
+        let got = r.search(&q, &enc, now, |p, _| vec![None; p.len()]);
+        assert_eq!(got.total, 998);
+        r.remove(std::slice::from_ref(&hit.items[0].id));
+        assert_eq!(find(&r, "precinct", "", "", now).matched, 0);
+        let r2 = Recent::default();
+        r2.load(&dir);
+        assert_eq!(find(&r2, "precinct", "", "", now).matched, 0);
+        r2.clear();
+        let r3 = Recent::default();
+        r3.load(&dir);
+        assert!(r3.items().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A private folder hides what a saved list still names in other
+    /// letters, from the list and from searches; an encrypted file is never
+    /// added.
+    #[cfg(windows)]
+    #[test]
+    fn private_and_encrypted_files_are_checked_on_show_and_add() {
+        let dir = crate::testdir::path("natendo-recent-hidden");
+        let r = listed(&dir, &[(r"C:\Made\Hush\a.csv".to_string(), None)]);
+        let folder = PathBuf::from(r"\\?\C:\made\hush");
+        r.private.lock().unwrap().push(folder);
+        assert_eq!(find(&r, "", "", "", DAY_MS * 50).total, 0);
+        assert_eq!(find(&r, "hush", "", "", DAY_MS * 50).matched, 0);
+        let enc = dir.join("locked.csv");
+        let mut bytes = Vec::new();
+        let src = dir.join("plain.csv");
+        std::fs::write(&src, b"a\r\n1\r\n").unwrap();
+        let docs = crate::docs::Docs::default();
+        let id = docs.open_path(&src, false).unwrap().id;
+        docs.save_encrypted_cells(id, &enc, "made-up password 1", None, false)
+            .unwrap();
+        bytes.extend(std::fs::read(&enc).unwrap());
+        assert!(natendo_engine::crypt::is_encrypted(&bytes[..8]));
+        r.add(&enc);
+        assert_eq!(r.items().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Private file mode: a file or its folder; private files leave and

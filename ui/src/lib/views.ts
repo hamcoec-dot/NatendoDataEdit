@@ -130,6 +130,25 @@ export interface RecentItem {
   folder: string;
   /** The open tab showing this file, matched by full path in the backend. */
   open_doc: number | null;
+  /** When last opened (milliseconds since 1970), if known. */
+  opened: number | null;
+}
+
+/** A search of the recent files (never logged or saved). */
+export interface RecentQuery {
+  text?: string;
+  ext?: string;
+  when?: "" | "today" | "week" | "month" | "older";
+  /** Local midnight today, in milliseconds. */
+  today?: number;
+  limit?: number;
+}
+
+export interface RecentList {
+  items: RecentItem[];
+  total: number;
+  matched: number;
+  types: string[];
 }
 export interface FolderItem {
   index: number;

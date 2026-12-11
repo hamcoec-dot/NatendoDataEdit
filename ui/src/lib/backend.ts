@@ -9,7 +9,7 @@ import type { CleanMatrix, MatrixPreview, NamedCleaner } from "./matrix";
 import type { ColumnType, ColumnTypes } from "./readers";
 import type { FillRule, LearnReport, Outliers, Program, RulePreview } from "./rule";
 import type { Cleaner, CleanPreview, CleanSpec, ExampleSpec, SplitName } from "./clean";
-import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentItem, SubtotalSpec, Summary, View } from "./views";
+import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentList, RecentQuery, SubtotalSpec, Summary, View } from "./views";
 import type { Autosaved, RecoveryItem, Suggestions, VersionItem } from "./m9";
 
 import { decodeViewport, type ViewportData } from "./binary";
@@ -2414,7 +2414,11 @@ export interface Backend {
   cleanerSave(cleaner: Cleaner): Promise<string | null>;
   /** Shows the Open dialog; null when cancelled. */
   cleanerOpen(): Promise<Cleaner | null>;
-  recentFiles(): Promise<RecentItem[]>;
+  /** The newest recent files (15), or those matching the query (200). */
+  recentFiles(query?: RecentQuery): Promise<RecentList>;
+  /** Take files off the recent list (no file is touched). */
+  recentRemove(ids: string[]): Promise<void>;
+  recentClear(): Promise<void>;
   /** Remember the open tabs for next time (paths stay in the backend). */
   sessionSave(tabs: SessionTab[]): Promise<number>;
   /** The tabs open when the app last closed. */
@@ -3360,8 +3364,14 @@ class TauriBackend implements Backend {
   tidyTitles(doc: number, spec: TitleSpec) {
     return call<DocInfo>("tidy_titles", { doc, spec });
   }
-  recentFiles() {
-    return call<RecentItem[]>("recent_files");
+  recentFiles(query?: RecentQuery) {
+    return call<RecentList>("recent_files", { query: query ?? null });
+  }
+  recentRemove(ids: string[]) {
+    return call<void>("recent_remove", { ids });
+  }
+  recentClear() {
+    return call<void>("recent_clear");
   }
   openRecent(id: string) {
     return call<Opened>("open_recent", { id });

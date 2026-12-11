@@ -102,6 +102,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "big files": ["file.open"],
   "zipped and gzipped files": ["file.open", "file.recent"],
   "pick up where you left off": ["file.options", "file.recent"],
+  "recent files": ["file.recent", "file.recentRemove", "file.recentClear"],
   // The grid
   "a spreadsheet style grid that stays": ["help.keys", "edit.repeat", "data.filter"],
   "a tab in its own window": ["window.moveToNew", "window.moveToMain"],

@@ -146,6 +146,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import FormatDialog from "./lib/FormatDialog.svelte";
   import KeysDialog from "./lib/KeysDialog.svelte";
   import RecentDialog from "./lib/RecentDialog.svelte";
+  import RecentMenu from "./lib/RecentMenu.svelte";
   import SuggestDialog from "./lib/SuggestDialog.svelte";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
   import ToolsDialog, { type ToolsRun } from "./lib/ToolsDialog.svelte";
@@ -299,7 +300,12 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   const pivotOf = new Map<number, { source: number; spec: PivotSpec; titles: string[] }>();
   /** A one-line question (a view's name, a font name). */
   let prompt = $state<{ title: string; label: string; value: string; note?: string; check?: (v: string) => string; done: (v: string) => void } | null>(null);
+  /** The newest recent files, and how many the whole list holds. */
   let recent = $state<RecentItem[]>([]);
+  let recentTotal = $state(0);
+  /** Goes up when the list is read again, so the open list reads it too. */
+  let recentVersion = $state(0);
+  let recentMenu = $state<{ x: number; y: number; r: RecentItem } | null>(null);
   /** File > Open recent is showing. */
   let recentOpen = $state(false);
   let panelTab = $state<PanelTab>(prefs.data.panel ?? "summary");
@@ -934,10 +940,54 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
   async function loadRecent(): Promise<void> {
     try {
-      recent = await backend().recentFiles();
+      const l = await backend().recentFiles();
+      recent = l.items;
+      recentTotal = l.total;
     } catch {
       recent = [];
+      recentTotal = 0;
     }
+    recentVersion++;
+  }
+
+  const recentSearchFocus = () => window.setTimeout(() => document.querySelector<HTMLElement>(".recent-search")?.focus(), 0);
+
+  async function removeRecent(ids: string[]): Promise<void> {
+    try {
+      await backend().recentRemove(ids);
+    } catch (e) {
+      say(errorText(e));
+    }
+    await loadRecent();
+  }
+
+  /** The right-click menu of a file on the start page. */
+  const startMenu = (r: RecentItem) => [
+    { label: "Open", run: () => void openRecent(r) },
+    { label: "Remove from list", run: () => void removeRecent([r.id]) },
+    { label: "Clear recent files…", run: () => void clearRecent() },
+  ];
+
+  async function clearRecent(): Promise<void> {
+    const a = await ask(
+      "Clear recent files?",
+      "This empties the app's list of recent files. No file is deleted or changed. Windows keeps its own list of recent files, which is not touched.",
+      [
+        { id: "clear", label: "Clear the list", danger: true },
+        { id: "keep", label: "Cancel", primary: true },
+      ],
+      "keep",
+    );
+    if (a === "clear") {
+      try {
+        await backend().recentClear();
+        say("Cleared the recent files list.");
+      } catch (e) {
+        say(errorText(e));
+      }
+      await loadRecent();
+    }
+    if (recentOpen) recentSearchFocus();
   }
 
   /** Recent files being opened, by id: a second middle-click while one is
@@ -970,8 +1020,22 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       opened(o);
       return o.import || o.zip || o.sqlite ? "import" : o.doc ? "opened" : "failed";
     } catch (e) {
-      say(errorText(e));
-      void loadRecent();
+      if ((e as { kind?: string }).kind === "missing") {
+        const a = await ask(
+          "File not found",
+          errorText(e),
+          [
+            { id: "remove", label: "Remove from list" },
+            { id: "keep", label: "Keep it", primary: true },
+          ],
+          "keep",
+        );
+        if (a === "remove") await removeRecent([r.id]);
+        if (recentOpen) recentSearchFocus();
+      } else {
+        say(errorText(e));
+        void loadRecent();
+      }
       return "failed";
     } finally {
       recentBusy.delete(r.id);
@@ -6641,8 +6705,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** Ctrl+Shift+T: open again the most recent file that is not open (as
    *  browsers reopen a closed tab). */
   async function reopenClosed(): Promise<void> {
-    await loadRecent();
-    const r = recent.find((x) => x.open_doc === null);
+    const l = await backend().recentFiles({ limit: 200 }).catch(() => null);
+    const r = l?.items.find((x) => x.open_doc === null);
     if (!r) {
       say("No recently closed file to open again.");
       return;
@@ -8804,7 +8868,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   const cmds: Command[] = [
     { id: "file.new", label: "&New", keys: ["Ctrl+N"], run: newFile },
     { id: "file.open", label: "&Open…", keys: ["Ctrl+O", "Ctrl+F12"], run: openFile },
-    { id: "file.recent", label: "Open &recent…", keys: ["Ctrl+Shift+O"], run: () => void loadRecent().then(() => (recentOpen = true)) },
+    { id: "file.recent", label: "Open &recent files…", keys: ["Ctrl+Shift+O"], run: () => void loadRecent().then(() => (recentOpen = true)) },
+    { id: "file.recentRemove", label: "Remove files from the recent list…", run: () => void loadRecent().then(() => (recentOpen = true)) },
+    { id: "file.recentClear", label: "Clear recent files…", run: () => void clearRecent() },
     { id: "file.openEncrypted", label: "Open an &encrypted file…", run: () => { encryptMode = "open"; } },
     { id: "file.saveEncrypted", label: "Save an encr&ypted copy…", run: () => { encryptMode = "save"; }, enabled: ready },
     { id: "file.openSqlite", label: "Open a table from a &database or GeoPackage…", run: () => { sqliteStart = null; sqliteMode = "open"; } },
@@ -9296,7 +9362,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   reg.setOverrides(cleanShortcuts(prefs.data.shortcuts, (id) => !!reg.get(id)));
 
   const menus: Menu[] = [
-    { label: "&File", items: ["file.new", "file.open", "file.recent", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
+    { label: "&File", items: ["file.new", "file.open", "file.recent", "file.recentRemove", "file.recentClear", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
     {
       label: "&Edit",
       items: [
@@ -11320,9 +11386,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
             <ul class="recent">
               {#each recent as r (r.id)}
                 <!-- Middle-click: mousedown is stopped so Windows does not start its scroll mode. -->
-                <li><button type="button" title={r.folder ? `${r.folder}\\${r.name}` : r.name} onclick={() => void openRecent(r)} onmousedown={(e) => { if (e.button === 1) e.preventDefault(); }} onauxclick={(e) => void startMiddle(e, r)}><span class="name">{r.name}</span> <span class="muted">{r.folder}</span></button></li>
+                <li><button type="button" title={r.folder ? `${r.folder}\\${r.name}` : r.name} onclick={() => void openRecent(r)} onmousedown={(e) => { if (e.button === 1) e.preventDefault(); }} onauxclick={(e) => void startMiddle(e, r)} oncontextmenu={(e) => { e.preventDefault(); recentMenu = { x: e.clientX, y: e.clientY, r }; }}><span class="name">{r.name}</span> <span class="muted">{r.folder}</span></button></li>
               {/each}
             </ul>
+            {#if recentTotal > recent.length}
+              <p class="hint"><button type="button" class="recent-more" onclick={() => (recentOpen = true)}>{recent.length} of {recentTotal}: search the rest (Ctrl+Shift+O)</button></p>
+            {/if}
+            {#if recentMenu}
+              <RecentMenu x={recentMenu.x} y={recentMenu.y} entries={startMenu(recentMenu.r)} onClose={() => (recentMenu = null)} />
+            {/if}
           {/if}
           <p class="hint">Alt+Q searches every command.</p>
         </div>
@@ -11749,7 +11821,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 {/if}
 
 {#if recentOpen}
-  <RecentDialog items={recent} openDocs={openDocs()} onOpen={(list) => void openRecentMany(list)} onOpenKeep={(r) => void openRecentMany([r], true)} onClose={() => { recentOpen = false; grid?.focus(); }} />
+  <RecentDialog version={recentVersion} openDocs={openDocs()} onOpen={(list) => void openRecentMany(list)} onOpenKeep={(r) => void openRecentMany([r], true)} onRemove={removeRecent} onClear={() => void clearRecent()} onClose={() => { recentOpen = false; grid?.focus(); }} />
 {/if}
 
 {#if keysOpen}
@@ -12830,6 +12902,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
   .recent button:hover {
     background: var(--bg);
+  }
+  .recent-more {
+    font: inherit;
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
   }
   .recent .muted,
   .hint {

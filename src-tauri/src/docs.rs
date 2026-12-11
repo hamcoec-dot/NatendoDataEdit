@@ -2932,6 +2932,37 @@ impl Docs {
             .collect()
     }
 
+    /// [`Self::find_open_many`] by the paths' text alone, for a search of
+    /// the recent files: none of `paths` (already resolved) is looked at.
+    pub fn find_open_listed(&self, paths: &[PathBuf]) -> Vec<Option<u32>> {
+        let entries: Vec<(u32, Arc<Entry>)> =
+            self.map().iter().map(|(k, v)| (*k, v.clone())).collect();
+        let open: std::collections::HashMap<String, u32> = entries
+            .iter()
+            .filter_map(|(id, e)| Some((path_key(&e.current_path()?), *id)))
+            .collect();
+        paths
+            .iter()
+            .map(|p| {
+                let s = crate::extras::shown_path(p);
+                let s = if cfg!(windows) { s.to_lowercase() } else { s };
+                open.get(&s).copied()
+            })
+            .collect()
+    }
+
+    /// The encrypted files the open tabs came from or save to.
+    pub fn encrypted_paths(&self) -> Vec<PathBuf> {
+        let entries: Vec<Arc<Entry>> = self.map().values().cloned().collect();
+        entries
+            .iter()
+            .filter_map(|e| {
+                let from = e.encrypted_from.lock();
+                from.unwrap_or_else(|p| p.into_inner()).clone()
+            })
+            .collect()
+    }
+
     /// For each remembered file at start: open already, or one of the files
     /// Windows passed this run (it may still be opening). Launch files are
     /// matched by the same rule as open ones.

@@ -2681,7 +2681,7 @@ fn is_mark(c: char) -> bool {
 
 /// `t` without accents, or `None` when it has none.
 /// A value with accents taken off (`Seán` -> `Sean`).
-pub(crate) fn fold_accents(t: &str) -> std::borrow::Cow<'_, str> {
+pub fn fold_accents(t: &str) -> std::borrow::Cow<'_, str> {
     match accents(t) {
         Some(s) => std::borrow::Cow::Owned(s),
         None => std::borrow::Cow::Borrowed(t),

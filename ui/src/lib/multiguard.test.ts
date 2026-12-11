@@ -165,6 +165,8 @@ const NOT_WRITES = [
   "cleanerSave",
   "cleanerOpen",
   "recentFiles",
+  "recentRemove",
+  "recentClear",
   "sessionSave",
   "sessionList",
   "sessionOpen",

@@ -75,7 +75,7 @@ import type {
 import { encodeViewport, decodeViewport, type ViewportData } from "./binary";
 import { parseTsv, toTsv } from "./tsv";
 import { runCleaner, type Cleaner, type CleanPreview, type CleanSpec, type ExampleSpec } from "./clean";
-import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentItem, Summary, View } from "./views";
+import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentList, RecentQuery, Summary, View } from "./views";
 import type { Finding, PrivateKind, PrivateState, SafeCopy, SafeCopyReport, SplitReport, Written, TableReport, RaggedList, RowText, RowRepair, SameShape, DateScan, Totals } from "./backend";
 import type { Autosaved, RecoveryItem, Suggestions, VersionItem } from "./m9";
 import { tidyTitleList } from "./titles";
@@ -3829,12 +3829,18 @@ export class MockBackend implements Backend {
 
   /** Made-up recent files: two share a name and a folder name, as
    *  2024\Data\voters.csv and 2025\Data\voters.csv would. */
-  private recent: [string, string][] = [
-    ["r1", "C:/samples/sample-1M.csv"],
-    ["r2", "C:/Elections/2025/Data/voters.csv"],
-    ["r3", "C:/Elections/2024/Data/voters.csv"],
-    ["r4", "C:/precincts.csv"],
+  private recent: [string, string, number | null][] = [
+    ["r1", "C:/samples/sample-1M.csv", Date.now()],
+    ["r2", "C:/Elections/2025/Data/voters.csv", Date.now() - 3 * 86_400_000],
+    ["r3", "C:/Elections/2024/Data/voters.csv", Date.now() - 40 * 86_400_000],
+    ["r4", "C:/precincts.csv", null],
   ];
+  /** Tests: more made-up recent files, older than the ones above. */
+  seedRecent(n: number): void {
+    for (let i = 0; i < n; i++) this.recent.push([`s${i}`, `C:/Made/Archivé/turnout ${i}.${i % 2 ? "tsv" : "csv"}`, Date.now() - 60 * 86_400_000]);
+  }
+  /** Tests: recent files that are no longer on disk. */
+  recentGone = new Set<string>();
   private openAt(path: string): number | null {
     for (const d of this.docs.values()) if (d.info.path === path) return d.info.id;
     return null;
@@ -3944,15 +3950,34 @@ export class MockBackend implements Backend {
     this.lastTabs = [];
   }
 
-  async recentFiles(): Promise<RecentItem[]> {
+  async recentFiles(q: RecentQuery = {}): Promise<RecentList> {
     // As the backend does: a folder's own name, or two levels where two
     // files of the same name need telling apart.
     const name = (p: string) => p.split("/").at(-1)!;
-    return this.recent.map(([id, p]) => {
-      const parts = p.split("/").slice(1, -1);
-      const twin = this.recent.some(([j, q]) => j !== id && name(q) === name(p));
-      return { id, name: name(p), folder: (parts.length ? parts : ["C:"]).slice(twin ? -2 : -1).join("\\"), open_doc: this.openAt(p) };
+    const ext = (p: string) => name(p).split(".").at(-1)!.toLowerCase();
+    const plainText = (s: string) => s.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+    const words = plainText(q.text ?? "").split(/\s+/).filter(Boolean);
+    const since = (t: number | null, ms: number) => t !== null && t >= ms;
+    const days = (n: number) => Date.now() - n * 86_400_000;
+    const found = this.recent.filter(([, p, t]) => {
+      const when = q.when === "today" ? since(t, q.today ?? 0) : q.when === "week" ? since(t, days(7)) : q.when === "month" ? since(t, days(30)) : q.when === "older" ? !since(t, days(30)) : true;
+      const hay = plainText(p.replace(/\//g, "\\"));
+      return when && (!q.ext || ext(p) === q.ext) && words.every((w) => hay.includes(w));
     });
+    const plain = !words.length && !q.ext && !q.when;
+    const shown = found.slice(0, Math.min(q.limit ?? (plain ? 15 : 200), 200));
+    const items = shown.map(([id, p, opened]) => {
+      const parts = p.split("/").slice(1, -1);
+      const twin = shown.some(([j, other]) => j !== id && name(other) === name(p));
+      return { id, name: name(p), folder: (parts.length ? parts : ["C:"]).slice(twin ? -2 : -1).join("\\"), open_doc: this.openAt(p), opened };
+    });
+    return { items, total: this.recent.length, matched: found.length, types: [...new Set(this.recent.map(([, p]) => ext(p)))].sort() };
+  }
+  async recentRemove(ids: string[]): Promise<void> {
+    this.recent = this.recent.filter(([id]) => !ids.includes(id));
+  }
+  async recentClear(): Promise<void> {
+    this.recent = [];
   }
 
   // The stub has no hidden first row: shown row 0 is the first row.
@@ -3986,6 +4011,7 @@ export class MockBackend implements Backend {
   async openRecent(id: string): Promise<Opened> {
     const p = this.recent.find(([i]) => i === id)?.[1];
     if (!p) throw err("bad_request", "that recent file is no longer listed");
+    if (this.recentGone.has(p)) throw err("missing", `${p.split("/").at(-1)} was not found. It may have been moved, renamed or deleted, or its drive is not connected.`);
     const open = this.openAt(p);
     if (open !== null) return { doc: { ...this.get(open).info }, import: null };
     if (p.endsWith("sample-1M.csv")) return this.openSample();

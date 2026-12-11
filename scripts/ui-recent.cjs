@@ -2,12 +2,13 @@
 // The stub's recent list: sample-1M.csv, 2025\Data\voters.csv,
 // 2024\Data\voters.csv (same name, same folder name) and C:\precincts.csv
 // (at the top of a drive).
-// Run: (cd ui && npx vite --port 5192) then
+// Then the long list: search, filters, remove, clear, a missing file.
+// Run: (cd ui && npx vite --port 5208 --strictPort) then
 // NODE_PATH=<folder with playwright> node scripts/ui-recent.cjs <screenshot dir> [url]
 const { chromium } = require("playwright");
 const path = require("path");
 const out = process.argv[2];
-const url = process.argv[3] || "http://localhost:5192";
+const url = process.argv[3] || "http://localhost:5208";
 (async () => {
   const b = await chromium.launch({ channel: "msedge" });
   const p = await b.newPage({ viewport: { width: 1360, height: 860 } });
@@ -110,8 +111,118 @@ const url = process.argv[3] || "http://localhost:5192";
   await p.keyboard.type("recent files");
   await p.waitForTimeout(200);
   const top = await p.$$eval("#command-results [role=option]", (e) => e.slice(0, 3).map((x) => x.textContent.trim()));
-  ok(top.some((t) => /Open recent/.test(t)), `Alt+Q "recent files" finds it (${top[0]})`);
+  ok(/^Open recent/.test(top[0]), `Alt+Q "recent files" finds it (${top[0]})`);
   await p.keyboard.press("Escape");
+
+  // The long list: 15 first, the rest by search.
+  await p.waitForTimeout(300);
+  await closeAll();
+  await p.evaluate(() => window.__nde.backend.seedRecent(1000));
+  const wait = (ms = 350) => p.waitForTimeout(ms);
+  const rows = () => p.$$eval(`${dialog} .recent-list li`, (e) => e.length);
+  const count = async () => (await p.textContent(`${dialog} .count`)).trim().replace(/\s+/g, " ");
+  const box = `${dialog} .recent-search`;
+  const open = async () => {
+    await p.keyboard.press("Control+Shift+O");
+    await wait(500);
+  };
+  const type = async (t) => {
+    await p.fill(box, t);
+    await wait();
+  };
+  await open();
+  ok(await p.$eval(box, (e) => e === document.activeElement), "the search box has the focus");
+  ok((await rows()) === 15 && /15 of 1004, type to search the rest/.test(await count()), `newest 15 first (${await count()})`);
+  await p.screenshot({ path: path.join(out, "recent-first.png") });
+  await type("turnout");
+  ok((await rows()) === 200 && /800 more, keep typing/.test(await count()), `200 results and "N more" (${await count()})`);
+  await type("999 ARCHIVE turn");
+  ok((await rows()) === 1, "words in any order, capitals and accents ignored, folder included");
+  await p.screenshot({ path: path.join(out, "recent-search.png") });
+  await p.click(`${item(1)} input`);
+  await type("precincts");
+  ok((await rows()) === 1 && /1 ticked/.test(await count()), "a tick survives a new search");
+  await type("");
+  await p.selectOption(`${dialog} select[aria-label='File type']`, "tsv");
+  await wait();
+  ok(/300 more/.test(await count()), `type filter (${await count()})`);
+  await p.selectOption(`${dialog} select[aria-label='File type']`, "");
+  await p.selectOption(`${dialog} select[aria-label='Last opened']`, "week");
+  await wait();
+  ok((await rows()) === 2, "last 7 days");
+  await p.selectOption(`${dialog} select[aria-label='Last opened']`, "");
+  await wait();
+  await p.click(`${dialog} button:has-text('Remove from list')`);
+  await wait();
+  ok(/of 1003/.test(await count()), "Remove from list takes the ticked file off, though a search had hidden it");
+
+  // Keyboard: search, Down into the list, Up back, the Menu key's menu.
+  await type("precincts");
+  await p.keyboard.press("ArrowDown");
+  ok(await p.$eval(`${item(1)} input`, (e) => e === document.activeElement), "Down goes from the search box into the list");
+  await p.keyboard.press("ArrowUp");
+  ok(await p.$eval(box, (e) => e === document.activeElement), "Up goes back to the search box");
+  await p.click(item(1), { button: "right" });
+  await wait(200);
+  await p.screenshot({ path: path.join(out, "recent-menu.png") });
+  await p.keyboard.press("Escape");
+  ok((await p.isVisible(dialog)) && !(await p.isVisible(".recent-menu")), "Esc closes the right-click menu, not the list");
+  await p.click(item(1), { button: "right" });
+  await p.click(".recent-menu [role=menuitem]:has-text('Remove from list')");
+  await wait();
+  ok(/No recent file matches/.test(await count()), "right-click Remove from list");
+  await type("998 turnout");
+  await p.focus(box);
+  await p.keyboard.press("Enter");
+  await wait(900);
+  ok((await tabs()) === 1 && !(await p.isVisible(dialog)), "Enter in the search box opens the first found");
+  await open();
+  ok((await p.inputValue(box)) === "", "what was searched is not kept");
+
+  // A missing file says so and offers Remove.
+  await p.evaluate(() => window.__nde.backend.recentGone.add("C:/Elections/2025/Data/voters.csv"));
+  await type("2025 voters");
+  await p.dblclick(item(1));
+  await wait(500);
+  const ask = "[role=alertdialog]";
+  ok(/voters.csv was not found/.test(await p.textContent(ask)), "a missing file says so");
+  await p.click(`${ask} button:has-text('Remove from list')`);
+  await wait(500);
+  await open();
+  await type("2025 voters");
+  ok((await rows()) === 0, "and Remove takes it off the list");
+
+  // Clear asks first.
+  await p.click(`${dialog} button:has-text('Clear recent files')`);
+  await wait();
+  await p.screenshot({ path: path.join(out, "recent-clear.png") });
+  await p.keyboard.press("Escape");
+  await wait();
+  await type("");
+  ok((await rows()) === 15, "Cancel keeps the list");
+  await p.click(`${dialog} button:has-text('Clear recent files')`);
+  await p.click(`${ask} button:has-text('Clear the list')`);
+  await wait(500);
+  ok(/No recent files yet/.test(await count()), "Clear empties it");
+  await p.keyboard.press("Escape");
+
+  // Command search finds both.
+  for (const [q, name] of [["clear recent", "Clear recent files"], ["remove from recent", "Remove files from the recent list"]]) {
+    await p.keyboard.press("Alt+q");
+    await p.keyboard.type(q);
+    await wait(200);
+    const found = await p.$$eval("#command-results [role=option]", (e) => e.slice(0, 3).map((x) => x.textContent));
+    ok(found.some((t) => t.includes(name)), `Alt+Q "${q}" finds ${name}`);
+    await p.keyboard.press("Escape");
+  }
+
+  // Start page: right-click removes.
+  await p.reload();
+  await p.waitForTimeout(1200);
+  await p.click(".empty .recent li:nth-child(4) button", { button: "right" });
+  await p.click(".recent-menu [role=menuitem]:has-text('Remove from list')");
+  await wait();
+  ok((await p.$$eval(".empty .recent li", (e) => e.length)) === 3, "start page right-click Remove from list");
 
   ok(errors.length === 0, `no page errors ${errors.join("; ")}`);
   await b.close();

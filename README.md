@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.8_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.9_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -614,6 +614,18 @@ everything is also in command search.
   that are already open are marked "open" and switched to, never opened
   twice; two files with the same name show enough of their folders to tell
   them apart (2024\Data, 2025\Data), in the list and on their tabs.
+
+- **Recent files**: the app remembers your last 1,000 files. The start page
+  and Open recent show the newest 15; type in the search box to find the
+  rest by words from the file name or folder, in any order (capitals and
+  accents do not matter), and narrow by file type or by when it was last
+  opened. Up to 200 matches show at once. Right-click a file (or press the
+  Menu key) for Remove from list, tick several and press Remove from list,
+  or use File > Clear recent files, which asks first. Only the list changes:
+  no file is touched, and Windows' own list of recent files is not changed.
+  Opening a file that has been moved or deleted says so and offers to remove
+  it. Private and encrypted files are never listed, and what you search for
+  is not saved.
 
 ![The Open recent list with three files open and two voters.csv files told apart by folder](docs/screenshots/open-recent.png)
 *File > Open recent after a few middle-clicks: each opened in its own tab and is marked "open".*

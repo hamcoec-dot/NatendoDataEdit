@@ -35,7 +35,7 @@ use docs::{
     CmdError, CmdResult, DataOp, DocInfo, Docs, Found, JobInfo, Layout, LayoutChoices, OpReport,
     ReplaceReport, SaveAs, TableOp,
 };
-use extras::{Folders, Listing, Recent, RecentItem, View};
+use extras::{Folders, Listing, Recent, RecentList, RecentQuery, View};
 use imports::{ImportStart, Imports};
 use natendo_engine::export::{ExportOptions, ExportReport};
 use natendo_engine::filter::{FilterSpec, ValueList};
@@ -342,13 +342,57 @@ fn take_opened(pending: State<'_, Pending>) -> Vec<OsOpen> {
     std::mem::take(&mut *pending.0.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
-/// Recently opened files (names and folder names; paths stay here), each
-/// with the open tab showing it, matched by full path. Off the main thread:
-/// matching looks at the files, which can be on a slow network drive.
+/// Recently opened files (names and folder names; paths stay here): the
+/// newest, or those matching `query`, each with the open tab showing it.
+/// Off the main thread: matching the newest looks at the files, which can be
+/// on a slow network drive; a search matches by text alone.
 #[tauri::command]
-async fn recent_files(docs: DocsState<'_>, recent: RecentState<'_>) -> CmdResult<Vec<RecentItem>> {
+async fn recent_files(
+    docs: DocsState<'_>,
+    recent: RecentState<'_>,
+    query: Option<RecentQuery>,
+) -> CmdResult<RecentList> {
     let (docs, recent) = (docs.inner().clone(), recent.inner().clone());
-    blocking(move || Ok(recent.items_with(|l| docs.find_open_many(l)))).await
+    blocking(move || {
+        Ok(recent.search(
+            &query.unwrap_or_default(),
+            &docs.encrypted_paths(),
+            extras::now_ms(),
+            |l, by_text| {
+                if by_text {
+                    docs.find_open_listed(l)
+                } else {
+                    docs.find_open_many(l)
+                }
+            },
+        ))
+    })
+    .await
+}
+
+/// Take files (by id) off the recent list.
+#[tauri::command]
+async fn recent_remove(recent: RecentState<'_>, ids: Vec<String>) -> CmdResult<()> {
+    if ids.len() > extras::MAX_RECENT {
+        return Err(CmdError::new("bad_request", "too many files"));
+    }
+    let recent = recent.inner().clone();
+    blocking(move || {
+        recent.remove(&ids);
+        Ok(())
+    })
+    .await
+}
+
+/// Empty the recent list (no file is touched).
+#[tauri::command]
+async fn recent_clear(recent: RecentState<'_>) -> CmdResult<()> {
+    let recent = recent.inner().clone();
+    blocking(move || {
+        recent.clear();
+        Ok(())
+    })
+    .await
 }
 
 /// For tabs whose files share a name: the folder that tells each apart, as
@@ -462,11 +506,18 @@ async fn open_recent(
                 sqlite: None,
             });
         }
-        let r = open_any(&docs, &imports, &recent, &path);
-        if r.is_err() && !path.exists() {
-            recent.forget(&path);
+        // The page offers to take a missing file off the list.
+        if matches!(path.try_exists(), Ok(false)) {
+            let name = path.file_name().map(|n| n.to_string_lossy());
+            return Err(CmdError::new(
+                "missing",
+                format!(
+                    "{} was not found. It may have been moved, renamed or deleted, or its drive is not connected.",
+                    name.unwrap_or_default()
+                ),
+            ));
         }
-        r
+        open_any(&docs, &imports, &recent, &path)
     })
     .await
 }
@@ -2284,6 +2335,7 @@ async fn save_encrypted(
     cells: Option<docs::CellsPart>,
     header: Option<bool>,
 ) -> CmdResult<Option<u64>> {
+    let recent = window.state::<Arc<Recent>>().inner().clone();
     let docs = docs.inner().clone();
     blocking(move || {
         if password.chars().count() < natendo_engine::crypt::MIN_PASSWORD_CHARS {
@@ -2312,8 +2364,10 @@ async fn save_encrypted(
             return Ok(None);
         };
         let header = header.unwrap_or(false);
-        docs.save_encrypted_cells(doc, &path, &password, cells.as_ref(), header)
-            .map(Some)
+        let rows = docs.save_encrypted_cells(doc, &path, &password, cells.as_ref(), header)?;
+        // A listed file replaced by an encrypted copy leaves the list.
+        recent.forget(&path);
+        Ok(Some(rows))
     })
     .await
 }
@@ -6379,9 +6433,11 @@ pub fn run() {
                 // closed or the computer stopped mid-save), in the folders
                 // the app saves to. An hour old at least, so a save still
                 // running in another window is left alone.
-                let mut dirs = app.state::<Arc<Recent>>().temp_sweep_dirs();
-                dirs.extend(app.path().app_data_dir().ok());
+                let recent = app.state::<Arc<Recent>>().inner().clone();
+                let data = app.path().app_data_dir().ok();
                 std::thread::spawn(move || {
+                    let mut dirs = recent.temp_sweep_dirs();
+                    dirs.extend(data);
                     let n: usize = dirs
                         .iter()
                         .map(|d| {
@@ -6604,6 +6660,8 @@ pub fn run() {
             import_close,
             export_preview,
             recent_files,
+            recent_remove,
+            recent_clear,
             zip_open,
             set_protected,
             tidy_titles_preview,
