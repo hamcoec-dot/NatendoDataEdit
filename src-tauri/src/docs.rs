@@ -2029,6 +2029,9 @@ pub struct JsonSaved {
 /// Largest file compared with its copy on disk (both are held at once).
 const MAX_DISK_COMPARE: u64 = 512 << 20;
 
+/// The clipboard's change count (if known) and the (private, encrypted) marks of what was copied then.
+type ClipFrom = (Option<u32>, (bool, bool));
+
 /// All open documents.
 #[derive(Default)]
 pub struct Docs {
@@ -2068,7 +2071,7 @@ pub struct Docs {
     fill_orders: Mutex<Arc<natendo_engine::fill::OrderBook>>,
     /// The last copy made here: Windows' clipboard change count then, and
     /// whether the tab was (private, encrypted).
-    clip_from: Mutex<Option<(u32, (bool, bool))>>,
+    clip_from: Mutex<Option<ClipFrom>>,
 }
 
 /// See [`Docs::set_private_check`].
@@ -3072,7 +3075,7 @@ impl Docs {
         }
     }
 
-    fn set_title_of(&self, id: u32, title: String) {
+    pub(crate) fn set_title_of(&self, id: u32, title: String) {
         if let Ok(entry) = self.get(id) {
             *entry.title.lock().unwrap_or_else(|p| p.into_inner()) = Some(clean_title(&title));
         }

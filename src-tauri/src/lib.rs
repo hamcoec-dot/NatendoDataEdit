@@ -1342,9 +1342,15 @@ async fn import_file(
 
 /// Start an import from clipboard text (read by the UI).
 #[tauri::command]
-async fn import_text(imports: ImportsState<'_>, text: String) -> CmdResult<ImportStart> {
+async fn import_text(
+    docs: DocsState<'_>,
+    imports: ImportsState<'_>,
+    text: String,
+) -> CmdResult<ImportStart> {
     let imports = imports.inner().clone();
-    blocking(move || imports.open_text(text)).await
+    // The copy's marks, taken now: the clipboard may change before the import finishes.
+    let secret = docs.clip_mark(clip::sequence());
+    blocking(move || imports.open_clipboard(text, secret)).await
 }
 
 #[tauri::command]
@@ -3751,7 +3757,9 @@ async fn copy_to_clipboard(
         docs.copy_big(doc, &areas, side, &skip, names.as_deref(), |text| {
             clip::set_text(text, owner).map_err(|e| CmdError::new("clipboard", e))
         })?;
-        Ok(clip::sequence())
+        let seq = clip::sequence();
+        docs.clip_copied(doc, seq);
+        Ok(seq)
     })
     .await
 }

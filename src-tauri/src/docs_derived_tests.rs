@@ -643,3 +643,19 @@ fn pasted_from_the_clipboard_while_it_holds_the_copy() {
     assert!(!docs.encrypted_copy(dst).unwrap());
     assert!(!docs.is_private(dst).unwrap());
 }
+
+#[test]
+fn a_copy_from_two_tabs_or_a_gone_one_stays_marked() {
+    let docs = Docs::default();
+    let new = || docs.new_document().unwrap().id;
+    let (secret, plain) = (new(), new());
+    docs.mark_encrypted(secret);
+    docs.clip_copied(secret, Some(7));
+    docs.clip_copied(plain, Some(7));
+    assert!(docs.clip_mark(Some(7)).1);
+    // The next copy starts afresh; a tab that cannot be asked counts as marked.
+    docs.clip_copied(plain, Some(8));
+    assert_eq!(docs.clip_mark(Some(8)), (false, false));
+    docs.clip_copied(u32::MAX, Some(9));
+    assert_eq!(docs.clip_mark(Some(9)), (true, true));
+}

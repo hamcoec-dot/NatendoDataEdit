@@ -39,6 +39,8 @@ struct Session {
     beside: Option<Arc<Sidecars>>,
     /// The file's size and time before it was read (C11: a JSON tab saves back only if it is unchanged).
     stamp: Option<FileStamp>,
+    /// Clipboard text only: (private, encrypted) of the tabs it was copied from.
+    secret: std::sync::OnceLock<(bool, bool)>,
     progress: Mutex<Option<Arc<Progress>>>,
 }
 
@@ -300,6 +302,7 @@ impl Imports {
                 data,
                 beside,
                 stamp,
+                secret: Default::default(),
                 progress: Mutex::new(None),
             }),
         );
@@ -345,6 +348,14 @@ impl Imports {
             Arc::new(side)
         });
         self.start(name, ext, Some(path.to_path_buf()), data, beside, stamp)
+    }
+
+    /// [`Imports::open_text`] for text copied from tabs marked `secret`.
+    pub fn open_clipboard(&self, text: String, secret: (bool, bool)) -> CmdResult<ImportStart> {
+        let start = self.open_text(text)?;
+        // Never already set: the session was made just now.
+        let _ = self.get(start.id)?.secret.set(secret);
+        Ok(start)
     }
 
     /// Clipboard text, sent by the UI (capped).
@@ -487,7 +498,15 @@ impl Imports {
         *s.progress.lock().unwrap_or_else(|p| p.into_inner()) = None;
         let doc = result?;
         let base = s.name.rsplit_once('.').map_or(s.name.as_str(), |(b, _)| b);
-        let info = docs.insert_titled(doc, Some(base.to_string()))?;
+        let secret = s.secret.get().copied().unwrap_or_default();
+        let info = if secret.0 || secret.1 {
+            // Marked before the tab is listed, so it never gets a recovery copy.
+            let id = docs.add_derived_marked(doc, &[], secret)?;
+            docs.set_title_of(id, base.to_string());
+            docs.info(id)?
+        } else {
+            docs.insert_titled(doc, Some(base.to_string()))?
+        };
         // A spreadsheet from a private file or folder makes a private tab.
         if let Some(p) = &s.path {
             docs.private_if_from(info.id, p);
@@ -677,6 +696,39 @@ mod tests {
             .notes(s.id, &ImportOptions::default(), &docs)
             .unwrap();
         assert_eq!(n, ImportNotes::default());
+    }
+
+    #[test]
+    fn importing_a_marked_clipboard_makes_a_marked_tab() {
+        let imports = Imports::default();
+        let docs = Docs::default();
+        let src = docs.new_document().unwrap().id;
+        docs.mark_encrypted(src);
+        docs.clip_copied(src, Some(7));
+        let import = |seq| {
+            let s = imports
+                .open_clipboard("a,b\n1,2\n".into(), docs.clip_mark(seq))
+                .unwrap();
+            let done = imports
+                .finish(s.id, &ImportOptions::default(), &docs)
+                .unwrap();
+            imports.close(s.id);
+            done.info.id
+        };
+        // Something else was copied since: a plain tab.
+        let plain = import(Some(8));
+        assert!(!docs.is_private(plain).unwrap());
+        assert!(!docs.encrypted_copy(plain).unwrap());
+        // The same count, and a count that cannot be asked.
+        for seq in [Some(7), None] {
+            let id = import(seq);
+            assert!(docs.is_private(id).unwrap());
+            assert!(docs.encrypted_copy(id).unwrap());
+            assert_eq!(
+                docs.autosave(id).unwrap(),
+                crate::recovery::Autosaved::Skipped
+            );
+        }
     }
 
     #[test]

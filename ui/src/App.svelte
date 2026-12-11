@@ -16,6 +16,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { offersEncryption } from "./lib/encryptedCopy";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
+  import { copiedFrom, engineCopy, filledFrom, nativeCopy, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
   import { SECOND_WINDOW } from "./lib/windowRole";
   import { invisibleNote, xrayNote } from "./lib/invisible";
   import { GUARD_LABEL, guardNote } from "./lib/csvguard";
@@ -225,13 +226,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   let folderSearchOpen = $state(false);
   let changes = $state<import("./lib/backend").ChangeList | null>(null);
   let privacyProblem = $state("");
-  /** The tab the clipboard was last filled from (cleared when a private tab closes). */
-  let copiedFrom: number | null = null;
-  /** Tab `id`'s cells are on the clipboard now (the engine remembers too, for a paste in either window). */
-  function copiedHere(id: number): void {
-    copiedFrom = id;
-    void backend().clipCopied(id).catch(() => {});
-  }
+  /** The tabs the open Compare lists and Relationships and Missing numbers reports were read from (for their Copy). */
+  let setsFrom: Source[] = [];
+  let relationsFrom: Source[] = [];
+  let gapsFrom: Source[] = [];
   /** The last copy of whole rows or columns, for Insert copied (null after any other copy or cut). */
   let copyRec = $state<CopyRec | null>(null);
   /** The clipboard against this app's last copy, as last asked (when a menu opened), for greying Insert copied. */
@@ -1626,7 +1624,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       if (to === "clipboard") {
         const text = await runJob("Exporting", () => backend().exportText(t.id, o));
         if (text === null) return;
-        await navigator.clipboard.writeText(text);
+        await writeClipboard(text, [t]);
         say("Copied the export to the clipboard.");
       } else {
         if (tabIds && !tabIds.length) {
@@ -1872,9 +1870,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       if (a === "save" && !(await save(false))) return false;
     }
     await backend().closeDocument(t.id).catch(() => {});
-    if ((t.private.file || t.private.folder) && copiedFrom === t.id) {
-      await navigator.clipboard.writeText("").catch(() => {});
-      copiedFrom = null;
+    if ((t.private.file || t.private.folder) && filledFrom(t.id)) {
+      await writeClipboard("", []).catch(() => {});
+      copiedFrom();
     }
     tabs.splice(i, 1);
     active = Math.min(active, Math.max(0, tabs.length - 1));
@@ -1899,7 +1897,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   function detachTab(i: number): void {
     const t = tabs[i];
     if (!t) return;
-    if (copiedFrom === t.id) copiedFrom = null;
+    if (filledFrom(t.id)) copiedFrom();
     tabs.splice(i, 1);
     active = Math.min(active, Math.max(0, tabs.length - 1));
     void tick().then(() => grid?.focus());
@@ -2639,10 +2637,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         const rows: string[][] = sameRows
           ? texts[0]!.map((_, i) => texts.flatMap((g) => g[i] ?? []))
           : texts.flat();
-        await navigator.clipboard.writeText(toTsv(rows));
+        await writeClipboard(toTsv(rows), [t]);
         noteOurClip();
       }
-      copiedHere(t.id);
       copyRec = null;
     } catch (e) {
       say(errorText(e));
@@ -2696,7 +2693,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const shut = shape !== "cells" ? sensitive(t).catch(() => true) : null;
     if (inside) {
       clip = `Natendo Data Edit: ${what} marked to move. Paste them inside the app with Ctrl+V.`;
-      await navigator.clipboard.writeText(clip).catch(() => {});
+      await writeClipboard(clip, [t]).catch(() => {});
       noteOurClip();
     } else {
       try {
@@ -2715,7 +2712,6 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
           clipNote = await writeClip(t, r, clip);
           gen = noteOurClip();
         }
-        copiedHere(t.id);
       } catch (e) {
         say(errorText(e));
         return;
@@ -3665,8 +3661,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     try {
       if (!(await privacyGate("The copy goes to the clipboard, where other programs can read it."))) return;
       const text = await backend().pivotText(id, spec);
-      await navigator.clipboard.writeText(text);
-      copiedHere(id);
+      await writeClipboard(text, [{ id }]);
       say("Copied the pivot table; paste it into a spreadsheet or document.");
     } catch (e) {
       say(errorText(e));
@@ -4307,6 +4302,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const t = tab;
     if (!t) return null;
     try {
+      setsFrom = ids.map((id) => ({ id }));
       return await runJob("Comparing lists", () => backend().setsRun(t.id, ids, spec));
     } catch (e) {
       say(errorText(e));
@@ -4342,7 +4338,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
   async function copySets(text: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text, setsFrom);
       say("Copied the counts.");
     } catch {
       say("Could not reach the clipboard.");
@@ -4456,6 +4452,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const t = tab;
     if (!t) return null;
     try {
+      relationsFrom = [t];
       return await runJob("Looking for relationships", () => backend().findRelations(t.id, spec));
     } catch (e) {
       say(errorText(e));
@@ -4499,7 +4496,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
   async function copyRelations(text: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text, relationsFrom);
       say("Copied the relationships.");
     } catch {
       say("Could not reach the clipboard.");
@@ -4593,7 +4590,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
 
   async function copyGaps(text: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text, gapsFrom);
       say("Copied the missing ranges.");
     } catch {
       say("Could not reach the clipboard.");
@@ -5018,7 +5015,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function bigCopy(t: Tab, areas: Rect[], side: boolean, names: number[] | null): Promise<string | null> {
     const hidden = hiddenColsOf(t);
     const blocks = areas.map(({ row, rows, col, cols }) => ({ row, rows, col, cols }));
-    const done = await runJob("Copying", async () => ({ seq: await backend().copyToClipboard(t.id, blocks, side, hidden, names) }), t.id);
+    const done = await runJob("Copying", async () => ({ seq: await engineCopy(t, blocks, side, hidden, names) }), t.id);
     if (!done) return null;
     clipGen++;
     ourSeq = done.seq;
@@ -5063,13 +5060,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const { html, note } = await clipHtml(t, r, names).catch(() => ({ html: null, note: "" }));
     if (html) {
       try {
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);
+        await writeClipboardItems([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })], [t]);
         return "";
       } catch {
         // Only the text, as before.
       }
     }
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text, [t]);
     return note;
   }
 
@@ -5934,9 +5931,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     clearCopyMarks();
     try {
       const line = await backend().columnNamesLine(t.id, cols, sep);
-      await navigator.clipboard.writeText(line);
+      await writeClipboard(line, [t]);
       namesLine = { text: line, sep };
-      copiedHere(t.id);
     } catch (e) {
       say(errorText(e));
       return;
@@ -5985,7 +5981,6 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         clipNote = await writeClip(t, r, `${names}\r\n${body}`, titles);
         noteOurClip();
       }
-      copiedHere(t.id);
       copyRec = null;
     } catch (e) {
       say(errorText(e));
@@ -6608,10 +6603,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   async function copyPath(): Promise<void> {
-    const p = tab?.info.path;
-    if (!p) return;
+    const t = tab;
+    const p = t?.info.path;
+    if (!t || !p) return;
     try {
-      await navigator.clipboard.writeText(p);
+      await writeClipboard(p, [t]);
       say("Copied the file's path.");
     } catch {
       say("Could not reach the clipboard.");
@@ -9624,6 +9620,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     altAlone = false;
   }
 
+  /** Copy or cut by the browser itself: from the tab on screen, and the tabs an open dialog shows. */
+  function onCopyCut(): void {
+    if (tab) nativeCopy([tab, ...(pivotDoc !== null ? [{ id: pivotDoc }] : []), ...(setsAsk ? setsFrom : [])]);
+  }
+
   function onPaste(e: ClipboardEvent): void {
     // Pasted into a text box (cell editor, formula bar, form, dialog): it may be committed into this tab, so the
     // copy's marks go on now, before any value is written. (If in doubt, mark.)
@@ -9876,10 +9877,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     return ins.byCol.get(col)?.top_shape ?? null;
   }
   async function copyPattern(col: number): Promise<void> {
+    const t = tab;
     const s = patternShape(col);
-    if (!s) return;
+    if (!t || !s) return;
     try {
-      await navigator.clipboard.writeText(s);
+      await writeClipboard(s, [t]);
       say(`Copied the pattern ${s}.`);
     } catch {
       say("The clipboard could not be used.");
@@ -10637,7 +10639,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         const r = await backend().columnTotals(t.id, part, t.header, { decimal_comma: false, date_order: "mdy" });
         for (const c of part) out.push(totalCopy(r.columns.find((x) => x.col === c), t.columns.totals.get(c)));
       }
-      await navigator.clipboard.writeText(out.join("\t"));
+      await writeClipboard(out.join("\t"), [t]);
       say(only ? "Copied the total." : `Copied ${plural(out.length, "total")} as one row.`);
     } catch (e) {
       say(errorText(e));
@@ -10752,6 +10754,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   onkeydown={onKeyDown}
   onkeyup={onKeyUp}
   onpaste={onPaste}
+  oncopycapture={onCopyCut}
+  oncutcapture={onCopyCut}
   onpointerupcapture={lookBoundary}
   onpointerup={onBrushUp}
   onpointerdowncapture={(e) => {
@@ -10961,7 +10965,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
           // Every tab the list comes from is checked.
           for (const t of from) if (!(await privacyGate(`The list of matches${from.length > 1 ? ` (with ${t.info.name})` : ""} goes to the clipboard, where other programs can read it.`, undefined, t))) return false;
           try {
-            await navigator.clipboard.writeText(text);
+            await writeClipboard(text, from);
             return true;
           } catch {
             say("The clipboard could not be used.");

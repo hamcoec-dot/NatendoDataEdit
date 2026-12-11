@@ -152,13 +152,17 @@ const plain = (n) => {
   return f;
 };
 const FILES = [1, 2, 3, 4].map(plain);
+// Wide enough for the Find all list (tab, row, column, text).
+const WIDE = path.join(OUT, "plain5.csv");
+fs.writeFileSync(WIDE, "a,b,c,d,e\r\n1,2,3,4,5\r\n6,7,8,9,10\r\n11,12,13,14,15\r\n");
 const PICK = path.join(__dirname, "real-pickfile.ps1");
 
 (async () => {
   backup();
   try {
     ok(made.status === 0 && fs.existsSync(ENC), `made an encrypted file (${(made.stderr || "").trim()})`);
-    const p = await start(FILES);
+    const p = await start([...FILES, WIDE]);
+    await p.context().grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
     await sleep(2500);
     await dismiss(p);
     const tabOf = (page, n) => page.getByRole("tab", { name: n });
@@ -247,6 +251,44 @@ const PICK = path.join(__dirname, "real-pickfile.ps1");
     await two.keyboard.press("Control+v");
     await sleep(1500);
     await asks(two, "paste in the second window", FILES[1]);
+
+    // A Copy button: the Find all list of the encrypted tab. A plain copy first, so only the button can mark.
+    await p.bringToFront();
+    await show(p, /plain4/);
+    await cell(p);
+    await p.keyboard.press("Control+c");
+    await sleep(1000);
+    await show(p, /secret/);
+    await p.keyboard.press("Control+f");
+    await sleep(500);
+    await p.getByLabel("Find", { exact: true }).fill("S-1001");
+    await p.getByRole("button", { name: "Find all", exact: true }).click();
+    await p.getByRole("button", { name: "Copy list", exact: true }).click();
+    await sleep(700);
+    // The private data question, when the file raises it.
+    const go = p.getByRole("button", { name: "Continue", exact: true });
+    if (await go.isVisible().catch(() => false)) await go.click();
+    ok(await waitFor(async () => (await p.getByText("Copied the list of").count()) > 0, 8000, 200), "copied the Find all list");
+    await p.getByLabel("Find", { exact: true }).press("Escape");
+    await sleep(500);
+    await show(p, /plain5/);
+    await cell(p);
+    await p.keyboard.press("Control+v");
+    await sleep(1500);
+    await asks(p, "paste of a copied Find all list", WIDE);
+
+    // Import from clipboard: the new tab asks before any file dialog.
+    await copy();
+    await cmd(p, "import from clipboard");
+    await p.getByRole("button", { name: "Import", exact: true }).click();
+    ok(await waitFor(async () => (await tabOf(p, /Clipboard/).count()) === 1, 15000, 300), "imported the clipboard into a new tab");
+    await sleep(1500);
+    await p.keyboard.press("Control+s");
+    const q = p.getByText("Keep it encrypted?");
+    ok(await waitFor(async () => (await q.count()) > 0, 8000, 200), 'Import from clipboard: Save asks "Keep it encrypted?" first');
+    await p.screenshot({ path: path.join(OUT, "import-clipboard.png") });
+    await p.keyboard.press("Escape");
+    await sleep(800);
   } catch (e) {
     failed++;
     say(`FAIL ${e.stack || e}`);

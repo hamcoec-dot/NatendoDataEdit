@@ -112,24 +112,38 @@ impl Docs {
         }
     }
 
-    /// The window put tab `src`'s cells on the clipboard (`seq`: Windows'
-    /// change count then).
+    /// The window put data of tab `src` on the clipboard (`seq`: Windows'
+    /// change count then). Told twice for one count (two tabs), both count.
+    /// What cannot be asked counts as marked: a tab that is gone, and a
+    /// count that is unknown (any later paste is taken for this copy).
     pub fn clip_copied(&self, src: u32, seq: Option<u32>) {
-        let kept = seq.map(|s| (s, self.secret_of(&[src])));
-        *self.clip_from.lock().unwrap_or_else(|p| p.into_inner()) = kept;
+        let (p, e) = match self.get(src) {
+            Ok(_) => self.secret_of(&[src]),
+            Err(_) => (true, true),
+        };
+        let mut kept = self.clip_from.lock().unwrap_or_else(|p| p.into_inner());
+        let (kp, ke) = kept.filter(|k| k.0 == seq).map_or((false, false), |k| k.1);
+        *kept = Some((seq, (p || kp, e || ke)));
+    }
+
+    /// (private, encrypted) for the clipboard's text, read at count `seq`.
+    pub fn clip_mark(&self, seq: Option<u32>) -> (bool, bool) {
+        let kept = *self.clip_from.lock().unwrap_or_else(|p| p.into_inner());
+        kept.filter(|k| k.0.is_none() || seq.is_none() || k.0 == seq)
+            .map_or((false, false), |k| k.1)
     }
 
     /// A paste into `dst` is starting, from either window.
     pub fn clip_pasting(&self, dst: u32, seq: Option<u32>) {
         let kept = *self.clip_from.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((_, secret)) = kept.filter(|k| Some(k.0) == seq) {
+        if let Some((_, secret)) = kept.filter(|k| k.0.is_none() || k.0 == seq) {
             self.mark_secret(dst, secret);
         }
     }
 
     /// [`Docs::add_derived`] when a source is not a tab: `also` says it is
     /// (private, encrypted).
-    pub(super) fn add_derived_marked(
+    pub(crate) fn add_derived_marked(
         &self,
         doc: Document,
         from: &[u32],

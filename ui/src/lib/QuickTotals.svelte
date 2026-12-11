@@ -5,6 +5,7 @@
   // any change cancels older requests, so a huge selection never blocks.
   import type { Tab } from "./tab.svelte";
   import { backend, type Totals } from "./backend";
+  import { writeClipboard } from "./clipmark";
   import { prefs, TOTAL_KINDS, type TotalKind } from "./prefs.svelte";
   import { fmt } from "./views";
   import { cellCountAreas } from "./selection";
@@ -109,7 +110,7 @@
   function copy(k: TotalKind): void {
     if (!totals) return;
     const v = totalValue(totals, k);
-    void navigator.clipboard?.writeText(v === null ? "" : String(v)).catch(() => {});
+    void writeClipboard(v === null ? "" : String(v), [tab]).catch(() => {});
     open = false;
   }
 

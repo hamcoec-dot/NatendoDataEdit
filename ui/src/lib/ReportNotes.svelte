@@ -5,6 +5,7 @@
   // keeps them in saves; and Put back into the table. Text only (no HTML).
   import { backend, errorText, type ReportNotes } from "./backend";
   import type { Tab } from "./tab.svelte";
+  import { writeClipboard } from "./clipmark";
 
   interface Props {
     tab: Tab;
@@ -44,7 +45,7 @@
   const lines = (n: number) => `${n.toLocaleString()} ${n === 1 ? "line" : "lines"}`;
   async function copy(what: string, text: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text, [tab]);
       copied = what;
       window.setTimeout(() => (copied = ""), 1500);
     } catch (e) {
