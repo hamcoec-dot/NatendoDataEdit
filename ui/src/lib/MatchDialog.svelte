@@ -4,6 +4,7 @@
   // look like the same person; accept or reject them, then add a "Match
   // row" and "Match score" column (and columns brought in) for the
   // accepted ones.
+  import { showing } from "./clipmark";
   import OtherHidden from "./OtherHidden.svelte";
   import AllNone from "./AllNone.svelte";
   import { untrack } from "svelte";
@@ -137,6 +138,9 @@
   const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const shown = $derived(report ? report.listed.slice(page * PAGE, page * PAGE + PAGE) : []);
   const pct = (x: number) => (x < 0 ? "blank" : `${Math.round(x * 100)}%`);
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (other >= 0 ? [{ id: other }] : [])));
 </script>
 
 {#if golden && report}

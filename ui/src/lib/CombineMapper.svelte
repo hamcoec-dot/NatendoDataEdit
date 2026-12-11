@@ -3,6 +3,7 @@
   // changed by hand before anything is combined. Suggestions (two titles that are probably one
   // column) are only applied when the person merges them. The map can be saved (titles only) and
   // used again next month. The files' folders never reach this window, only their names.
+  import { showing } from "./clipmark";
   import { backend, errorText, type CombineExtras, type CombinePlan, type CombineStart, type CombineSuggestion, type DocInfo } from "./backend";
   import FormShell from "./FormShell.svelte";
   import { addAsColumn, landed, leftOut, mergePlan, samePlan, sameTitles, setSource, sourceOf } from "./combineMap";
@@ -140,6 +141,9 @@
   const why = (s: CombineSuggestion): string => (s.why.kind === "tidied" ? "the same after tidying (case, spaces, _ - .)" : "a similar title in about the same place");
   const samples = (v: string[]): string => (v.length ? v.map((x) => `“${x}”`).join(", ") : "no values in the first rows");
   const preview = $derived(landed(plan, files, shown));
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => [{ combine: session.token }]));
 </script>
 
 <FormShell title="Combine files: line up the columns" wide onClose={close} onEnter={() => void run()}>

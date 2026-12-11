@@ -639,9 +639,12 @@ fn pasted_from_the_clipboard_while_it_holds_the_copy() {
     docs.mark_encrypted(src);
     docs.clip_copied(src, Some(7));
     docs.clip_pasting(dst, Some(8));
-    docs.clip_pasting(dst, None);
     assert!(!docs.encrypted_copy(dst).unwrap());
     assert!(!docs.is_private(dst).unwrap());
+    // The count cannot be asked: taken for the marked copy.
+    docs.clip_pasting(dst, None);
+    assert!(docs.encrypted_copy(dst).unwrap());
+    assert!(docs.is_private(dst).unwrap());
 }
 
 #[test]

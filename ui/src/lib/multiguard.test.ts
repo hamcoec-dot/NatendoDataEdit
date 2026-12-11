@@ -178,6 +178,7 @@ const NOT_WRITES = [
   "sessionKeepLast",
   "clipboardSeq",
   "clipCopied",
+  "clipCopiedFiles",
   "clipPasting",
   "copyToClipboard",
   "clipboardShape",

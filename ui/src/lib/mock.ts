@@ -1484,9 +1484,12 @@ export class MockBackend implements Backend {
     if (this.clipFrom?.seq !== seq) this.clipFrom = { seq, docs: [] };
     this.clipFrom.docs.push(doc);
   }
+  /** The stand-in has no private or encrypted files. */
+  async clipCopiedFiles(): Promise<void> {}
   async clipPasting(doc: number): Promise<void> {
     const c = this.clipFrom;
-    if (c && c.seq !== null && c.seq === (await this.clipboardSeq())) this.taken(doc, c.docs.filter((d) => this.docs.has(d)));
+    const now = await this.clipboardSeq();
+    if (c && (c.seq === null || now === null || c.seq === now)) this.taken(doc, c.docs.filter((d) => this.docs.has(d)));
   }
   /** As the app's take_secrets: data from private or encrypted tabs marks the open tab it goes into. */
   private taken(dst: number, from: number[]): void {

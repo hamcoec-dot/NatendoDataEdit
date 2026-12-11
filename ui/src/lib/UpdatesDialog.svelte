@@ -2,6 +2,7 @@
   // Changes from a newer file (Milestone 15): pair rows with a newer copy
   // by key columns, list every changed cell, new row and missing row, tick
   // the ones to take, and apply them as one undo step.
+  import { showing } from "./clipmark";
   import AllNone from "./AllNone.svelte";
   import { untrack } from "svelte";
   import { backend, errorText, type DocInfo } from "./backend";
@@ -105,6 +106,9 @@
   const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const title = (c: number) => titles[c] ?? `Column ${c + 1}`;
   const short = (v: string) => (v.length > 60 ? `${v.slice(0, 60)}…` : v) || "(blank)";
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (other >= 0 ? [{ id: other }] : [])));
 </script>
 
 <FormShell title="Changes from a newer file" wide {onClose}>

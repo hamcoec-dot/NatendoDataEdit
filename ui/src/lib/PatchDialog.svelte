@@ -2,6 +2,7 @@
   // Patch files (.ndpatch). "save": the differences between the two compared
   // tables. "apply": choose a patch, see the dry run, apply it as one undo
   // step. A patch holds data, so saving one offers a phrase every time.
+  import { showing } from "./clipmark";
   import { untrack } from "svelte";
   import { backend, errorText } from "./backend";
   import FormShell from "./FormShell.svelte";
@@ -100,6 +101,9 @@
       }
     });
   }
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => [...(save ? [{ id: save.a }, { id: save.b }] : []), ...(apply ? [{ id: apply.doc }] : []), ...(path ? [{ file: path }] : [])]));
 </script>
 
 <FormShell title={save ? "Save changes as a patch" : "Apply a patch"} wide={!!apply} onClose={() => { if (busy) onCancelRun(); onClose(); }}>

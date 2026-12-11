@@ -1,6 +1,7 @@
 <script lang="ts">
   // SQLite databases (Milestone 15): open a table of a database file in a
   // new tab, or save the shown rows as a table in a database file.
+  import { showing } from "./clipmark";
   import { backend, errorText, type DocInfo } from "./backend";
   import FormShell from "./FormShell.svelte";
   import { isHidden, offered, tableLabel, tableName, type DbTable } from "./sqlite";
@@ -68,6 +69,9 @@
     }
   }
   const ok = $derived(mode === "save" ? !!table.trim() && !/^sqlite_/i.test(table.trim()) : !!picked);
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (path ? [{ file: path }] : [])));
 </script>
 
 <FormShell title={mode === "save" ? "Save as a table in a database" : "Open a table from a database"} {onClose}>

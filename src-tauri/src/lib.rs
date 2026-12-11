@@ -2364,6 +2364,28 @@ fn clip_copied(docs: DocsState<'_>, doc: u32) {
     docs.clip_copied(doc, clip::sequence());
 }
 
+/// The window copied from a list or preview of files that are not open.
+#[tauri::command]
+async fn clip_copied_files(
+    docs: DocsState<'_>,
+    imports: ImportsState<'_>,
+    files: Vec<PathBuf>,
+    previews: Vec<u32>,
+    combine: Option<u64>,
+) -> CmdResult<()> {
+    let seq = clip::sequence();
+    let (docs, imports) = (docs.inner().clone(), imports.inner().clone());
+    blocking(move || {
+        let also = previews.iter().fold((false, false), |(p, e), &id| {
+            let s = imports.clip_secret(id, &docs);
+            (p || s.0, e || s.1)
+        });
+        docs.clip_copied_files(&files, combine, also, seq);
+        Ok(())
+    })
+    .await
+}
+
 /// A paste into `doc` is starting: marked if the cells need it.
 #[tauri::command]
 fn clip_pasting(docs: DocsState<'_>, doc: u32) {
@@ -6491,6 +6513,7 @@ pub fn run() {
             copy_selection_doc,
             encrypted_copy,
             clip_copied,
+            clip_copied_files,
             clip_pasting,
             sqlite_pick,
             sqlite_open,

@@ -4,6 +4,7 @@
   // from another open tab or, for a join, a pasted list of keys. "Open a
   // file…" opens one first. Either is one undo step. A join shows the
   // first rows as they would look, with counts for the whole table.
+  import { showing } from "./clipmark";
   import OtherHidden from "./OtherHidden.svelte";
   import AllNone from "./AllNone.svelte";
   import { untrack } from "svelte";
@@ -307,6 +308,9 @@
     extra: "Extra match",
     added: "Added",
   };
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (other >= 0 ? [{ id: other }] : [])));
 </script>
 
 <FormShell title={kind === "join" ? "Join with another table" : "Append another table"} {onClose} onEnter={run}>

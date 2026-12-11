@@ -16,7 +16,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
   import { offersEncryption } from "./lib/encryptedCopy";
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
-  import { copiedFrom, engineCopy, filledFrom, nativeCopy, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
+  import { copiedFrom, engineCopy, filledFrom, nativeCopy, onScreen, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
   import { SECOND_WINDOW } from "./lib/windowRole";
   import { invisibleNote, xrayNote } from "./lib/invisible";
   import { GUARD_LABEL, guardNote } from "./lib/csvguard";
@@ -9620,9 +9620,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     altAlone = false;
   }
 
-  /** Copy or cut by the browser itself: from the tab on screen, and the tabs an open dialog shows. */
+  /** Copy or cut by the browser itself: from the tab on screen, and whatever open dialogs and lists show. */
   function onCopyCut(): void {
-    if (tab) nativeCopy([tab, ...(pivotDoc !== null ? [{ id: pivotDoc }] : []), ...(setsAsk ? setsFrom : [])]);
+    void nativeCopy([...(tab ? [tab] : []), ...(pivotDoc !== null ? [{ id: pivotDoc }] : []), ...(setsAsk ? setsFrom : []), ...onScreen()]);
   }
 
   function onPaste(e: ClipboardEvent): void {

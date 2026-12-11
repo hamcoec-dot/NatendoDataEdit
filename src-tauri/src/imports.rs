@@ -350,6 +350,18 @@ impl Imports {
         self.start(name, ext, Some(path.to_path_buf()), data, beside, stamp)
     }
 
+    /// (private, encrypted) for what import `id`'s preview shows. One that is
+    /// gone counts as marked.
+    pub fn clip_secret(&self, id: u32, docs: &Docs) -> (bool, bool) {
+        match self.get(id) {
+            Ok(s) => match &s.path {
+                Some(p) => docs.file_secret(p),
+                None => s.secret.get().copied().unwrap_or_default(),
+            },
+            Err(_) => (true, true),
+        }
+    }
+
     /// [`Imports::open_text`] for text copied from tabs marked `secret`.
     pub fn open_clipboard(&self, text: String, secret: (bool, bool)) -> CmdResult<ImportStart> {
         let start = self.open_text(text)?;
@@ -696,6 +708,51 @@ mod tests {
             .notes(s.id, &ImportOptions::default(), &docs)
             .unwrap();
         assert_eq!(n, ImportNotes::default());
+    }
+
+    #[test]
+    fn copying_from_a_preview_of_a_file_marks_the_copy() {
+        let file = |name: &str, text: &str| {
+            let p = crate::testdir::path(&format!("clipsrc-{name}"));
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        let plain = file("a.csv", "a,b\n1,2\n");
+        let secret = file("private.csv", "a,b\n1,2\n");
+        // Only the first bytes are looked at.
+        let sealed = file("sealed.ndenc", "NDENC\0 made up");
+        let imports = Imports::default();
+        let docs = Docs::default();
+        docs.set_private_check(std::sync::Arc::new(|p: &Path| {
+            p.to_string_lossy().ends_with("private.csv")
+        }));
+        docs.clip_copied_files(std::slice::from_ref(&plain), None, (false, false), Some(1));
+        assert_eq!(docs.clip_mark(Some(1)), (false, false));
+        docs.clip_copied_files(
+            &[plain.clone(), secret.clone()],
+            None,
+            (false, false),
+            Some(2),
+        );
+        assert_eq!(docs.clip_mark(Some(2)), (true, false));
+        docs.clip_copied_files(&[sealed], None, (false, false), Some(3));
+        assert_eq!(docs.clip_mark(Some(3)), (true, true));
+        // A file that cannot be read, a combine that is gone, an import that is gone.
+        docs.clip_copied_files(
+            &[crate::testdir::path("clipsrc-none")],
+            None,
+            (false, false),
+            Some(4),
+        );
+        assert_eq!(docs.clip_mark(Some(4)), (true, true));
+        docs.clip_copied_files(&[], Some(99), (false, false), Some(5));
+        assert_eq!(docs.clip_mark(Some(5)), (true, true));
+        assert_eq!(imports.clip_secret(99, &docs), (true, true));
+        let s = imports.open_path(&secret).unwrap();
+        assert_eq!(imports.clip_secret(s.id, &docs), (true, false));
+        // Late news of an older copy does not replace a newer one's mark.
+        docs.clip_add((false, false), Some(3));
+        assert_eq!(docs.clip_mark(Some(5)), (true, true));
     }
 
     #[test]

@@ -3,6 +3,7 @@
   // lists the problems (click one to go there); problems can be marked on
   // the grid and the table can show only rows with problems. Checks are
   // kept with views and can be saved to a file the command line reads.
+  import { showing } from "./clipmark";
   import { untrack } from "svelte";
   import { backend, errorText, type Check, type CheckKind, type CheckReport, type CheckSpec, type Compare, type RuleSuggestion, type TableCheck, type TableCheckKind } from "./backend";
   import FormShell from "./FormShell.svelte";
@@ -207,6 +208,9 @@
     }
   }
   const title = (c: number | null): string => (c === null ? "row" : titles[c] || `Column ${c + 1}`);
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => others.filter((o) => JSON.stringify([list, tlist]).includes(JSON.stringify(o.name)))));
 </script>
 
 <FormShell title="Data checks" wide {onClose} onEnter={() => void run()}>

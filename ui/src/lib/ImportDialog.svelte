@@ -4,6 +4,7 @@
   // ruler) or a log file (lines cut by a pattern), from a file or the
   // clipboard, with a preview of the first rows. The result opens as a new,
   // unsaved tab.
+  import { showing } from "./clipmark";
   import { untrack } from "svelte";
   import { backend, errorText, type ImportFormat, type ImportInfo, type ImportNotes, type ImportOptions, type ImportStart } from "./backend";
   import { recallPad, rememberPad } from "./headerMemory";
@@ -124,6 +125,9 @@
     if (notes?.remember_path && notes.padded.length > 0) void rememberPad(notes.remember_path, !!o.pad_zeros);
     onImport($state.snapshot(o), importHeader(info.format, header), $state.snapshot(notes));
   }
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => [{ preview: start.id }]));
 </script>
 
 <FormShell title={`Import ${start.name}`} wide {onClose} onEnter={run}>

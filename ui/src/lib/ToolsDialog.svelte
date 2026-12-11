@@ -4,6 +4,7 @@
   // back, random samples, comparing two files, splitting into files and
   // combining files. Each asks for its few choices and hands back what to
   // run; the engine does the work.
+  import { showing } from "./clipmark";
   import HiddenNote from "./HiddenNote.svelte";
   import AllNone from "./AllNone.svelte";
   import { untrack } from "svelte";
@@ -208,6 +209,9 @@
 
   const many = $derived(kind === "fill_blanks" || kind === "count_repeats" || kind === "blank_repeats" || kind === "stack" || (kind === "compare" && !wholeRow));
   const single = $derived(kind === "reshape" || ((kind === "breaks" || kind === "split") && byCol));
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (other >= 0 ? [{ id: other }] : [])));
 </script>
 
 <FormShell title={TITLES[kind]} {onClose} onEnter={run}>

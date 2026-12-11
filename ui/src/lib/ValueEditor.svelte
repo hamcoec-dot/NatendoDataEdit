@@ -4,6 +4,7 @@
   // merge look-alike spellings in one click, or apply a translation list
   // (old → new) pasted in or read from two columns of another tab. One undo
   // step; with a filter on, only shown rows change.
+  import { showing } from "./clipmark";
   import { untrack } from "svelte";
   import { backend, errorText, isCmdError, type DataOp, type Dictionary, type DictionaryItem, type LookAlikeMethod, type LookAlikes, type ReadDictionary, type UnmatchedOut, type ValueTally } from "./backend";
   import { dictFromEdits, editPairs, editsFromDict, mergeInto, parsePairs } from "./editing";
@@ -487,6 +488,9 @@
       myHeader,
     );
   }
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (other >= 0 ? [{ id: other }] : [])));
 </script>
 
 <svelte:window onpointermove={move} onpointerup={up} onkeydowncapture={onWindowKey} />

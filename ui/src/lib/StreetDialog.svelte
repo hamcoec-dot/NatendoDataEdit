@@ -2,6 +2,7 @@
   // Street range lookup (Milestone 15): the precinct, district or other
   // value for each address, from a street index (street, from and to house
   // numbers, odd/even side) open in another tab.
+  import { showing } from "./clipmark";
   import OtherHidden from "./OtherHidden.svelte";
   import AllNone from "./AllNone.svelte";
   import { untrack } from "svelte";
@@ -48,6 +49,9 @@
   }
   const ready = $derived(other >= 0 && cols.bring.length > 0);
   const opt = (v: string): number | null => (v === "" ? null : Number(v));
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => (other >= 0 ? [{ id: other }] : [])));
 </script>
 
 <FormShell title="Look up by street range" wide {onClose}>

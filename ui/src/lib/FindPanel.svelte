@@ -1,6 +1,7 @@
 <script lang="ts">
   // Find and replace bar. Searches run in the engine (safe regular
   // expressions, whole files of any size); results select cells in the grid.
+  import { showing } from "./clipmark";
   import { includeWhile } from "./shown.svelte";
   import { backend, errorText, type DocInfo, type FindAll, type FindCount, type FindRowsAction, type FindSpec, type ReplaceReport } from "./backend";
   import { onDestroy, untrack } from "svelte";
@@ -947,6 +948,9 @@
 
   // The status pill turns amber while this includes hidden rows.
   $effect(() => includeWhile(options.includeHidden));
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => [...(results ?? []).map((g) => g.t), ...tabParts.map((p) => p.t)]));
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

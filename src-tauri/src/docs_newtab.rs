@@ -121,9 +121,59 @@ impl Docs {
             Ok(_) => self.secret_of(&[src]),
             Err(_) => (true, true),
         };
+        self.clip_add((p, e), seq);
+    }
+
+    /// [`Docs::clip_copied`] for a source already asked: (private,
+    /// encrypted). Late news of an older copy never replaces a newer one's.
+    pub fn clip_add(&self, (p, e): (bool, bool), seq: Option<u32>) {
         let mut kept = self.clip_from.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!((*kept, seq), (Some((Some(k), _)), Some(s)) if k > s) {
+            return;
+        }
         let (kp, ke) = kept.filter(|k| k.0 == seq).map_or((false, false), |k| k.1);
         *kept = Some((seq, (p || kp, e || ke)));
+    }
+
+    /// (private, encrypted) for a file that is not open but whose values are
+    /// on screen. One that cannot be read counts as marked.
+    pub fn file_secret(&self, path: &Path) -> (bool, bool) {
+        let mut head = [0u8; 8];
+        match std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)) {
+            Ok(n) => {
+                let encrypted = natendo_engine::crypt::is_encrypted(&head[..n]);
+                (encrypted || self.is_private_path(path), encrypted)
+            }
+            Err(_) => (true, true),
+        }
+    }
+
+    /// The window put on the clipboard something shown from files that are
+    /// not open: `files`, and the files picked for the combine `combine`.
+    /// `also`: what other such sources already are.
+    pub fn clip_copied_files(
+        &self,
+        files: &[PathBuf],
+        combine: Option<u64>,
+        also: (bool, bool),
+        seq: Option<u32>,
+    ) {
+        let (mut p, mut e) = also;
+        let picked = combine.map(|t| self.combine_session(t, |s| Ok(s.paths.clone())));
+        let picked = match picked {
+            Some(Ok(paths)) => paths,
+            Some(Err(_)) => {
+                (p, e) = (true, true);
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        for path in files.iter().chain(&picked) {
+            let (fp, fe) = self.file_secret(path);
+            p |= fp;
+            e |= fe;
+        }
+        self.clip_add((p, e), seq);
     }
 
     /// (private, encrypted) for the clipboard's text, read at count `seq`.
@@ -135,10 +185,7 @@ impl Docs {
 
     /// A paste into `dst` is starting, from either window.
     pub fn clip_pasting(&self, dst: u32, seq: Option<u32>) {
-        let kept = *self.clip_from.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((_, secret)) = kept.filter(|k| k.0.is_none() || k.0 == seq) {
-            self.mark_secret(dst, secret);
-        }
+        self.mark_secret(dst, self.clip_mark(seq));
     }
 
     /// [`Docs::add_derived`] when a source is not a tab: `also` says it is

@@ -2,6 +2,7 @@
   // Search a folder of files (Milestone 14): every table file in a folder
   // is searched without opening it in a tab; click a result to open the
   // file at that cell.
+  import { showing } from "./clipmark";
   import { onDestroy } from "svelte";
   import { backend, type PatternKind } from "./backend";
   import FormShell from "./FormShell.svelte";
@@ -96,6 +97,9 @@
   const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
   const rel = (p: string) => (folder && p.startsWith(folder) ? p.slice(folder.length).replace(/^[\\/]/, "") : p);
   const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
+
+  // A copy made here also comes from what is listed.
+  $effect(() => showing(() => [...new Set(report?.hits.map((h) => h.path))].map((file) => ({ file }))));
 </script>
 
 <FormShell title="Search a folder of files" wide {onClose} onEnter={() => void run()}>
