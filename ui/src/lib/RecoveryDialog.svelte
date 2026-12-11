@@ -12,9 +12,11 @@
     items: (RecoveryItem | VersionItem)[] | null;
     onOpen: (index: number, label: string) => void;
     onDiscard?: (index: number) => void;
+    /** Open the Recovery files window (every kept copy, with sizes and Delete). */
+    onManage?: () => void;
     onClose: () => void;
   }
-  let { mode, name = "", items, onOpen, onDiscard, onClose }: Props = $props();
+  let { mode, name = "", items, onOpen, onDiscard, onManage, onClose }: Props = $props();
 
   function when(secs: number): string {
     if (!secs) return "an unknown time";
@@ -42,7 +44,7 @@
           <div class="text">
             {#if "title" in it}
               <div class="title">{it.title}</div>
-              <div class="sub">{it.path ? `From ${it.path} · ` : ""}kept {when(it.saved)} · {it.rows.toLocaleString()} rows · {size(it.bytes)}</div>
+              <div class="sub">{it.folder ? `From ${it.folder} · ` : ""}kept {when(it.saved)} · {it.rows.toLocaleString()} rows · {size(it.bytes)}</div>
             {:else}
               <div class="title">Saved {when(it.saved)}</div>
               <div class="sub">{size(it.bytes)}</div>
@@ -55,11 +57,15 @@
     </ul>
   {/if}
   {#snippet buttons()}
+    {#if onManage}<button type="button" class="manage" onclick={onManage}>Manage…</button>{/if}
     <button type="button" onclick={onClose}>{mode === "recover" && items?.length ? "Decide later" : "Close"}</button>
   {/snippet}
 </FormShell>
 
 <style>
+  .manage {
+    margin-right: auto;
+  }
   .note {
     color: var(--muted);
     font-size: 0.85rem;

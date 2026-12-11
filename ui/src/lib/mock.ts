@@ -77,7 +77,7 @@ import { parseTsv, toTsv } from "./tsv";
 import { runCleaner, type Cleaner, type CleanPreview, type CleanSpec, type ExampleSpec } from "./clean";
 import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentList, RecentQuery, Summary, View } from "./views";
 import type { Finding, PrivateKind, PrivateState, SafeCopy, SafeCopyReport, SplitReport, Written, TableReport, RaggedList, RowText, RowRepair, SameShape, DateScan, Totals } from "./backend";
-import type { Autosaved, RecoveryItem, Suggestions, VersionItem } from "./m9";
+import type { Autosaved, ManagedDeleted, ManagedItem, ManagedKind, ManagedList, ManagedOlder, ManagedTotals, RecoveryItem, Suggestions, VersionItem } from "./m9";
 import { tidyTitleList } from "./titles";
 import { apartTitles } from "./newtab";
 import type { NewTabResult } from "./backend";
@@ -4086,6 +4086,76 @@ export class MockBackend implements Backend {
     throw err("bad_request", "list the recovery copies again");
   }
   async recoveryDiscard(): Promise<void> {}
+
+  // The Recovery files window: a test puts made-up rows in `managed`.
+  managed: ManagedItem[] = [];
+  /** Ids a tab uses (cannot be deleted), like the backend's state lock. */
+  managedFree: number | null = 80 * 2 ** 30;
+  /** Slow listing, to see the window open before its rows arrive. */
+  managedDelay = 0;
+  private managedTotals(): ManagedTotals {
+    const sum = (k: ManagedKind) => this.managed.filter((i) => i.kind === k);
+    const bytes = (l: ManagedItem[]) => l.reduce((n, i) => n + i.bytes, 0);
+    return { unsaved_bytes: bytes(sum("unsaved")), unsaved_count: sum("unsaved").length, earlier_bytes: bytes(sum("earlier")), earlier_count: sum("earlier").length, stale_count: 0, stale_bytes: 0, free: this.managedFree };
+  }
+  async recoveryManageList(): Promise<ManagedList> {
+    this.calls.push("recoveryManageList");
+    if (this.managedDelay) await new Promise((r) => setTimeout(r, this.managedDelay));
+    return { items: this.managed.map((i) => ({ ...i })), totals: this.managedTotals(), truncated: false };
+  }
+  private managedItem(id: number): ManagedItem {
+    const m = this.managed.find((i) => i.id === id);
+    if (!m) throw err("bad_request", "list the recovery files again");
+    return m;
+  }
+  async recoveryManageOpen(id: number): Promise<DocInfo> {
+    this.calls.push(`recoveryManageOpen:${id}`);
+    const m = this.managedItem(id);
+    if (m.in_use || m.private || m.damaged) throw err("invalid", "this copy cannot be opened");
+    return { ...this.get(this.make(`${m.name} (recovered)`, 5, 3).id).info };
+  }
+  async recoveryManageOpenEarlier(id: number, label: string): Promise<DocInfo> {
+    this.calls.push(`recoveryManageOpenEarlier:${id}`);
+    const m = this.managedItem(id);
+    return { ...this.get(this.make(`${m.name} (${label})`, 5, 3).id).info };
+  }
+  async recoveryManageCompare(id: number): Promise<[DocInfo, DocInfo]> {
+    this.calls.push(`recoveryManageCompare:${id}`);
+    const m = this.managedItem(id);
+    if (!m.can_compare) throw err("not_found", "the original file is gone, so there is nothing to compare with");
+    const a = this.make(`${m.name} (kept copy)`, 5, 3);
+    const b = this.make(`Changes in ${m.name}`, 2, 3);
+    return [{ ...this.get(a.id).info }, { ...this.get(b.id).info }];
+  }
+  async recoveryManageDelete(ids: number[]): Promise<ManagedDeleted> {
+    this.calls.push(`recoveryManageDelete:${ids.join(",")}`);
+    const out: ManagedDeleted = { removed: [], in_use: 0, gone: 0, failed: 0, freed: 0, totals: this.managedTotals() };
+    for (const id of ids) {
+      const m = this.managed.find((i) => i.id === id);
+      if (!m) out.gone++;
+      else if (m.in_use) out.in_use++;
+      else {
+        out.removed.push(id);
+        out.freed += m.bytes;
+      }
+    }
+    this.managed = this.managed.filter((i) => !out.removed.includes(i.id));
+    out.totals = this.managedTotals();
+    return out;
+  }
+  async recoveryManageOlder(days: number, kind: ManagedKind | null): Promise<ManagedOlder> {
+    this.calls.push(`recoveryManageOlder:${days}`);
+    const before = Date.now() / 1000 - days * 86_400;
+    const hit = this.managed.filter((i) => i.saved < before && !i.in_use && (!kind || i.kind === kind));
+    return { ids: hit.map((i) => i.id), bytes: hit.reduce((n, i) => n + i.bytes, 0) };
+  }
+  async recoveryManageDeleteStale(): Promise<ManagedTotals> {
+    this.calls.push("recoveryManageDeleteStale");
+    return this.managedTotals();
+  }
+  async recoveryManageOpenFolder(kind: ManagedKind): Promise<void> {
+    this.calls.push(`recoveryManageOpenFolder:${kind}`);
+  }
   async versionsKeep(): Promise<void> {
     this.calls.push("versionsKeep");
   }

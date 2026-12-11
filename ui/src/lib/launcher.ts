@@ -29,7 +29,7 @@ export const SYNONYMS: Record<string, string[]> = {
   sum: ["total", "totals", "subtotals"], total: ["totals", "subtotals"], average: ["totals", "group"], count: ["count", "totals"], stats: ["summary"], statistics: ["summary"], profile: ["summary"],
   graph: ["chart"], plot: ["chart"], visualize: ["chart"], histogram: ["chart"],
   diff: ["compare", "changes"], compare: ["compare"], difference: ["compare"], differences: ["compare", "changes"], changed: ["changes", "edits"],
-  history: ["earlier", "changes"], backup: ["earlier", "recover"], restore: ["recover", "revert"], crash: ["recover"], autosave: ["recover"],
+  history: ["earlier", "changes"], backup: ["earlier", "recover", "recovery"], restore: ["recover", "revert"], crash: ["recover"], autosave: ["recover"],
   password: ["encrypted"], encrypt: ["encrypted"], decrypt: ["encrypted"], secure: ["encrypted", "private"],
   anonymize: ["mask", "scramble"], anonymise: ["mask", "scramble"], redact: ["mask"], obfuscate: ["scramble"], hide: ["hide", "mask"],
   pii: ["private"], ssn: ["private"], sensitive: ["private"], privacy: ["private"], personal: ["private"],

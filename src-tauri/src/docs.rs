@@ -2734,7 +2734,52 @@ impl Docs {
 
     /// Open a recovery copy left by an earlier run as a new unsaved tab.
     pub fn recovery_open(&self, index: u32) -> CmdResult<DocInfo> {
-        let (doc, title, held) = crate::recovery::open(index)?;
+        self.recovered_tab(crate::recovery::open(index)?)
+    }
+
+    /// [`Docs::recovery_open`] for a copy of the Recovery files window.
+    pub fn recovery_open_managed(&self, id: u64) -> CmdResult<DocInfo> {
+        self.recovered_tab(crate::recovery::manage_open(id)?)
+    }
+
+    /// An earlier save of the Recovery files window as a new tab; `label`
+    /// (when it was saved, as the UI words it) goes into the tab's name.
+    pub fn earlier_open_managed(&self, id: u64, label: &str) -> CmdResult<DocInfo> {
+        let (doc, name, _) = crate::recovery::manage_open_earlier(id)?;
+        let label: String = label
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect();
+        let nid = self.add_derived(doc, &[])?;
+        self.set_title_of(nid, format!("{name} ({label})"));
+        self.info(nid)
+    }
+
+    /// Compare a kept copy with its original file: opens the copy and the
+    /// differences as new tabs. Both are read into memory; the original is
+    /// never written.
+    pub fn recovery_compare(&self, id: u64) -> CmdResult<(DocInfo, DocInfo)> {
+        let t =
+            crate::recovery::manage_compare(id, MAX_DISK_COMPARE, &|p| self.is_private_path(p))?;
+        let spec = CompareSpec {
+            keep_first: true,
+            ..Default::default()
+        };
+        let progress = Progress::new();
+        let (table, _) = t.original.compare(&t.copy, &spec, &progress)?;
+        let differences = table.into_document()?;
+        let copy = self.add_derived(t.copy, &[])?;
+        self.set_title_of(copy, format!("{} (kept copy)", t.name));
+        let report = self.add_derived(differences, &[])?;
+        self.set_title_of(report, format!("Changes in {}", t.name));
+        Ok((self.info(copy)?, self.info(report)?))
+    }
+
+    fn recovered_tab(
+        &self,
+        (doc, title, held): (Document, String, crate::recovery::Held),
+    ) -> CmdResult<DocInfo> {
         let rev = doc.revision();
         let info = self.insert_titled(doc, Some(title))?;
         let entry = self.get(info.id)?;

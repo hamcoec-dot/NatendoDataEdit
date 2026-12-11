@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.9_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.10_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -271,6 +271,22 @@ everything is also in command search.
   4 GB each (12 GB in all). Copies of 250 MB or more are made at most every
   10 minutes. A copy is only made when the drive has room for its estimated
   size plus 5 GB free; if not, the status bar says so.
+- **Recovery files:** File > Recovery files (also in the command search and
+  Alt+Q) shows every recovery copy and every earlier save in one window, with
+  the space they take and the free space on the drive. Each row shows a name,
+  the end of its folder, when it was kept, its rows and its size; search by
+  name or folder, and sort by time, size or name. **Open** brings a copy back
+  as a new tab, **Compare** opens a kept copy and what it changed in the file
+  on disk (the file is only read, never written), and **Delete** removes
+  ticked copies, or **Delete older than** a number of days, after asking and
+  saying how many files and how much space. Deleting is permanent (nothing
+  goes to the Recycle Bin), and a copy a tab is using right now cannot be
+  deleted. Right-click a row for Open, Compare and Delete. **Show folder**
+  warns that the copies are not encrypted before it opens File Explorer.
+  Leftovers of files in private file mode show as "private file" and can only
+  be deleted. The window opens at once and fills in from the small
+  description files (up to 10,000 rows); the start-up "Recover unsaved work"
+  list has a **Manage** button to it.
 - **Outside changes:** when another program saves, deletes or moves an open
   file, a banner under the tabs says so (the app looks when you come back to
   it, switch tabs, and every 20 seconds). **Reload** reads the file again and

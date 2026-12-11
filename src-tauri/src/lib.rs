@@ -6204,6 +6204,82 @@ async fn recovery_discard(index: u32) -> CmdResult<()> {
     blocking(move || recovery::discard(index)).await
 }
 
+/// Everything kept (recovery copies and earlier saves) for the Recovery
+/// files window: names, short folders, sizes and opaque ids, no paths.
+#[tauri::command]
+async fn recovery_manage_list(docs: DocsState<'_>) -> CmdResult<recovery::ManagedList> {
+    let docs = docs.inner().clone();
+    blocking(move || recovery::manage_list(&|p| docs.is_private_path(p))).await
+}
+
+#[tauri::command]
+async fn recovery_manage_open(docs: DocsState<'_>, id: u64) -> CmdResult<DocInfo> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.recovery_open_managed(id)).await
+}
+
+#[tauri::command]
+async fn recovery_manage_open_earlier(
+    docs: DocsState<'_>,
+    id: u64,
+    label: String,
+) -> CmdResult<DocInfo> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.earlier_open_managed(id, &label)).await
+}
+
+/// A kept copy next to its original file: the copy and the differences as
+/// new tabs. The original is never written.
+#[tauri::command]
+async fn recovery_manage_compare(docs: DocsState<'_>, id: u64) -> CmdResult<(DocInfo, DocInfo)> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.recovery_compare(id)).await
+}
+
+/// Delete kept copies for good (the window asked first).
+#[tauri::command]
+async fn recovery_manage_delete(ids: Vec<u64>) -> CmdResult<recovery::Deleted> {
+    blocking(move || recovery::manage_delete(&ids)).await
+}
+
+/// The copies saved more than `days` days ago (to ask before deleting).
+#[tauri::command]
+async fn recovery_manage_older(
+    days: u64,
+    kind: Option<recovery::Kind>,
+) -> CmdResult<recovery::Older> {
+    blocking(move || recovery::manage_older(days, kind)).await
+}
+
+/// Remove temporary files over a day old.
+#[tauri::command]
+async fn recovery_manage_delete_stale() -> CmdResult<recovery::Totals> {
+    blocking(recovery::manage_delete_stale).await
+}
+
+/// Show the folder of the copies or of the earlier saves in File Explorer
+/// (the window warned that nothing in it is encrypted).
+#[tauri::command]
+fn recovery_manage_open_folder(kind: recovery::Kind) -> CmdResult<()> {
+    let dir = recovery::manage_folder(kind)?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| CmdError::new("error", e.to_string()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Err(CmdError::new(
+            "error",
+            "open the folder from the file manager",
+        ))
+    }
+}
+
 /// Keep earlier saves or not (the Options switch).
 #[tauri::command]
 fn versions_keep(on: bool) {
@@ -6696,6 +6772,14 @@ pub fn run() {
             recovery_list,
             recovery_open,
             recovery_discard,
+            recovery_manage_list,
+            recovery_manage_open,
+            recovery_manage_open_earlier,
+            recovery_manage_compare,
+            recovery_manage_delete,
+            recovery_manage_older,
+            recovery_manage_delete_stale,
+            recovery_manage_open_folder,
             versions_keep,
             versions_clear,
             versions_list,

@@ -10,7 +10,7 @@ import type { ColumnType, ColumnTypes } from "./readers";
 import type { FillRule, LearnReport, Outliers, Program, RulePreview } from "./rule";
 import type { Cleaner, CleanPreview, CleanSpec, ExampleSpec, SplitName } from "./clean";
 import type { ChartData, ChartSpec, ColType, Highlight, Listing, Mark, RecentList, RecentQuery, SubtotalSpec, Summary, View } from "./views";
-import type { Autosaved, RecoveryItem, Suggestions, VersionItem } from "./m9";
+import type { Autosaved, ManagedDeleted, ManagedKind, ManagedList, ManagedOlder, ManagedTotals, RecoveryItem, Suggestions, VersionItem } from "./m9";
 
 import { decodeViewport, type ViewportData } from "./binary";
 import { MockBackend } from "./mock";
@@ -2472,6 +2472,18 @@ export interface Backend {
   /** Open a listed recovery copy as a new unsaved tab. */
   recoveryOpen(index: number): Promise<DocInfo>;
   recoveryDiscard(index: number): Promise<void>;
+  /** The Recovery files window: every kept copy and earlier save (names, short folders, ids). */
+  recoveryManageList(): Promise<ManagedList>;
+  recoveryManageOpen(id: number): Promise<DocInfo>;
+  recoveryManageOpenEarlier(id: number, label: string): Promise<DocInfo>;
+  /** The kept copy and the differences from its original, as two new tabs. */
+  recoveryManageCompare(id: number): Promise<[DocInfo, DocInfo]>;
+  /** Delete for good (never the copies a tab uses). */
+  recoveryManageDelete(ids: number[]): Promise<ManagedDeleted>;
+  /** The copies saved more than this many days ago that can be deleted. */
+  recoveryManageOlder(days: number, kind: ManagedKind | null): Promise<ManagedOlder>;
+  recoveryManageDeleteStale(): Promise<ManagedTotals>;
+  recoveryManageOpenFolder(kind: ManagedKind): Promise<void>;
   /** Earlier saves of the document's file. */
   versionsList(doc: number): Promise<VersionItem[]>;
   versionOpen(doc: number, index: number, label: string): Promise<DocInfo>;
@@ -3426,6 +3438,30 @@ class TauriBackend implements Backend {
   }
   recoveryDiscard(index: number) {
     return call<void>("recovery_discard", { index });
+  }
+  recoveryManageList() {
+    return call<ManagedList>("recovery_manage_list");
+  }
+  recoveryManageOpen(id: number) {
+    return call<DocInfo>("recovery_manage_open", { id });
+  }
+  recoveryManageOpenEarlier(id: number, label: string) {
+    return call<DocInfo>("recovery_manage_open_earlier", { id, label });
+  }
+  recoveryManageCompare(id: number) {
+    return call<[DocInfo, DocInfo]>("recovery_manage_compare", { id });
+  }
+  recoveryManageDelete(ids: number[]) {
+    return call<ManagedDeleted>("recovery_manage_delete", { ids });
+  }
+  recoveryManageOlder(days: number, kind: ManagedKind | null) {
+    return call<ManagedOlder>("recovery_manage_older", { days, kind });
+  }
+  recoveryManageDeleteStale() {
+    return call<ManagedTotals>("recovery_manage_delete_stale");
+  }
+  recoveryManageOpenFolder(kind: ManagedKind) {
+    return call<void>("recovery_manage_open_folder", { kind });
   }
   versionsKeep(on: boolean) {
     return call<void>("versions_keep", { on });

@@ -31,7 +31,11 @@
 //! and uninstalling removes both folders.
 //!
 //! The webview names entries by their place in the last listing, never by
-//! path.
+//! path. The Recovery files window ([`manage`]) names them by ids that are
+//! never reused.
+
+mod manage;
+pub use manage::*;
 
 use std::collections::HashMap;
 use std::fs;
@@ -81,6 +85,8 @@ struct Store {
     listed: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// The last listing of earlier saves: (document, files).
     versions_listed: Mutex<(u32, Vec<PathBuf>)>,
+    /// The last listing of the Recovery files window.
+    managed: Mutex<manage::Listing>,
     state: Mutex<State>,
 }
 
@@ -163,6 +169,7 @@ pub fn init(base: PathBuf) {
         session,
         listed: Mutex::new(Vec::new()),
         versions_listed: Mutex::new((0, Vec::new())),
+        managed: Mutex::default(),
         state: Mutex::default(),
     });
 }
@@ -216,8 +223,8 @@ fn is_false(b: &bool) -> bool {
 pub struct RecoveryItem {
     pub index: u32,
     pub title: String,
-    /// The file it came from (shown only), if it had one.
-    pub path: Option<String>,
+    /// The folder it came from, shortened (shown only; never a full path).
+    pub folder: Option<String>,
     /// When it was written (seconds since 1970).
     pub saved: u64,
     pub rows: u64,
@@ -784,7 +791,7 @@ pub fn list() -> CmdResult<Vec<RecoveryItem>> {
         .map(|(i, (m, _, _))| RecoveryItem {
             index: i as u32,
             title: m.title.clone(),
-            path: m.path.clone(),
+            folder: m.path.as_deref().map(|p| short_folder(Path::new(p))),
             saved: m.saved,
             rows: m.rows,
             bytes: m.bytes,
@@ -836,9 +843,13 @@ impl Drop for Owned {
 /// a file of its size would be) and its title. The copy is moved to a file of
 /// this run first, still described, so it is offered again if the app stops.
 pub fn open(index: u32) -> CmdResult<(Document, String, Held)> {
-    static OPENED: AtomicU64 = AtomicU64::new(0);
-    let s = store()?;
     let (from, from_meta) = listed(index)?;
+    open_at(store()?, from, from_meta)
+}
+
+/// [`open`] for the copy in `from` (described by `from_meta`).
+fn open_at(s: &Store, from: PathBuf, from_meta: PathBuf) -> CmdResult<(Document, String, Held)> {
+    static OPENED: AtomicU64 = AtomicU64::new(0);
     let mut m = read_meta(&from_meta)
         .ok_or_else(|| CmdError::new("error", "the recovery copy cannot be read"))?;
     if fs::metadata(&from).map_err(io_err)?.len() > MAX_COPY_BYTES {
@@ -848,10 +859,15 @@ pub fn open(index: u32) -> CmdResult<(Document, String, Held)> {
     let (data, meta) = names(s, &format!("{}-r{n}", s.session), 0);
     m.session = s.session.clone();
     let json = serde_json::to_vec(&m).map_err(|e| CmdError::new("error", e.to_string()))?;
-    write_small(&meta, &json).map_err(io_err)?;
-    if let Err(e) = fs::rename(&from, &data) {
-        let _ = fs::remove_file(&meta);
-        return Err(io_err(e));
+    {
+        // Under the lock the Recovery files window deletes under: a copy is
+        // either taken (and then in use) or removed, never both.
+        let _st = state(s);
+        write_small(&meta, &json).map_err(io_err)?;
+        if let Err(e) = fs::rename(&from, &data) {
+            let _ = fs::remove_file(&meta);
+            return Err(io_err(e));
+        }
     }
     // Declared before the document: on an error the file is closed first.
     let held = Held {
@@ -884,6 +900,8 @@ pub fn adopt(mut held: Held, doc: u32) -> Owned {
 /// Throw a listed copy away.
 pub fn discard(index: u32) -> CmdResult<()> {
     let (data, meta) = listed(index)?;
+    // Under the lock opening a copy takes, so a copy being taken is not removed.
+    let _st = state(store()?);
     let _ = fs::remove_file(meta);
     let _ = fs::remove_file(data);
     Ok(())

@@ -145,7 +145,7 @@
     <label class="row"><input type="checkbox" bind:checked={prefs.data.autosave} onchange={() => prefs.save()} /> Keep a recovery copy of unsaved changes every
       <input type="number" min="1" max="60" step="1" style="width: 4em" bind:value={prefs.data.autosaveMinutes} onchange={() => { prefs.data.autosaveMinutes = Math.min(60, Math.max(1, Math.round(Number(prefs.data.autosaveMinutes) || 2))); prefs.save(); }} /> minutes</label>
     <p class="note">
-      Copies go to a private folder of yours, never over your files, and are removed when you save or close. If the app stops before you save, they are offered back the next time it starts (File › Recover unsaved work). Files over 200 MB get no copy.
+      Copies go to a private folder of yours, never over your files, and are removed when you save or close. If the app stops before you save, they are offered back the next time it starts (File › Recover unsaved work). Copies are made for files up to 4 GB each (12 GB in all), and none is made when it would leave less than 5 GB free on the drive. Unsaved work that was not recovered is removed after 30 days. File › Recovery files shows what is kept and deletes it.
     </p>
     <label class="row"><input type="checkbox" bind:checked={prefs.data.askHeader} onchange={() => prefs.save()} /> When a file opens, ask whether its first row holds the column names (once per file; the answer is remembered)</label>
     <label class="row"

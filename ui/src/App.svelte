@@ -149,6 +149,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import RecentMenu from "./lib/RecentMenu.svelte";
   import SuggestDialog from "./lib/SuggestDialog.svelte";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
+  import RecoveryManager from "./lib/RecoveryManager.svelte";
   import ToolsDialog, { type ToolsRun } from "./lib/ToolsDialog.svelte";
   import { fillOrders, orderFromCells, unchangedTabs, type FromCells, type ScaleKind, type ToolKind } from "./lib/m10";
   import { buildHtml, HTML_CELL_CHARS, MAX_HTML_CELLS } from "./lib/cliphtml";
@@ -273,6 +274,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** The shortcuts list was opened at its mouse section (Help > Mouse and drag moves). */
   let keysMouse = $state(false);
   /** Recovery copies from a run that stopped, or the current file's earlier saves. */
+  /** The Recovery files window (File > Recovery files). */
+  let recoveryManager = $state(false);
   let recovery = $state<{ mode: "recover" | "versions"; items: (RecoveryItem | VersionItem)[] | null; doc: number; name: string } | null>(null);
   /** When each tab last got a recovery copy, or first had unsaved changes (ms). */
   const autosavedAt = new Map<number, number>();
@@ -9278,6 +9281,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "view.typeahead", label: "Suggest values while typing", run: () => { prefs.data.typeahead = !prefs.data.typeahead; prefs.save(); say(prefs.data.typeahead ? "Values already in the column are suggested while you type." : "No suggestions while typing."); }, checked: () => prefs.data.typeahead },
     { id: "clean.suggest", label: "Clean-up &suggestions…", run: () => void openSuggestions(), enabled: ready },
     { id: "file.recover", label: "Recover unsaved &work…", run: () => void showRecovery(false) },
+    { id: "file.recoveryFiles", label: "Recovery fi&les (see, compare, delete)…", run: () => { recovery = null; recoveryManager = true; } },
     { id: "file.versions", label: "Earlier sa&ves of this file…", run: () => void showVersions(), enabled: () => !!tab?.info.path },
     { id: "file.checkDisk", label: "Check open files for o&utside changes", run: () => void checkDisk(true), enabled: hasTab },
     { id: "data.filterBySel", label: "Filter by &selected value", run: filterBySelection, enabled: ready },
@@ -9362,7 +9366,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   reg.setOverrides(cleanShortcuts(prefs.data.shortcuts, (id) => !!reg.get(id)));
 
   const menus: Menu[] = [
-    { label: "&File", items: ["file.new", "file.open", "file.recent", "file.recentRemove", "file.recentClear", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
+    { label: "&File", items: ["file.new", "file.open", "file.recent", "file.recentRemove", "file.recentClear", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.recoveryFiles", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
     {
       label: "&Edit",
       items: [
@@ -11804,7 +11808,17 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     items={recovery.items}
     onOpen={(i, label) => void openRecovered(i, label)}
     onDiscard={recovery.mode === "recover" ? (i) => void discardRecovered(i) : undefined}
+    onManage={recovery.mode === "recover" ? () => { recovery = null; recoveryManager = true; } : undefined}
     onClose={() => { recovery = null; grid?.focus(); }}
+  />
+{/if}
+
+{#if recoveryManager}
+  <RecoveryManager
+    {ask}
+    {say}
+    onTabs={(infos) => { for (const d of infos) addTab(d, infos.length === 1); }}
+    onClose={() => { recoveryManager = false; grid?.focus(); }}
   />
 {/if}
 

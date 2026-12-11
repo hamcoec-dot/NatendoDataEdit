@@ -556,7 +556,8 @@ export function describeSuggestion(s: Suggestion, title: (col: number) => string
 export interface RecoveryItem {
   index: number;
   title: string;
-  path: string | null;
+  /** The end of the folder it came from (never a full path). */
+  folder: string | null;
   saved: number;
   rows: number;
   bytes: number;
@@ -564,6 +565,55 @@ export interface RecoveryItem {
 export interface VersionItem {
   index: number;
   saved: number;
+  bytes: number;
+}
+
+// ---- the Recovery files window ----
+
+export type ManagedKind = "unsaved" | "earlier";
+/** One row: a name, a short folder and an id; never a path. */
+export interface ManagedItem {
+  id: number;
+  kind: ManagedKind;
+  name: string;
+  folder: string;
+  saved: number;
+  rows: number | null;
+  /** The copy and its description file. */
+  bytes: number;
+  /** A tab uses it: it cannot be deleted. */
+  in_use: boolean;
+  /** Left by a file in private file mode: delete only. */
+  private: boolean;
+  /** Its description cannot be read: delete only. */
+  damaged: boolean;
+  can_compare: boolean;
+}
+export interface ManagedTotals {
+  unsaved_bytes: number;
+  unsaved_count: number;
+  earlier_bytes: number;
+  earlier_count: number;
+  stale_count: number;
+  stale_bytes: number;
+  free: number | null;
+}
+export interface ManagedList {
+  items: ManagedItem[];
+  totals: ManagedTotals;
+  /** More than 10,000 copies exist: the rest are not listed. */
+  truncated: boolean;
+}
+export interface ManagedDeleted {
+  removed: number[];
+  in_use: number;
+  gone: number;
+  failed: number;
+  freed: number;
+  totals: ManagedTotals;
+}
+export interface ManagedOlder {
+  ids: number[];
   bytes: number;
 }
 export type Autosaved =
