@@ -1738,8 +1738,18 @@ mod tests {
         std::fs::write(&src, b"a\r\n1\r\n").unwrap();
         let docs = crate::docs::Docs::default();
         let id = docs.open_path(&src, false).unwrap().id;
-        docs.save_encrypted_cells(id, &enc, "made-up password 1", None, false)
-            .unwrap();
+        // The file loads in the background: wait for it, however busy the machine is.
+        for _ in 0..600 {
+            match docs.save_encrypted_cells(id, &enc, "made-up password 1", None, false) {
+                Err(e) if e.kind == "still_loading" => {
+                    std::thread::sleep(std::time::Duration::from_millis(50))
+                }
+                other => {
+                    other.unwrap();
+                    break;
+                }
+            }
+        }
         bytes.extend(std::fs::read(&enc).unwrap());
         assert!(natendo_engine::crypt::is_encrypted(&bytes[..8]));
         r.add(&enc);
