@@ -137,13 +137,48 @@ fn hidden(p: &Path, private: &[String]) -> bool {
     let key = same_key(p);
     extension_of(p) == "ndenc"
         || private.iter().any(|d| {
-            key.strip_prefix(d.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || d.ends_with('\\'))
+            key.strip_prefix(d.as_str()).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with(std::path::is_separator)
+                    || d.ends_with(std::path::is_separator)
+            })
         })
 }
 
-/// Read the saved list; one that is damaged or too large is set aside as
-/// `recent.json.bad` and the list starts empty. No listed file is touched.
+/// Move a damaged list to `recent.json.bad-<unix seconds>`; the three newest
+/// of these are kept.
+fn set_aside(file: &Path) {
+    let secs = now_ms() / 1000;
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.bad-", name.to_string_lossy());
+    let mut old: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let s = e.file_name().to_string_lossy().into_owned();
+            let t = s.strip_prefix(&prefix)?.parse::<u64>().ok()?;
+            Some((t, e.path()))
+        })
+        .collect();
+    old.sort();
+    // Never reuse a name, so a new file is always the newest.
+    let n = old.last().map_or(secs, |(t, _)| secs.max(t + 1));
+    let to = file.with_extension(format!("json.bad-{n}"));
+    if std::fs::rename(file, &to).is_ok() {
+        old.push((n, to));
+    }
+    let extra = old.len().saturating_sub(3);
+    for (_, p) in old.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Read the saved list; one that is not a list or is too large is set aside
+/// (see [`set_aside`]) and the list starts empty; a bad item inside a good
+/// list is skipped. No listed file is touched.
 fn read_recent(file: &Path) -> Vec<Entry> {
     let Ok(meta) = std::fs::metadata(file) else {
         return Vec::new();
@@ -152,17 +187,18 @@ fn read_recent(file: &Path) -> Vec<Entry> {
         let Ok(bytes) = std::fs::read(file) else {
             return Vec::new();
         };
-        serde_json::from_slice::<Vec<Saved>>(&bytes).ok()
+        serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).ok()
     } else {
         None
     };
     let Some(saved) = saved else {
-        let _ = std::fs::rename(file, file.with_extension("json.bad"));
+        set_aside(file);
         return Vec::new();
     };
     let mut seen = std::collections::HashSet::new();
     saved
         .into_iter()
+        .filter_map(|v| serde_json::from_value::<Saved>(v).ok())
         .map(|s| match s {
             Saved::Path(p) => (p, None),
             Saved::Dated { path, opened } => (path, opened),
@@ -1448,10 +1484,65 @@ mod tests {
             let r = Recent::default();
             r.load(&dir);
             assert!(r.items().is_empty());
-            assert_eq!(std::fs::read(dir.join("recent.json.bad")).unwrap(), bytes);
+            assert_eq!(bad_files(&dir), vec![bytes]);
             assert!(!dir.join("recent.json").exists());
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// Contents of every `recent.json.bad-*` file, oldest name first.
+    fn bad_files(dir: &Path) -> Vec<Vec<u8>> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("recent.json.bad-")
+            })
+            .map(|e| e.path())
+            .collect();
+        names.sort();
+        names.iter().map(|p| std::fs::read(p).unwrap()).collect()
+    }
+
+    #[test]
+    fn one_bad_recent_entry_keeps_the_good_ones() {
+        let dir = crate::testdir::path("natendo-recent-onebad");
+        std::fs::create_dir_all(&dir).unwrap();
+        let abs = std::env::temp_dir().join("made-up-a.csv");
+        let list = serde_json::json!([abs.to_string_lossy(), 42, {"nope": 1}, null]);
+        std::fs::write(dir.join("recent.json"), serde_json::to_vec(&list).unwrap()).unwrap();
+        let r = Recent::default();
+        r.load(&dir);
+        assert_eq!(r.items().len(), 1);
+        assert!(dir.join("recent.json").exists());
+        assert!(bad_files(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_recent_lists_are_all_kept_up_to_three() {
+        let dir = crate::testdir::path("natendo-recent-manybad");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in 0..5u8 {
+            std::fs::write(dir.join("recent.json"), [b'{', n]).unwrap();
+            read_recent(&dir.join("recent.json"));
+        }
+        let kept = bad_files(&dir);
+        assert_eq!(kept.len(), 3);
+        assert!(kept.contains(&vec![b'{', 4]) && !kept.contains(&vec![b'{', 0]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn private_folders_match_with_either_slash() {
+        let private = vec!["c:/made/voters".to_string(), "c:/made/all/".to_string()];
+        assert!(hidden(Path::new("C:/Made/Voters/b.csv"), &private));
+        assert!(hidden(Path::new("C:/Made/Voters"), &private));
+        assert!(hidden(Path::new("C:/Made/All/x.csv"), &private));
+        assert!(!hidden(Path::new("C:/Made/Voters2/b.csv"), &private));
     }
 
     /// Both windows opening files at once: every one is kept and the saved
