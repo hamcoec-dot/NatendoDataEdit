@@ -509,12 +509,13 @@ impl Docs {
     fn patch_list(&self, doc: u32, max: u64) -> CmdResult<Made> {
         let entry = self.get(doc)?;
         let job = entry.start(newtab::LABEL)?;
-        let (patch, mut report, revision, private) = {
+        let (patch, mut report, revision, secret) = {
             let kept = entry.patch.lock().unwrap_or_else(|p| p.into_inner());
             let k = kept
                 .as_ref()
                 .ok_or_else(|| CmdError::new("invalid", "choose the patch file again"))?;
-            (k.patch.clone(), k.report.clone(), k.revision, k.private)
+            let secret = (k.private, k.encrypted);
+            (k.patch.clone(), k.report.clone(), k.revision, secret)
         };
         let total = report.lines_total;
         dup::new_tab_guard(total.min(max).saturating_mul(LINE_COST))?;
@@ -538,7 +539,7 @@ impl Docs {
             rows: report.lines.len() as u64,
             total,
             from: vec![doc],
-            also: (private, false),
+            also: secret,
             note: "",
         })
     }

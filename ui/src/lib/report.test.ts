@@ -89,6 +89,15 @@ describe("a result tab of an encrypted file", () => {
     expect(app).not.toMatch(/\.encryptedCopy\([^)]*\)\.catch\(\(\) => false\)/);
   });
 
+  it("marks the tab for a paste into any text box, before the grid paste's early return", () => {
+    const body = app.slice(app.indexOf("function onPaste("));
+    const mark = body.indexOf("if (tab && inTextField(e.target)) void backend().clipPasting(tab.id)");
+    expect(mark).toBeGreaterThan(0);
+    expect(mark).toBeLessThan(body.indexOf("if (dialog "));
+    // Paste special reads the clipboard itself.
+    expect(app).toMatch(/kind === "paste_special"\) \{[^{}]*?await backend\(\)\.clipPasting\(tab\.id\)/);
+  });
+
   it("is asked about by Save itself, whatever opened the tab", () => {
     expect(app).toContain("if (origin || (await offersEncryption(backend(), t))) {");
   });

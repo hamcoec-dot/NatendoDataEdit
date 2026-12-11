@@ -3696,6 +3696,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function openOp(kind: OpKind): Promise<void> {
     let clip = "";
     if (kind === "paste_special") {
+      // Its box is filled from the clipboard with no paste event.
+      if (tab) await backend().clipPasting(tab.id).catch(() => {});
       try {
         clip = await navigator.clipboard.readText();
       } catch {
@@ -9623,6 +9625,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   function onPaste(e: ClipboardEvent): void {
+    // Pasted into a text box (cell editor, formula bar, form, dialog): it may be committed into this tab, so the
+    // copy's marks go on now, before any value is written. (If in doubt, mark.)
+    if (tab && inTextField(e.target)) void backend().clipPasting(tab.id).catch(() => {});
     if (dialog || opDialog || formRow !== null || symbols || saveAsReq || exportOpen || importing || joinKind || inTextField(e.target) || !tab) return;
     const text = e.clipboardData?.getData("text/plain");
     if (text === undefined) return;

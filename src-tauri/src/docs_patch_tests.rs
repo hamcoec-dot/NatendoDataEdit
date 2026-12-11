@@ -60,6 +60,19 @@ fn make_dry_run_apply_undo_and_privacy() {
     let preview = || docs.patch_preview(target, &file, Some(PHRASE.into()));
     let p = preview().unwrap();
     assert!(p.private);
+    // The report of a phrase-protected patch, as a new tab, asks to be kept encrypted.
+    let listed = docs
+        .report_tab(
+            "patch (report)",
+            report::ReportAsk::Patch { doc: target },
+            &Progress::new(),
+        )
+        .unwrap()
+        .info
+        .id;
+    assert!(docs.is_private(listed).unwrap());
+    assert!(docs.encrypted_copy(listed).unwrap());
+    docs.close(listed);
     assert_eq!(p.report.will_apply, 3);
     assert!(
         !docs.is_private(target).unwrap(),

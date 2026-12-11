@@ -18,7 +18,7 @@ pub(super) struct PatchKept {
     /// The patch file was private, or protected with a phrase.
     pub(super) private: bool,
     /// It was protected with a phrase (an encrypted file).
-    encrypted: bool,
+    pub(super) encrypted: bool,
 }
 
 /// A patch file written.
