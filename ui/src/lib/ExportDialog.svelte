@@ -1,21 +1,23 @@
 <script lang="ts">
   // Export: Excel, JSON, XML, HTML table, Markdown table or a template of
   // the user's own, to a file or the clipboard, with a live preview of the
-  // first rows. Filtered-out rows are left out.
+  // first rows. "Which cells" says which rows and columns.
   import { untrack } from "svelte";
   import { backend, errorText, type ExportFormat, type ExportOptions } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import WhichCells from "./WhichCells.svelte";
+  import type { CellsChoice, CellsView } from "./hiddenCells";
+  import type { CellsPart } from "./backend";
   import { exportDefaults, templateFor } from "./transfer";
 
   interface Props {
     doc: number;
     name: string;
     header: boolean;
-    filtered: boolean;
+    /** The tab on screen, for "Which cells". */
+    view: CellsView;
     /** Column titles (first row, or "Column N"). */
     titles: string[];
-    /** Rows shown (the title row too). */
-    rows?: number;
     /** Open tabs (several: they can go to one workbook). A private,
      *  encrypted or audit-record tab is marked and starts unticked. */
     tabList?: { id: number; name: string; why: string }[];
@@ -23,10 +25,10 @@
     widths?: number[];
     /** Rows with a height of their own, as [shown row, pixels] (none while a filter is on). */
     rowHeights?: [number, number][];
-    onExport: (o: ExportOptions, to: "file" | "clipboard", tabIds?: number[]) => void;
+    onExport: (o: ExportOptions, to: "file" | "clipboard", tabIds?: number[], cells?: CellsPart | null) => void;
     onClose: () => void;
   }
-  let { doc, name, header, filtered, titles, rows = 0, tabList = [], widths = [], rowHeights = [], onExport, onClose }: Props = $props();
+  let { doc, name, header, view, titles, tabList = [], widths = [], rowHeights = [], onExport, onClose }: Props = $props();
 
   /** Data rows a sheet holds under the title row. */
   const SHEET_ROWS = 1_048_575;
@@ -45,7 +47,8 @@
   let partRows = $state("");
 
   let o = $state<ExportOptions>(untrack(() => ({ ...exportDefaults(header, name.replace(/\.[^.]*$/, "").slice(0, 31) || "Sheet1"), split_files: lastSplit() })));
-  const dataRows = $derived(Math.max(0, rows - (o.header ? 1 : 0)));
+  let choice = $state<CellsChoice>({ ready: true, cells: null, rows: 0, said: "" });
+  const dataRows = $derived(Math.max(0, (choice.cells ? choice.rows : view.rows) - (o.header ? 1 : 0)));
   const perPart = $derived(Math.min(SHEET_ROWS, Math.max(1, Math.floor(Number(partRows.replace(/,/g, "")) || SHEET_ROWS))));
   const parts = $derived(Math.max(1, Math.ceil(dataRows / perPart)));
   let preview = $state("");
@@ -71,15 +74,16 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const snap = $state.snapshot(o);
+    const { ready, cells } = $state.snapshot(choice);
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (snap.format === "xlsx") {
+      if (snap.format === "xlsx" || !ready) {
         preview = "";
         problem = "";
         return;
       }
       backend()
-        .exportPreview(doc, snap)
+        .exportPreview(doc, snap, cells)
         .then((p) => {
           preview = p;
           problem = "";
@@ -93,7 +97,9 @@
   });
 
   function run(to: "file" | "clipboard"): void {
-    if (problem) return;
+    // Several tabs go as each one is shown: "Which cells" is not offered then.
+    const several = o.format === "xlsx" && allTabs;
+    if (problem || (!several && !choice.ready)) return;
     const snap = $state.snapshot(o);
     if (snap.format === "xlsx") {
       snap.part_rows = partRows.trim() ? perPart : 0;
@@ -106,7 +112,7 @@
           // Asked again next time.
         }
     }
-    onExport(snap, to, snap.format === "xlsx" && allTabs ? pickedIds : undefined);
+    onExport(snap, to, several ? pickedIds : undefined, several ? null : $state.snapshot(choice).cells);
   }
 </script>
 
@@ -191,15 +197,19 @@
     <label class="block">Each row <textarea rows="3" bind:value={o.row} spellcheck="false"></textarea></label>
     <label class="block">After the rows <textarea rows="2" bind:value={o.after} spellcheck="false"></textarea></label>
   {/if}
-  {#if filtered}<p class="note">A filter is on: only the rows it shows are exported.</p>{/if}
+  {#if o.format === "xlsx" && allTabs}
+    <p class="note">Each tab goes as its shown rows, all columns.</p>
+  {:else}
+    <WhichCells {doc} header={o.header} {view} bind:choice />
+  {/if}
   {#if o.format !== "xlsx"}
     <p class="note">Preview (first rows):</p>
     <pre class="preview">{preview}</pre>
   {/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#snippet buttons()}
-    {#if o.format !== "xlsx"}<button type="button" onclick={() => run("clipboard")} disabled={!!problem}>Copy to clipboard</button>{/if}
-    <button type="button" class="primary" onclick={() => run("file")} disabled={!!problem}>Export to file…</button>
+    {#if o.format !== "xlsx"}<button type="button" onclick={() => run("clipboard")} disabled={!!problem || !choice.ready}>Copy to clipboard</button>{/if}
+    <button type="button" class="primary" onclick={() => run("file")} disabled={!!problem || (!choice.ready && !(o.format === "xlsx" && allTabs))}>Export to file…</button>
     <button type="button" onclick={onClose}>Cancel</button>
   {/snippet}
 </FormShell>

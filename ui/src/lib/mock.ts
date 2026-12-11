@@ -831,10 +831,26 @@ export class MockBackend implements Backend {
         return "";
     }
   }
-  async exportPreview(doc: number, o: ExportOptions): Promise<string> {
-    return this.exportString(doc, o, 20);
+  /** The "Which cells" the last command was given (for the screen tests). */
+  lastCells: { command: string; cells: CellsPart | null } | null = null;
+  private asked(command: string, cells?: CellsPart | null): void {
+    this.lastCells = { command, cells: cells ?? null };
   }
-  async exportFile(doc: number, o: ExportOptions): Promise<ExportReport | null> {
+  /** Export text of the chosen cells, through a table made of them. */
+  private exportCells(doc: number, o: ExportOptions, cells: CellsPart | null | undefined, max: number): string {
+    if (!cells) return this.exportString(doc, o, max);
+    const made = this.fromRows("cells", this.partRows(this.get(doc), [[0, Number.MAX_SAFE_INTEGER]], cells, o.header));
+    try {
+      return this.exportString(made.id, o, max);
+    } finally {
+      this.docs.delete(made.id);
+    }
+  }
+  async exportPreview(doc: number, o: ExportOptions, cells?: CellsPart | null): Promise<string> {
+    return this.exportCells(doc, o, cells, 20);
+  }
+  async exportFile(doc: number, o: ExportOptions, cells?: CellsPart | null): Promise<ExportReport | null> {
+    this.asked("exportFile", cells);
     const d = this.get(doc);
     const rows = Math.max(0, this.rowCount(d) - (o.header ? 1 : 0));
     if (o.format !== "xlsx") this.exportString(doc, o, 1); // template errors show
@@ -857,9 +873,10 @@ export class MockBackend implements Backend {
     for (const id of docs) rows += Math.max(0, this.rowCount(this.get(id)) - (o.header ? 1 : 0));
     return { rows, sheets: docs.length, bytes: rows * 40 };
   }
-  async exportText(doc: number, o: ExportOptions): Promise<string> {
+  async exportText(doc: number, o: ExportOptions, cells?: CellsPart | null): Promise<string> {
+    this.asked("exportText", cells);
     if (o.format === "xlsx") throw err("invalid", "Excel files cannot go on the clipboard");
-    return this.exportString(doc, o, 10_000);
+    return this.exportCells(doc, o, cells, 10_000);
   }
   async reopen(doc: number, lineByLine: boolean, layout: Layout | null = null): Promise<DocInfo> {
     const d = this.get(doc);
@@ -5329,7 +5346,8 @@ export class MockBackend implements Backend {
     throw err("invalid", "the browser preview has no files to rename; the desktop app does");
   }
 
-  async splitToFiles(_doc?: number, spec?: { guard?: boolean }): Promise<SplitReport | null> {
+  async splitToFiles(_doc?: number, spec?: { guard?: boolean }, _replace?: boolean, cells?: CellsPart | null): Promise<SplitReport | null> {
+    this.asked("splitToFiles", cells);
     this.calls.push(`splitToFiles:guard=${spec?.guard === true}`);
     throw err("invalid", "the browser preview cannot write files; the desktop app does");
   }
@@ -6119,7 +6137,8 @@ export class MockBackend implements Backend {
     }
     return out;
   }
-  async saveSafeCopy(doc: number, spec: SafeCopy): Promise<SafeCopyReport | null> {
+  async saveSafeCopy(doc: number, spec: SafeCopy, _now?: number, cells?: CellsPart | null): Promise<SafeCopyReport | null> {
+    this.asked("saveSafeCopy", cells);
     const d = this.get(doc);
     const n = this.rowCount(d);
     const kept = Array.from({ length: d.info.cols }, (_, c) => spec.columns[c] ?? { action: "keep" }).filter((a) => a.action !== "drop").length;
@@ -6328,7 +6347,8 @@ export class MockBackend implements Backend {
   async encryptedOrigin(doc: number): Promise<string | null> {
     return this.encryptedFrom.get(doc) ?? null;
   }
-  async saveEncrypted(doc: number): Promise<number | null> {
+  async saveEncrypted(doc: number, _password?: string, _same?: boolean, cells?: CellsPart | null): Promise<number | null> {
+    this.asked("saveEncrypted", cells);
     return this.get(doc).info.rows;
   }
   async pickEncrypted(): Promise<string | null> {
@@ -6590,7 +6610,8 @@ export class MockBackend implements Backend {
   async sqliteOpen(): Promise<import("./backend").SqliteOpened> {
     throw err("invalid", "the browser preview cannot read databases");
   }
-  async sqliteSave(doc: number): Promise<number | null> {
+  async sqliteSave(doc: number, _table?: string, _header?: boolean, _replace?: boolean, cells?: CellsPart | null): Promise<number | null> {
+    this.asked("sqliteSave", cells);
     return Math.max(0, this.get(doc).info.rows - 1);
   }
   async updatesFind(doc: number): Promise<import("./updates").UpdateList> {

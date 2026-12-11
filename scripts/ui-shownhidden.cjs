@@ -1,5 +1,5 @@
 // UI test of "shown cells only" and "hidden cells only": the row filter, Filter columns and hand-hiding, from the
-// tab menu, the selection, Copy selection to another file and the clipboard. The tab copied from never changes.
+// tab menu, the selection, Copy selection to another file, the clipboard, and "Which cells" in the dialogs. The tab copied from never changes.
 // Made-up data.
 // Run: (cd ui && npx vite --port 5208 --strictPort) then
 // NODE_PATH=<folder with playwright> node scripts/ui-shownhidden.cjs [screenshot dir] [url]
@@ -200,6 +200,84 @@ const NL = String.fromCharCode(10);
   ok(same(made.cells, pick([2, 4], [0, 1])), `New file from the hidden cells: ${JSON.stringify(made.cells)}`);
   await closeCopy();
   ok((await state()) === was, "the tab is unchanged");
+
+  // "Which cells" in Export, Split, the database, encrypted and share-safe copies: rows are still hidden; hide
+  // two columns again.
+  await home();
+  await select([1, 1], [1, 1]);
+  await run("format.hideCols");
+  await select([1, 3], [1, 3]);
+  await run("format.hideCols");
+  const kept = await state();
+  const which = () => p.getByTestId("which-cells");
+  const given = () => p.evaluate(() => JSON.stringify(window.__nde.backend.lastCells));
+  const want = (command, cells) => JSON.stringify({ command, cells });
+  const shownPart = { title: "", hidden_rows: false, cols: [0, 2] };
+  const hiddenPart = { title: "", hidden_rows: true, cols: [1, 3] };
+  const press = async (name) => {
+    await p.getByRole("button", { name, exact: true }).click();
+    await wait(800);
+  };
+  const open = async (id) => {
+    await home();
+    await run(id);
+    await which().waitFor();
+    ok((await which().inputValue()) === "default", `${id}: Shown rows, all columns is the default`);
+  };
+  const choose = async (v) => {
+    await which().selectOption(v);
+    await wait(600);
+  };
+
+  // Export: preview, clipboard and file.
+  await open("file.export");
+  await p.locator("select", { has: p.locator('option[value="json_lines"]') }).selectOption("json_lines");
+  await p.getByLabel(/Rows as lists/).check();
+  const preview = async () => (await p.locator("pre.preview").innerText()).trim().split(/\r?\n/);
+  await wait(600);
+  ok((await preview()).length === 3, "default preview: the three shown rows");
+  await choose("hidden");
+  ok(await said(/The hidden columns of the hidden rows\./), "Export says what Hidden takes");
+  ok(same(await preview(), ['["Bo Sample","70"]', '["Di Mockup","31"]']), `hidden preview: ${JSON.stringify(await preview())}`);
+  await shot("export-which");
+  await press("Copy to clipboard");
+  const text = (await p.evaluate(() => navigator.clipboard.readText())).trim().split(/\r?\n/);
+  ok(same(text, ['["Bo Sample","70"]', '["Di Mockup","31"]']), `hidden export on the clipboard: ${JSON.stringify(text)}`);
+  ok((await given()) === want("exportText", hiddenPart), `exportText was given ${await given()}`);
+  await open("file.export");
+  await choose("shown");
+  await press("Export to file…");
+  ok((await given()) === want("exportFile", shownPart), `exportFile was given ${await given()}`);
+  await open("file.export");
+  await press("Export to file…");
+  ok((await given()) === want("exportFile", null), `the default export is the plain one: ${await given()}`);
+
+  await open("tools.split");
+  await choose("hidden");
+  await shot("split-which");
+  await press("Choose…");
+  ok((await given()) === want("splitToFiles", hiddenPart), `split was given ${await given()}`);
+
+  await open("file.saveSqlite");
+  await choose("shown");
+  await press("Save…");
+  ok((await given()) === want("sqliteSave", shownPart), `database was given ${await given()}`);
+
+  await open("file.saveEncrypted");
+  await choose("hidden");
+  await p.getByLabel("Password", { exact: true }).fill("a long made-up password");
+  await p.getByLabel("Type it again").fill("a long made-up password");
+  await shot("encrypted-which");
+  await press("Save…");
+  ok((await given()) === want("saveEncrypted", hiddenPart), `encrypted copy was given ${await given()}`);
+
+  await open("file.safeCopy");
+  await wait(600);
+  await choose("hidden");
+  await shot("safe-which");
+  await press("Save a share-safe copy…");
+  ok((await given()) === want("saveSafeCopy", hiddenPart), `share-safe copy was given ${await given()}`);
+  ok((await state()) === kept, "the tab is unchanged by all of these");
 
   ok(errors.length === 0, `no page errors ${errors.join("; ")}`);
   await b.close();

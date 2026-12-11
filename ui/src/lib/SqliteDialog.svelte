@@ -1,9 +1,11 @@
 <script lang="ts">
   // SQLite databases (Milestone 15): open a table of a database file in a
-  // new tab, or save the shown rows as a table in a database file.
+  // new tab, or save the chosen cells as a table in a database file.
   import { showing } from "./clipmark";
   import { backend, errorText, type DocInfo } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import WhichCells from "./WhichCells.svelte";
+  import type { CellsChoice, CellsView } from "./hiddenCells";
   import { isHidden, offered, tableLabel, tableName, type DbTable } from "./sqlite";
 
   interface Props {
@@ -11,14 +13,15 @@
     doc: number | null;
     docName: string;
     header: boolean;
-    filtered: boolean;
+    /** The tab on screen, for "Which cells". */
+    view: CellsView;
     /** A database already chosen (opened, dropped or double-clicked). */
     start?: [string, DbTable[]] | null;
     onSaved: (rows: number) => void;
     onOpened: (info: DocInfo, note: string) => void;
     onClose: () => void;
   }
-  let { mode, doc, docName, header, filtered, start = null, onSaved, onOpened, onClose }: Props = $props();
+  let { mode, doc, docName, header, view, start = null, onSaved, onOpened, onClose }: Props = $props();
 
   let path = $state<string | null>(null);
   let tables = $state<DbTable[]>([]);
@@ -26,6 +29,7 @@
   // svelte-ignore state_referenced_locally
   let table = $state(tableName(docName));
   let replace = $state(false);
+  let choice = $state<CellsChoice>({ ready: true, cells: null, rows: 0, said: "" });
   let problem = $state("");
   let running = $state(false);
   let all = $state(false);
@@ -56,7 +60,7 @@
     problem = "";
     try {
       if (mode === "save" && doc !== null) {
-        const n = await backend().sqliteSave(doc, table.trim(), header, replace);
+        const n = await backend().sqliteSave(doc, table.trim(), header, replace, $state.snapshot(choice).cells);
         if (n !== null) onSaved(n);
       } else if (picked) {
         const r = await backend().sqliteOpen(picked);
@@ -68,7 +72,7 @@
       running = false;
     }
   }
-  const ok = $derived(mode === "save" ? !!table.trim() && !/^sqlite_/i.test(table.trim()) : !!picked);
+  const ok = $derived(mode === "save" ? choice.ready && !!table.trim() && !/^sqlite_/i.test(table.trim()) : !!picked);
 
   // A copy made here also comes from what is listed.
   $effect(() => showing(() => (path ? [{ database: true }] : [])));
@@ -76,9 +80,10 @@
 
 <FormShell title={mode === "save" ? "Save as a table in a database" : "Open a table from a database"} {onClose}>
   {#if mode === "save"}
-    <p class="note">Writes {filtered ? "the rows shown" : "the table"} into a SQLite database file (.sqlite or .db). A new file is created; an existing one keeps its other tables. Every column is stored as text and empty cells as NULL.</p>
+    <p class="note">Writes the cells chosen below into a SQLite database file (.sqlite or .db). A new file is created; an existing one keeps its other tables. Every column is stored as text and empty cells as NULL.</p>
     <label class="row">Table name <input type="text" bind:value={table} maxlength="128" /></label>
     <label class="row"><input type="checkbox" bind:checked={replace} /> Replace a table of the same name if the database has one</label>
+    {#if doc !== null}<WhichCells {doc} {header} {view} bind:choice />{/if}
   {:else}
     <p class="note">Opens one table (or view) of a SQLite database or GeoPackage in a new tab. Shapes (geometry columns) are not shown. The database itself is only read, never changed. Reading stops if the database stops answering for a minute (a view is read for at most five minutes).</p>
     <label class="row"><button type="button" onclick={() => void pick()}>Choose the database…</button> <span class="path">{path ?? "no file chosen"}</span></label>

@@ -10,6 +10,9 @@
   import { untrack } from "svelte";
   import { backend, type Combine, type DataOp, type DiffSpec, type FillCount, type SplitParts, type TableOp } from "./backend";
   import FormShell from "./FormShell.svelte";
+  import WhichCells from "./WhichCells.svelte";
+  import type { CellsChoice, CellsView } from "./hiddenCells";
+  import type { CellsPart } from "./backend";
   import { GUARD_LABEL } from "./csvguard";
   import { prefs } from "./prefs.svelte";
   import { fillStops, toolsRequest, type ToolKind } from "./m10";
@@ -18,6 +21,8 @@
     data?: DataOp;
     table?: TableOp;
     split?: SplitParts;
+    /** Split: the "Which cells" choice (null: the default). */
+    cells?: CellsPart | null;
     combine?: Combine;
     /** Compare by key: the other tab and what to compare (the result opens as a new tab; marks go on all three). */
     diff?: { other: number; spec: DiffSpec };
@@ -38,8 +43,10 @@
     onPickFile?: () => Promise<{ id: number; name: string } | null>;
     /** The tab, for the fill's count line. */
     doc?: number;
+    /** The tab on screen, for the split's "Which cells". */
+    view?: CellsView;
   }
-  let { kind, titles, cols, col, header, others, onRun, onClose, onPickFile, doc }: Props = $props();
+  let { kind, titles, cols, col, header, others, onRun, onClose, onPickFile, doc, view }: Props = $props();
   /** Files picked here (opened as tabs) for the compare. */
   let extra = $state<{ id: number; name: string }[]>([]);
   const choices = $derived([...others, ...extra.filter((e) => !others.some((o) => o.id === e.id))]);
@@ -204,8 +211,10 @@
       problem = r;
       return;
     }
-    onRun(r, myHeader);
+    if (!choice.ready) return;
+    onRun(kind === "split" ? { ...r, cells: $state.snapshot(choice).cells } : r, myHeader);
   }
+  let choice = $state<CellsChoice>({ ready: true, cells: null, rows: 0, said: "" });
 
   const many = $derived(kind === "fill_blanks" || kind === "count_repeats" || kind === "blank_repeats" || kind === "stack" || (kind === "compare" && !wholeRow));
   const single = $derived(kind === "reshape" || ((kind === "breaks" || kind === "split") && byCol));
@@ -310,20 +319,21 @@
   {/if}
   {#if kind !== "combine"}<label class="row"><input type="checkbox" bind:checked={myHeader} /> The first row holds titles{kind === "split" ? " (each file gets them)" : ""}</label>{/if}
   {#if kind === "split"}
+    {#if doc !== undefined && view}<WhichCells {doc} header={myHeader} {view} bind:choice />{/if}
     <label class="row"><input type="checkbox" data-testid="split-guard" bind:checked={guard} onchange={() => { prefs.data.csvFormulaGuardSplit = guard; prefs.save(); }} /> {GUARD_LABEL}</label>
     <p class="note">Off by default: the files keep your values exactly. Ticked, cells starting with = + - @ get an apostrophe in front (plain numbers do not).</p>
   {/if}
   {#if kind === "reshape" || kind === "stack" || kind === "sample" || kind === "compare"}
     <p class="note">The result opens as a new table; this file does not change.</p>
   {:else if kind === "split"}
-    <p class="note">Choose the folder in the next window. Files already there are only replaced if you agree. Hidden and filtered-out rows are left out.</p>
+    <p class="note">Choose the folder in the next window. Files already there are only replaced if you agree.</p>
   {:else if kind !== "combine"}
     <p class="note">Only shown rows change. Undo (Ctrl+Z) puts everything back.</p>
   {/if}
   {#if kind === "count_repeats"}<HiddenNote kind="empty" />{/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#snippet buttons()}
-    <button type="button" class="primary" onclick={run} disabled={kind === "compare" && !choices.length}>{kind === "split" || kind === "combine" ? "Choose…" : "Run"}</button>
+    <button type="button" class="primary" onclick={run} disabled={(kind === "compare" && !choices.length) || !choice.ready}>{kind === "split" || kind === "combine" ? "Choose…" : "Run"}</button>
     <button type="button" onclick={onClose}>Cancel</button>
   {/snippet}
 </FormShell>

@@ -44,7 +44,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.7_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.8.8_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -479,6 +479,13 @@ everything is also in command search.
   cells in the selection to a new tab, or Copy selection to another file ›
   New file from the hidden cells) and for the clipboard (Edit › Copy hidden
   cells). The column names come along and your tab is not changed.
+  Export (file or clipboard), Split into files, Save as a table in a database,
+  Save an encrypted copy and Save a share-safe copy have a **Which cells**
+  choice: Shown rows, all columns (the default), Shown cells only, or Hidden
+  cells only. An encrypted copy of shown or hidden cells never replaces a file
+  a tab was opened from, and Save is not changed. A share-safe copy applies
+  your choice for each column to the columns that are in it. Several tabs as
+  one workbook always takes shown rows, all columns.
 - **Tab colour** (right-click a tab › Tab colour…, or File menu): eight
   colours and none, drawn as a thick line under the tab (a line Windows high
   contrast keeps), and said by screen readers ("march.csv, tab colour

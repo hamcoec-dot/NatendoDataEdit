@@ -24,13 +24,44 @@ pub struct CellsPart {
 }
 
 impl CellsPart {
-    fn scope(&self) -> RowScope {
+    pub(super) fn scope(&self) -> RowScope {
         if self.hidden_rows {
             RowScope::Hidden
         } else {
             RowScope::Shown
         }
     }
+}
+
+/// "Which cells" of Export, Split and the like, when it is not the default:
+/// a temporary copy of `d` holding the chosen rows and still every column.
+/// `None`: the default, so the tab's own table is written as it is.
+pub(super) fn cells_rows(
+    d: &Document,
+    part: Option<&CellsPart>,
+    header: bool,
+    progress: &Progress,
+) -> CmdResult<Option<Document>> {
+    let Some(part) = part else { return Ok(None) };
+    room_for(
+        d.duplicate_bytes(),
+        natendo_engine::sysmem::available_bytes(),
+    )?;
+    Ok(Some(d.scoped_rows(part.scope(), header, progress)?))
+}
+
+/// [`cells_rows`] with only the chosen columns.
+pub(super) fn cells_of(
+    d: &Document,
+    part: Option<&CellsPart>,
+    header: bool,
+    progress: &Progress,
+) -> CmdResult<Option<Document>> {
+    let mut out = cells_rows(d, part, header, progress)?;
+    if let (Some(doc), Some(part)) = (out.as_mut(), part) {
+        doc.keep_cols(&part.cols)?;
+    }
+    Ok(out)
 }
 
 /// Memory left free after the copy, so the rest of the app keeps working.

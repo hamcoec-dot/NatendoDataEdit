@@ -2591,12 +2591,26 @@ impl Docs {
 
     /// Write a share-safe copy (columns dropped or masked) to `path`; the
     /// open document does not change.
+    #[cfg(test)]
     pub fn save_safe_copy(
         &self,
         id: u32,
         path: &Path,
         spec: &natendo_engine::privacy::SafeCopy,
         now: f64,
+    ) -> CmdResult<natendo_engine::privacy::SafeCopyReport> {
+        self.save_safe_copy_cells(id, path, spec, now, None)
+    }
+
+    /// [`Docs::save_safe_copy`] of the cells `part` picks: the choice for
+    /// each column still applies to the columns that are in it.
+    pub fn save_safe_copy_cells(
+        &self,
+        id: u32,
+        path: &Path,
+        spec: &natendo_engine::privacy::SafeCopy,
+        now: f64,
+        part: Option<&CellsPart>,
     ) -> CmdResult<natendo_engine::privacy::SafeCopyReport> {
         self.refuse_peeking(id)?;
         if spec.columns.len() > natendo_engine::document::MAX_MAPPED_COLS as usize {
@@ -2611,7 +2625,24 @@ impl Docs {
         let entry = self.get(id)?;
         let job = entry.start("Writing a share-safe copy")?;
         let d = entry.read();
-        Ok(d.save_safe_copy(path, spec, now, &job.progress)?)
+        let Some(chosen) = part else {
+            return Ok(d.save_safe_copy(path, spec, now, &job.progress)?);
+        };
+        if d.path().is_some_and(|p| same_file(p, path)) {
+            return Err(CmdError::new(
+                "invalid",
+                "a share-safe copy cannot replace the file itself; choose another name",
+            ));
+        }
+        let mut spec = spec.clone();
+        for (c, action) in (0u32..).zip(spec.columns.iter_mut()) {
+            if !chosen.cols.contains(&c) {
+                *action = natendo_engine::privacy::ColumnAction::Drop;
+            }
+        }
+        let own = dup::cells_rows(&d, part, spec.header, &job.progress)?;
+        let d = own.as_ref().unwrap_or(&d);
+        Ok(d.save_safe_copy(path, &spec, now, &job.progress)?)
     }
 
     /// Keep a recovery copy of a document's unsaved changes (see
@@ -6110,6 +6141,7 @@ impl Docs {
     }
 
     /// Save tab `id` as a table of a database file.
+    #[cfg(test)]
     pub fn save_sqlite(
         &self,
         id: u32,
@@ -6117,6 +6149,20 @@ impl Docs {
         table: &str,
         header: bool,
         replace: bool,
+    ) -> CmdResult<u64> {
+        self.save_sqlite_cells(id, path, table, header, replace, None)
+    }
+
+    /// [`Docs::save_sqlite`] of the cells `part` picks.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_sqlite_cells(
+        &self,
+        id: u32,
+        path: &Path,
+        table: &str,
+        header: bool,
+        replace: bool,
+        part: Option<&CellsPart>,
     ) -> CmdResult<u64> {
         self.refuse_peeking(id)?;
         self.check_writable(path)?;
@@ -6129,6 +6175,8 @@ impl Docs {
         let entry = self.get(id)?;
         let job = entry.start("Saving to the database")?;
         let d = entry.read();
+        let own = dup::cells_of(&d, part, header, &job.progress)?;
+        let d = own.as_ref().unwrap_or(&d);
         Ok(d.save_sqlite(path, table, header, replace, &job.progress)?)
     }
 
@@ -6136,6 +6184,20 @@ impl Docs {
 
     /// Save tab `id`'s shown rows as an encrypted file.
     pub fn save_encrypted(&self, id: u32, path: &Path, password: &str) -> CmdResult<u64> {
+        self.save_encrypted_cells(id, path, password, None, false)
+    }
+
+    /// [`Docs::save_encrypted`] of the cells `part` picks (`header`: the
+    /// tab has a title row). A part is only ever a copy: never over a file a
+    /// tab was opened from, and Save does not go to it afterwards.
+    pub fn save_encrypted_cells(
+        &self,
+        id: u32,
+        path: &Path,
+        password: &str,
+        part: Option<&CellsPart>,
+        header: bool,
+    ) -> CmdResult<u64> {
         self.refuse_peeking(id)?;
         self.check_writable(path)?;
         if self.find_open(path).is_some() {
@@ -6144,9 +6206,26 @@ impl Docs {
                 "choose another name: that file is open",
             ));
         }
+        if part.is_some() {
+            let tabs: Vec<u32> = self.map().keys().copied().collect();
+            for t in tabs {
+                if self.encrypted_from(t)?.is_some_and(|p| same_file(&p, path)) {
+                    return Err(CmdError::new(
+                        "invalid",
+                        "choose another name: a tab saves its whole table to that file",
+                    ));
+                }
+            }
+        }
         let entry = self.get(id)?;
         let job = entry.start("Encrypting")?;
         let pw = natendo_engine::privacy::Secret::new(password);
+        if part.is_some() {
+            let d = entry.read();
+            let own = dup::cells_of(&d, part, header, &job.progress)?;
+            let d = own.as_ref().unwrap_or(&d);
+            return Ok(d.save_encrypted(path, &pw, &job.progress)?);
+        }
         let n = entry.read().save_encrypted(path, &pw, &job.progress)?;
         // Without a plain file of its own, Save now goes to this file.
         if entry.read().path().is_none() {
@@ -9425,6 +9504,7 @@ impl Docs {
     /// N rows) inside `dir`, in the document's own format. Names are made
     /// safe for Windows; existing files are only replaced with `replace`
     /// (otherwise the call fails with kind `exists`, listing how many).
+    #[cfg(test)]
     pub fn split_to_files(
         &self,
         id: u32,
@@ -9433,6 +9513,22 @@ impl Docs {
         base: &str,
         replace: bool,
         on_written: &dyn Fn(&Path),
+    ) -> CmdResult<SplitReport> {
+        self.split_cells(id, spec, dir, base, replace, on_written, None)
+    }
+
+    /// [`Docs::split_to_files`] of the cells `part` picks. The files can be
+    /// split by any column, one that is not written too.
+    #[allow(clippy::too_many_arguments)]
+    pub fn split_cells(
+        &self,
+        id: u32,
+        spec: &SplitParts,
+        dir: &Path,
+        base: &str,
+        replace: bool,
+        on_written: &dyn Fn(&Path),
+        part: Option<&CellsPart>,
     ) -> CmdResult<SplitReport> {
         let entry = self.get(id)?;
         // Files open in any tab (read before this document's lock is taken,
@@ -9444,9 +9540,17 @@ impl Docs {
             .collect();
         drop(entries);
         let job = entry.start("Splitting into files")?;
-        let d = entry.read();
-        let parts = d.split_parts(spec, &job.progress)?;
-        let ext = d
+        let source = entry.read();
+        let mut own = dup::cells_rows(&source, part, spec.keep_first, &job.progress)?;
+        let parts = own
+            .as_ref()
+            .unwrap_or(&source)
+            .split_parts(spec, &job.progress)?;
+        if let (Some(doc), Some(part)) = (own.as_mut(), part) {
+            doc.keep_cols(&part.cols)?;
+        }
+        let d: &Document = own.as_ref().unwrap_or(&source);
+        let ext = source
             .path()
             .and_then(|p| p.extension())
             .map(|e| e.to_string_lossy().into_owned())
@@ -9960,13 +10064,32 @@ impl Docs {
     }
 
     /// The first rows of an export as text (empty for Excel).
+    #[cfg(test)]
     pub fn export_preview(&self, id: u32, opts: &ExportOptions) -> CmdResult<String> {
+        self.export_preview_cells(id, opts, None)
+    }
+
+    /// [`Docs::export_preview`] of the cells `part` picks.
+    pub fn export_preview_cells(
+        &self,
+        id: u32,
+        opts: &ExportOptions,
+        part: Option<&CellsPart>,
+    ) -> CmdResult<String> {
         check_export(opts)?;
         if opts.format == ExportFormat::Xlsx {
             return Ok(String::new());
         }
         let entry = self.get(id)?;
         let d = entry.read();
+        // Only the first rows are copied, however large the table.
+        let own = part
+            .map(|p| {
+                let take = EXPORT_PREVIEW_ROWS as usize;
+                d.scoped_head(p.scope(), &p.cols, opts.header, take)
+            })
+            .transpose()?;
+        let d = own.as_ref().unwrap_or(&d);
         let mut out = Vec::new();
         d.export(&mut out, opts, Some(EXPORT_PREVIEW_ROWS), &Progress::new())?;
         let mut s = String::from_utf8_lossy(&out).into_owned();
@@ -9982,17 +10105,33 @@ impl Docs {
     }
 
     /// Export to a file chosen in a native dialog (atomic replace).
+    #[cfg(test)]
     pub fn export_file(
         &self,
         id: u32,
         path: &Path,
         opts: &ExportOptions,
     ) -> CmdResult<ExportReport> {
+        self.export_file_cells(id, path, opts, None)
+    }
+
+    /// [`Docs::export_file`] of the cells `part` picks.
+    pub fn export_file_cells(
+        &self,
+        id: u32,
+        path: &Path,
+        opts: &ExportOptions,
+        part: Option<&CellsPart>,
+    ) -> CmdResult<ExportReport> {
         check_export(opts)?;
         self.check_writable(path)?;
         let entry = self.get(id)?;
         let job = entry.start("Exporting")?;
         let d = entry.read();
+        let own = dup::cells_of(&d, part, opts.header, &job.progress)?;
+        let fitted = part.map(|p| fit_options(opts, p, &d, own.as_ref()));
+        let opts = fitted.as_ref().unwrap_or(opts);
+        let d = own.as_ref().unwrap_or(&d);
         // Parts in files of their own: none may land on a file open here.
         if opts.format == ExportFormat::Xlsx && opts.split_files {
             let n = d.xlsx_parts(opts).len();
@@ -10017,11 +10156,18 @@ impl Docs {
         id: u32,
         path: &Path,
         opts: &ExportOptions,
+        part: Option<&CellsPart>,
     ) -> CmdResult<(Vec<String>, Vec<String>)> {
         if opts.format != ExportFormat::Xlsx || !opts.split_files {
             return Ok((Vec::new(), Vec::new()));
         }
-        let n = self.get(id)?.read().xlsx_parts(opts).len();
+        let entry = self.get(id)?;
+        let d = entry.read();
+        let rows = match part {
+            Some(p) => d.scoped_row_count(p.scope(), opts.header),
+            None => d.row_count(),
+        };
+        let n = Document::xlsx_parts_of(rows, opts).len();
         if n < 2 {
             return Ok((Vec::new(), Vec::new()));
         }
@@ -10092,7 +10238,18 @@ impl Docs {
     }
 
     /// Export as text for the clipboard (capped; not Excel).
+    #[cfg(test)]
     pub fn export_text(&self, id: u32, opts: &ExportOptions) -> CmdResult<String> {
+        self.export_text_cells(id, opts, None)
+    }
+
+    /// [`Docs::export_text`] of the cells `part` picks.
+    pub fn export_text_cells(
+        &self,
+        id: u32,
+        opts: &ExportOptions,
+        part: Option<&CellsPart>,
+    ) -> CmdResult<String> {
         check_export(opts)?;
         if opts.format == ExportFormat::Xlsx {
             return Err(CmdError::new(
@@ -10103,6 +10260,10 @@ impl Docs {
         let entry = self.get(id)?;
         let job = entry.start("Exporting")?;
         let d = entry.read();
+        let own = dup::cells_of(&d, part, opts.header, &job.progress)?;
+        let fitted = part.map(|p| fit_options(opts, p, &d, own.as_ref()));
+        let opts = fitted.as_ref().unwrap_or(opts);
+        let d = own.as_ref().unwrap_or(&d);
         let mut out = CappedWriter {
             buf: Vec::new(),
             cap: MAX_COPY_BYTES,
@@ -10647,6 +10808,29 @@ fn check_copy_width(cols: u32) -> CmdResult<()> {
 
 /// Append shown rows `row..row + rows` of the columns from `col` on to `out`
 /// as clipboard text, leaving out those marked in `hidden` (one flag each).
+/// Export options for a copy of the cells `part`: the widths of its columns,
+/// and row heights only while its rows are the tab's shown ones.
+fn fit_options(
+    opts: &ExportOptions,
+    part: &CellsPart,
+    tab: &Document,
+    copy: Option<&Document>,
+) -> ExportOptions {
+    let mut out = opts.clone();
+    if !out.widths.is_empty() {
+        out.widths = part
+            .cols
+            .iter()
+            .map(|&c| opts.widths.get(c as usize).copied().unwrap_or(0))
+            .collect();
+    }
+    let same = !part.hidden_rows && copy.is_some_and(|c| c.row_count() == tab.row_count());
+    if !same {
+        out.row_heights.clear();
+    }
+    out
+}
+
 fn copy_block(
     d: &Document,
     out: &mut String,
@@ -10962,6 +11146,10 @@ pub mod xfer;
 #[path = "docs_dup.rs"]
 pub mod dup;
 pub use dup::CellsPart;
+
+#[cfg(test)]
+#[path = "docs_cells_tests.rs"]
+mod cells_tests;
 
 #[path = "docs_newtab.rs"]
 pub mod newtab;

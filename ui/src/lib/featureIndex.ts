@@ -168,7 +168,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "paste values ctrl shift v": ["edit.paste"],
   "autosum alt": ["view.autoSum", "view.autoSumCol"],
   "duplicate tab": ["file.duplicate"],
-  "shown cells only and hidden cells only": ["file.duplicateShown", "file.duplicateHidden", "tools.selectionTabHidden", "edit.copyHidden"],
+  "shown cells only and hidden cells only": ["file.duplicateShown", "file.duplicateHidden", "tools.selectionTabHidden", "edit.copyHidden", "file.export", "tools.split", "file.saveSqlite", "file.saveEncrypted", "file.safeCopy"],
   "tab colour": ["file.tabColour", "file.tabColour.none"],
   "every dialog answers enter with": ["file.options"],
   "one row per page form view": ["data.form"],

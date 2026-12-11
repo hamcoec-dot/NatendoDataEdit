@@ -6,6 +6,9 @@
   import type { ColumnAction, Finding, PrivateKind, SafeCopy } from "./backend";
   import { MIN_PHRASE, type Step } from "./clean";
   import FormShell from "./FormShell.svelte";
+  import WhichCells from "./WhichCells.svelte";
+  import type { CellsChoice, CellsView } from "./hiddenCells";
+  import type { CellsPart } from "./backend";
   import { KIND_WORDS } from "./privacy";
   import { GUARD_LABEL } from "./csvguard";
   import { prefs } from "./prefs.svelte";
@@ -20,10 +23,13 @@
     /** What the finder found (null while it looks). */
     findings: Finding[] | null;
     problem?: string;
-    onRun: (spec: SafeCopy) => void;
+    /** The tab and what is on screen, for "Which cells". */
+    doc: number;
+    view: CellsView;
+    onRun: (spec: SafeCopy, cells: CellsPart | null) => void;
     onClose: () => void;
   }
-  let { titles, cols, header, findings, problem = "", onRun, onClose }: Props = $props();
+  let { titles, cols, header, findings, doc, view, problem = "", onRun, onClose }: Props = $props();
   /** Preset from the setting; changing it here changes this copy only. */
   let guard = $state(prefs.data.csvFormulaGuard);
 
@@ -39,6 +45,7 @@
 
   let choices = $state<Choice[]>(untrack(() => titles.map(() => "keep" as Choice)));
   let phrase = $state("");
+  let choice = $state<CellsChoice>({ ready: true, cells: null, rows: 0, said: "" });
   let dayFirst = $state(false);
   /** Kinds whose values are written many ways (dashes, spaces): scrambled
    *  loosely so copies still match. */
@@ -77,7 +84,9 @@
       myProblem = "This file has too many columns to list here.";
       return;
     }
-    if (choices.every((c) => c === "drop")) {
+    if (!choice.ready) return;
+    const cells = $state.snapshot(choice).cells;
+    if (choices.every((c, col) => c === "drop" || (cells && !cells.cols.includes(col)))) {
       myProblem = "Keep at least one column.";
       return;
     }
@@ -90,7 +99,7 @@
       if (c === "drop") return { action: "drop" };
       return { action: "clean", cleaner: { version: 1, name: "", steps: [step(c, col)!] } };
     });
-    onRun({ columns, header, read: { decimal_comma: false, date_order: dayFirst ? "dmy" : "mdy" }, guard });
+    onRun({ columns, header, read: { decimal_comma: false, date_order: dayFirst ? "dmy" : "mdy" }, guard }, cells);
   }
 
   const LABELS: [Choice, string][] = [
@@ -134,6 +143,7 @@
   {#if choices.includes("age") || choices.includes("year")}
     <label class="row"><input type="checkbox" bind:checked={dayFirst} /> Dates are day first (31/12/1980)</label>
   {/if}
+  <WhichCells {doc} {header} {view} bind:choice />
   <label class="row"><input type="checkbox" data-testid="safe-guard" bind:checked={guard} /> {GUARD_LABEL}</label>
   {#if needsPhrase}
     <label class="row">Secret phrase <input type="password" autocomplete="off" spellcheck="false" bind:value={phrase} /></label>

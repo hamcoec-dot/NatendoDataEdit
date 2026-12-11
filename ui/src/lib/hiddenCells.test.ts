@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Columns } from "./columns";
-import { cellsName, hiddenPick, hiddenSaid, lookFor } from "./hiddenCells";
+import { cellsName, hiddenPick, whichCells, hiddenSaid, lookFor } from "./hiddenCells";
 
 const cols = [0, 1, 2, 3];
 /** Column 1 hidden by hand, column 3 by Filter columns. */
@@ -53,5 +53,22 @@ describe("the new tab", () => {
   it("is named after the file", () => {
     expect(cellsName("v.csv", "hidden", [])).toBe("v.csv (hidden)");
     expect(cellsName("v.csv", "shown", ["V.csv (shown)"])).toBe("v.csv (shown 2)");
+  });
+});
+
+describe("Which cells", () => {
+  const view = { cols: 3, hidden: [2], rows: 4 };
+  it("is the plain command by default", () => {
+    expect(whichCells("default", view, true, 5)).toEqual({ ready: true, cells: null, rows: 4, said: "" });
+  });
+  it("takes the shown columns, or where hidden rows and columns cross", () => {
+    expect(whichCells("shown", view, true, 0).cells).toEqual({ title: "", hidden_rows: false, cols: [0, 1] });
+    expect(whichCells("hidden", view, true, 5)).toMatchObject({ cells: { hidden_rows: true, cols: [2] }, rows: 6 });
+    expect(whichCells("hidden", view, true, 0)).toMatchObject({ cells: { hidden_rows: false, cols: [2] }, rows: 4 });
+    expect(whichCells("hidden", { ...view, hidden: [] }, false, 5)).toMatchObject({ cells: { hidden_rows: true, cols: [0, 1, 2] }, rows: 5 });
+  });
+  it("says when nothing is hidden, and cannot run with every column hidden", () => {
+    expect(whichCells("hidden", { ...view, hidden: [] }, true, 0).said).toBe("Nothing is hidden, so this is what is shown.");
+    expect(whichCells("shown", { ...view, hidden: [0, 1, 2] }, true, 0).ready).toBe(false);
   });
 });

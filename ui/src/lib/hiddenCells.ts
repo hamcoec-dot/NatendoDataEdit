@@ -1,5 +1,6 @@
 // Which cells "shown cells only" and "hidden cells only" take, and how the copy looks. Hidden means rows hidden by
 // the row filter or by hand, and columns hidden by Filter columns or by hand.
+import type { CellsPart } from "./backend";
 import type { ColSnap } from "./columns";
 
 /** Every shown row (the engine clamps it). */
@@ -24,6 +25,39 @@ export function hiddenSaid(p: Pick, hidden: ReadonlySet<number>): string {
   if (p.nothing) return "Nothing is hidden, so this is what is shown";
   if (!p.hidden_rows) return "The hidden columns";
   return p.cols.some((c) => hidden.has(c)) ? "The hidden columns of the hidden rows" : "The hidden rows";
+}
+
+/** The "Which cells" choice of Export, Split, the database, encrypted and share-safe copies. */
+export type Which = "default" | "shown" | "hidden";
+
+/** The tab as it is on screen: its columns, those hidden, and its shown rows (the title row too). */
+export interface CellsView {
+  cols: number;
+  hidden: number[];
+  rows: number;
+}
+
+export interface CellsChoice {
+  /** The command may run. */
+  ready: boolean;
+  /** null: the default (shown rows, all columns), written as ever. */
+  cells: CellsPart | null;
+  /** Rows it will write, the title row too. */
+  rows: number;
+  said: string;
+}
+
+/** What `which` writes, `hiddenRows` data rows being hidden. */
+export function whichCells(which: Which, view: CellsView, header: boolean, hiddenRows: number): CellsChoice {
+  if (which === "default") return { ready: true, cells: null, rows: view.rows, said: "" };
+  const hidden = new Set(view.hidden);
+  const every = Array.from({ length: view.cols }, (_, c) => c);
+  const pick = which === "hidden" ? hiddenPick(every, hidden, hiddenRows) : null;
+  const cols = pick && !pick.nothing ? pick.cols : every.filter((c) => !hidden.has(c));
+  const hidden_rows = !!pick?.hidden_rows;
+  const rows = hidden_rows ? hiddenRows + (header ? 1 : 0) : view.rows;
+  if (!cols.length) return { ready: false, cells: null, rows, said: "Every column is hidden, so no cells are shown." };
+  return { ready: true, cells: { title: "", hidden_rows, cols }, rows, said: pick ? hiddenSaid(pick, hidden) + "." : "" };
 }
 
 /** "voters.csv (hidden)", numbered when a tab already has that name. */

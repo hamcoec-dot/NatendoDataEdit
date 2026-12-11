@@ -2123,14 +2123,14 @@ export interface Backend {
   importProgress(id: number): Promise<number | null>;
   importCancel(id: number): Promise<void>;
   importClose(id: number): Promise<void>;
-  exportPreview(doc: number, options: ExportOptions): Promise<string>;
+  exportPreview(doc: number, options: ExportOptions, cells?: CellsPart | null): Promise<string>;
   /** Shows the Export dialog; null when cancelled. */
-  exportFile(doc: number, options: ExportOptions): Promise<ExportReport | null>;
+  exportFile(doc: number, options: ExportOptions, cells?: CellsPart | null): Promise<ExportReport | null>;
   /** Several tabs as the sheets of one Excel workbook (a Save dialog first). */
   /** Tabs as the sheets of one workbook; `widths`: each tab's on-screen
    *  column widths. */
   exportBook(docs: number[], options: ExportOptions, widths?: number[][]): Promise<ExportReport | null>;
-  exportText(doc: number, options: ExportOptions): Promise<string>;
+  exportText(doc: number, options: ExportOptions, cells?: CellsPart | null): Promise<string>;
   /** Open the document's file again; `layout` null detects it again. */
   reopen(doc: number, lineByLine: boolean, layout?: Layout | null): Promise<DocInfo>;
   layoutChoices(doc: number): Promise<LayoutChoices>;
@@ -2375,7 +2375,7 @@ export interface Backend {
   /** Shows the Save dialog for the new name; null when cancelled. */
   renameFile(doc: number): Promise<DocInfo | null>;
   /** Shows a folder dialog (not with `replace`); null when cancelled. */
-  splitToFiles(doc: number, spec: SplitParts, replace: boolean): Promise<SplitReport | null>;
+  splitToFiles(doc: number, spec: SplitParts, replace: boolean, cells?: CellsPart | null): Promise<SplitReport | null>;
   /** Shows the Open dialog for several files; null when cancelled. */
   combineFiles(spec: Combine): Promise<DocInfo | null>;
   /** Combine with a column map: pick the files and read their first rows (null: cancelled). */
@@ -2578,7 +2578,7 @@ export interface Backend {
   /** Columns that look like they hold private data (first 20,000 rows). */
   findPrivate(doc: number, header: boolean, read: ReadOptions, today: number): Promise<Finding[]>;
   /** Write a share-safe copy to a file the user picks (null: cancelled). */
-  saveSafeCopy(doc: number, spec: SafeCopy, now: number): Promise<SafeCopyReport | null>;
+  saveSafeCopy(doc: number, spec: SafeCopy, now: number, cells?: CellsPart | null): Promise<SafeCopyReport | null>;
   /** What changed since the file was opened or last saved. */
   /** Look whether another program changed an open file (waits at most 2 s). */
   diskCheck(): Promise<DiskEvent[]>;
@@ -2617,7 +2617,7 @@ export interface Backend {
   noteList(doc: number): Promise<[import("./notes").NoteMark[], number]>;
   notesShow(doc: number, flag: number): Promise<DocInfo>;
   /** Save the shown rows encrypted (Save dialog; null: cancelled). */
-  saveEncrypted(doc: number, password: string, same?: boolean): Promise<number | null>;
+  saveEncrypted(doc: number, password: string, same?: boolean, cells?: CellsPart | null, header?: boolean): Promise<number | null>;
   /** The encrypted file Save writes this tab to (opened from or saved to). */
   encryptedOrigin(doc: number): Promise<string | null>;
   /** Pick an encrypted file (null: cancelled), then open it. */
@@ -2649,7 +2649,7 @@ export interface Backend {
   /** Open a table of the picked database in a new tab. */
   sqliteOpen(table: string): Promise<SqliteOpened>;
   /** Save as a table in a database (Save dialog; null: cancelled). */
-  sqliteSave(doc: number, table: string, header: boolean, replace: boolean): Promise<number | null>;
+  sqliteSave(doc: number, table: string, header: boolean, replace: boolean, cells?: CellsPart | null): Promise<number | null>;
   /** Compare with a newer copy in tab `other` (a job). */
   updatesFind(doc: number, other: number, spec: import("./updates").UpdateSpec): Promise<import("./updates").UpdateList>;
   /** Apply the ticked changes as one undo step. */
@@ -2809,17 +2809,17 @@ class TauriBackend implements Backend {
   importClose(id: number) {
     return call<void>("import_close", { id });
   }
-  exportPreview(doc: number, options: ExportOptions) {
-    return call<string>("export_preview", { doc, options });
+  exportPreview(doc: number, options: ExportOptions, cells: CellsPart | null = null) {
+    return call<string>("export_preview", { doc, options, cells });
   }
   exportBook(docs: number[], options: ExportOptions, widths: number[][] = []) {
     return call<ExportReport | null>("export_book", { docsIds: docs, options, widths });
   }
-  exportFile(doc: number, options: ExportOptions) {
-    return call<ExportReport | null>("export_file", { doc, options });
+  exportFile(doc: number, options: ExportOptions, cells: CellsPart | null = null) {
+    return call<ExportReport | null>("export_file", { doc, options, cells });
   }
-  exportText(doc: number, options: ExportOptions) {
-    return call<string>("export_text", { doc, options });
+  exportText(doc: number, options: ExportOptions, cells: CellsPart | null = null) {
+    return call<string>("export_text", { doc, options, cells });
   }
   reopen(doc: number, lineByLine: boolean, layout: Layout | null = null) {
     return call<DocInfo>("reopen", { doc, lineByLine, layout });
@@ -3255,8 +3255,8 @@ class TauriBackend implements Backend {
   renameFile(doc: number) {
     return call<DocInfo | null>("rename_file", { doc });
   }
-  splitToFiles(doc: number, spec: SplitParts, replace: boolean) {
-    return call<SplitReport | null>("split_to_files", { doc, spec, replace });
+  splitToFiles(doc: number, spec: SplitParts, replace: boolean, cells: CellsPart | null = null) {
+    return call<SplitReport | null>("split_to_files", { doc, spec, replace, cells });
   }
   combineFiles(spec: Combine) {
     return call<DocInfo | null>("combine_files", { spec });
@@ -3597,8 +3597,8 @@ class TauriBackend implements Backend {
   findPrivate(doc: number, header: boolean, read: ReadOptions, today: number) {
     return call<Finding[]>("find_private", { doc, header, read, today });
   }
-  saveSafeCopy(doc: number, spec: SafeCopy, now: number) {
-    return call<SafeCopyReport | null>("save_safe_copy", { doc, spec, now });
+  saveSafeCopy(doc: number, spec: SafeCopy, now: number, cells: CellsPart | null = null) {
+    return call<SafeCopyReport | null>("save_safe_copy", { doc, spec, now, cells });
   }
   diskCheck() {
     return call<DiskEvent[]>("disk_check");
@@ -3660,8 +3660,8 @@ class TauriBackend implements Backend {
   notesShow(doc: number, flag: number) {
     return call<DocInfo>("notes_show", { doc, flag });
   }
-  saveEncrypted(doc: number, password: string, same = false) {
-    return call<number | null>("save_encrypted", { doc, password, same });
+  saveEncrypted(doc: number, password: string, same = false, cells: CellsPart | null = null, header = false) {
+    return call<number | null>("save_encrypted", { doc, password, same, cells, header });
   }
   encryptedOrigin(doc: number) {
     return call<string | null>("encrypted_origin", { doc });
@@ -3714,8 +3714,8 @@ class TauriBackend implements Backend {
   sqliteOpen(table: string) {
     return call<SqliteOpened>("sqlite_open", { table });
   }
-  sqliteSave(doc: number, table: string, header: boolean, replace: boolean) {
-    return call<number | null>("sqlite_save", { doc, table, header, replace });
+  sqliteSave(doc: number, table: string, header: boolean, replace: boolean, cells: CellsPart | null = null) {
+    return call<number | null>("sqlite_save", { doc, table, header, replace, cells });
   }
   updatesFind(doc: number, other: number, spec: import("./updates").UpdateSpec) {
     return call<import("./updates").UpdateList>("updates_find", { doc, other, spec });

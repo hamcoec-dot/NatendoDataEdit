@@ -456,8 +456,12 @@ impl Document {
     /// The data rows of an Excel export, cut into parts that each fit a
     /// sheet with the title row: `part_rows` each (0: as many as fit).
     pub fn xlsx_parts(&self, opts: &ExportOptions) -> Vec<Range<u64>> {
-        let first = u64::from(opts.header && self.row_count() > 0);
-        let end = self.row_count();
+        Self::xlsx_parts_of(self.row_count(), opts)
+    }
+
+    /// [`Document::xlsx_parts`] for a table of `end` shown rows.
+    pub fn xlsx_parts_of(end: u64, opts: &ExportOptions) -> Vec<Range<u64>> {
+        let first = u64::from(opts.header && end > 0);
         let most = XLSX_MAX_ROWS - first;
         let per = if opts.part_rows == 0 {
             most

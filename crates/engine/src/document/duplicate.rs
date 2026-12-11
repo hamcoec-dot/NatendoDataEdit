@@ -21,6 +21,8 @@ const COPY_STEP: u64 = 4_096;
 const INDEX_STEP: usize = 4 << 20;
 /// Rows read to judge how big a copy of a selection will be.
 const SAMPLE_ROWS: u64 = 1_000;
+/// Every shown row (and, for the hidden scope, every row it leaves out).
+const WHOLE: Range<u64> = 0..u64::MAX;
 
 /// Which rows a copy takes: the shown ones, or those a filter or hiding
 /// leaves out. The two together are every row, each once.
@@ -126,6 +128,59 @@ impl Document {
         }
         progress.done.store(rows, Ordering::Relaxed);
         Ok(doc)
+    }
+
+    /// A temporary copy, in this file's own format, holding only the rows
+    /// `scope` takes of the whole table ("Which cells" of Export and the
+    /// like): nothing in it is hidden. With `header` the title row comes
+    /// first whether or not the scope takes it. Every column is kept (see
+    /// [`Document::keep_cols`]).
+    pub fn scoped_rows(
+        &self,
+        scope: RowScope,
+        header: bool,
+        progress: &Progress,
+    ) -> Result<Document, Error> {
+        self.ready_for_bulk()?;
+        let title = if header { self.id_of_pos(0) } else { None };
+        let mut ids: Vec<u32> = Vec::new();
+        ids.extend(title);
+        for id in self.scope_ids(scope, std::slice::from_ref(&WHOLE)) {
+            let id = id.ok_or(Error::OutOfRange)?;
+            if Some(id) != title {
+                ids.push(id);
+            }
+        }
+        let mut doc = self.duplicate(progress)?;
+        doc.order = Some(ids);
+        doc.view = None;
+        Ok(doc)
+    }
+
+    /// How many rows [`Document::scoped_rows`] holds.
+    pub fn scoped_row_count(&self, scope: RowScope, header: bool) -> u64 {
+        let rows = std::slice::from_ref(&WHOLE);
+        match header.then(|| self.id_of_pos(0)).flatten() {
+            Some(t) => {
+                1 + self
+                    .scope_ids(scope, rows)
+                    .filter(|&id| id != Some(t))
+                    .count() as u64
+            }
+            None => self.scope_len(scope, rows),
+        }
+    }
+
+    /// Leave a temporary copy only the columns `cols`, in that order.
+    pub fn keep_cols(&mut self, cols: &[u32]) -> Result<(), Error> {
+        crate::ops::check_cols(self, cols)?;
+        if cols.is_empty() {
+            return Err(Error::Invalid("choose at least one column".into()));
+        }
+        if !cols.iter().copied().eq(0..self.col_count()) {
+            self.cols = cols.iter().map(|&c| self.phys(c)).collect();
+        }
+        Ok(())
     }
 
     /// Drop the undo and redo history, so the table as it is now is where it
@@ -271,6 +326,24 @@ impl Document {
         field: impl Fn(&str, &mut String),
         cap: usize,
     ) -> Result<String, Error> {
+        let all = usize::MAX;
+        self.scoped_lines(scope, rows, cols, header, progress, sep, field, cap, all)
+    }
+
+    /// [`Document::scoped_text`] of at most `take` rows after the title row.
+    #[allow(clippy::too_many_arguments)]
+    fn scoped_lines(
+        &self,
+        scope: RowScope,
+        rows: &[Range<u64>],
+        cols: &[u32],
+        header: bool,
+        progress: &Progress,
+        sep: char,
+        field: impl Fn(&str, &mut String),
+        cap: usize,
+        take: usize,
+    ) -> Result<String, Error> {
         self.ready_for_bulk()?;
         crate::ops::check_cols(self, cols)?;
         if cols.is_empty() {
@@ -279,7 +352,10 @@ impl Document {
         progress.start(self.scope_len(scope, rows));
         let title = if header { self.id_of_pos(0) } else { None };
         let reader = Cols::new(self, cols);
-        let expect = usize::try_from(self.copy_scoped_bytes(scope, rows, cols)?).unwrap_or(0);
+        let expect = match take {
+            usize::MAX => usize::try_from(self.copy_scoped_bytes(scope, rows, cols)?).unwrap_or(0),
+            _ => 0,
+        };
         let no_room = |_| Error::Io(std::io::Error::from(std::io::ErrorKind::OutOfMemory));
         let mut out = String::new();
         // Only a head start: the text still grows if the sample ran short.
@@ -306,7 +382,10 @@ impl Document {
             put(id, &mut out)?;
         }
         let mut since = 0u64;
-        for id in self.scope_ids(scope, rows) {
+        let data = self
+            .scope_ids(scope, rows)
+            .filter(|&id| id != title || id.is_none());
+        for id in data.take(take) {
             let id = id.ok_or(Error::OutOfRange)?;
             if Some(id) != title {
                 if out.capacity() - out.len() < 1 << 20 {
@@ -337,9 +416,35 @@ impl Document {
         header: bool,
         progress: &Progress,
     ) -> Result<Document, Error> {
+        self.scoped_table(scope, rows, cols, header, progress, usize::MAX)
+    }
+
+    /// The title row and first `take` rows of the cells `scope` and `cols`
+    /// pick from the whole table: enough for a preview, whatever its size.
+    pub fn scoped_head(
+        &self,
+        scope: RowScope,
+        cols: &[u32],
+        header: bool,
+        take: usize,
+    ) -> Result<Document, Error> {
+        let rows = std::slice::from_ref(&WHOLE);
+        self.scoped_table(scope, rows, cols, header, &Progress::new(), take)
+    }
+
+    fn scoped_table(
+        &self,
+        scope: RowScope,
+        rows: &[Range<u64>],
+        cols: &[u32],
+        header: bool,
+        progress: &Progress,
+        take: usize,
+    ) -> Result<Document, Error> {
         let dialect = Dialect::new(b',', Some(b'"'))?;
         let field = |v: &str, out: &mut String| scan::write_field(v, dialect, out);
-        let out = self.scoped_text(scope, rows, cols, header, progress, ',', field, usize::MAX)?;
+        let all = usize::MAX;
+        let out = self.scoped_lines(scope, rows, cols, header, progress, ',', field, all, take)?;
         let opts = OpenOptions {
             dialect: Some(dialect),
             encoding: Some(Encoding::Utf8),

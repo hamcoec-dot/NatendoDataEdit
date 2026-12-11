@@ -17,6 +17,7 @@ import { dayFirstCol, isTextLike, readDateFor, readNumberFor, textCols, typeOf a
 import { MAX_CUSTOM_ROWS, MAX_ROW_PX, MIN_ROW_PX, RowHeights } from "./lib/rowheights";
 import { applyWorkbookHeights } from "./lib/workbookheights";
   import { ALL_ROWS, cellsName, hiddenPick, hiddenSaid, lookFor } from "./lib/hiddenCells";
+  import type { CellsPart } from "./lib/backend";
   import { clipPasting, copiedFrom, engineCopy, engineCopyPart, filledFrom, nativeCopy, onScreen, writeClipboard, writeClipboardItems, type Source } from "./lib/clipmark";
   import { SECOND_WINDOW } from "./lib/windowRole";
   import { invisibleNote, xrayNote } from "./lib/invisible";
@@ -688,12 +689,12 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (t.findings === null) privacyProblem = "Could not look for private data; choose what to do with each column yourself.";
   }
 
-  async function saveSafeCopy(spec: import("./lib/backend").SafeCopy): Promise<void> {
+  async function saveSafeCopy(spec: import("./lib/backend").SafeCopy, cells: CellsPart | null): Promise<void> {
     const t = tab;
     if (!t) return;
     privacyProblem = "";
     try {
-      const rep = await runJob("Writing a share-safe copy", () => backend().saveSafeCopy(t.id, spec, localNow()));
+      const rep = await runJob("Writing a share-safe copy", () => backend().saveSafeCopy(t.id, spec, localNow(), cells));
       if (!rep) return;
       privacyOpen = false;
       const blanks = (rep.blanked_cols ?? []).map(([c, n]) => `${plural(n, "value")} in ${columnTitle(t, c)}`).join(", ");
@@ -1617,13 +1618,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     );
   }
 
-  async function exportRun(o: ExportOptions, to: "file" | "clipboard", tabIds?: number[]): Promise<void> {
+  async function exportRun(o: ExportOptions, to: "file" | "clipboard", tabIds?: number[], cells?: CellsPart | null): Promise<void> {
     exportOpen = false;
     const t = tab;
     if (!t) return;
     try {
       if (to === "clipboard") {
-        const text = await runJob("Exporting", () => backend().exportText(t.id, o));
+        const text = await runJob("Exporting", () => backend().exportText(t.id, o, cells));
         if (text === null) return;
         await writeClipboard(text, [t]);
         say("Copied the export to the clipboard.");
@@ -1637,7 +1638,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
           const x = tabs.find((y) => y.id === id);
           return x ? Array.from({ length: Math.min(x.info.cols, 16_384) }, (_, c) => x.columns.customWidth(c) ?? 0) : [];
         };
-        const r = await runJob("Exporting", () => (tabIds ? backend().exportBook(tabIds, o, tabIds.map(widthsOf)) : backend().exportFile(t.id, o)));
+        const r = await runJob("Exporting", () => (tabIds ? backend().exportBook(tabIds, o, tabIds.map(widthsOf)) : backend().exportFile(t.id, o, cells)));
         if (!r) return;
         if (r.files?.length) say(`Exported ${plural(r.rows, "row")} to ${plural(r.files.length, "file")}: ${r.files[0]} to ${r.files[r.files.length - 1]}, each with the title row.`);
         else say(`Exported ${plural(r.rows, "row")}${r.sheets > 1 ? ` on ${plural(r.sheets, "sheet")}` : ""}.${missingNote(r)}${noteLines(t) > 0 ? " The report notes (lines above and below the table) are not in the export: only Save writes them." : ""}`);
@@ -3085,6 +3086,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   /** Run a data operation as a long job; returns its report. */
+  /** A tab as the "Which cells" choice sees it. */
+  const cellsView = (t: Tab) => ({ cols: t.info.cols, hidden: hiddenColsOf(t), rows: t.info.rows });
+
   /** The hidden columns of a tab (paste, fill, clear and copy pass over them). */
   function hiddenColsOf(t: Tab): number[] {
     return t.columns.hiddenList();
@@ -6250,7 +6254,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       if (r.split) {
         const spec = r.split;
         // null: the folder dialog was cancelled.
-        const rep = await runJob("Splitting into files", () => backend().splitToFiles(t.id, spec, false));
+        const rep = await runJob("Splitting into files", () => backend().splitToFiles(t.id, spec, false, r.cells));
         if (rep) say(`Wrote ${plural(rep.files, "file")} holding ${plural(rep.rows, "row")} into the folder you chose.${splitPrivateText(rep)}${guardNote(rep.guarded)}`);
         return;
       }
@@ -6326,7 +6330,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         ], "cancel");
         if (a !== "replace") return;
         try {
-          const rep = await runJob("Splitting into files", () => backend().splitToFiles(t.id, spec, true));
+          const rep = await runJob("Splitting into files", () => backend().splitToFiles(t.id, spec, true, r.cells));
           if (rep) say(`Wrote ${plural(rep.files, "file")} holding ${plural(rep.rows, "row")} (${plural(rep.replaced, "file")} replaced).${splitPrivateText(rep)}${guardNote(rep.guarded)}`);
         } catch (e2) {
           say(errorText(e2));
@@ -11623,13 +11627,12 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     doc={tab.id}
     name={tab.info.name}
     header={tab.header}
-    filtered={tab.info.filtered}
+    view={cellsView(tab)}
     titles={Array.from({ length: Math.min(tab.info.cols, 200) }, (_, c) => columnTitle(tab!, c))}
-    rows={tab.info.rows}
     tabList={exportTabs}
     widths={Array.from({ length: Math.min(tab.info.cols, 16_384) }, (_, c) => tab!.columns.customWidth(c) ?? 0)}
     rowHeights={tab.heightsInForce()?.toView() ?? []}
-    onExport={(o, to, ids) => void exportRun(o, to, ids)}
+    onExport={(o, to, ids, cells) => void exportRun(o, to, ids, cells)}
     onClose={() => { exportOpen = false; grid?.focus(); }}
   />
 {/if}
@@ -11767,7 +11770,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     header={tab.header}
     findings={privacyFindings}
     problem={privacyProblem}
-    onRun={(spec) => void saveSafeCopy(spec)}
+    doc={tab.id}
+    view={cellsView(tab)}
+    onRun={(spec, cells) => void saveSafeCopy(spec, cells)}
     onClose={() => { privacyOpen = false; grid?.focus(); }}
   />
 {/if}
@@ -11989,7 +11994,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     doc={tab?.id ?? null}
     docName={tab?.info.name ?? ""}
     header={tab?.header ?? true}
-    filtered={!!tab && tab.info.rows < tab.info.total_rows}
+    view={tab ? cellsView(tab) : { cols: 0, hidden: [], rows: 0 }}
     onSaved={(n) => { sqliteMode = null; say(`Saved ${plural(n, "row")} to the database.`); grid?.focus(); }}
     onOpened={(info, note) => { sqliteMode = null; sqliteStart = null; addTab(info, true); say(`Opened the table in a new tab.${note ? ` ${note}` : ""} Save it as a file with File ▸ Save as, or back to a database with File ▸ Save as a table in a database.`); }}
     onClose={() => { sqliteMode = null; sqliteStart = null; grid?.focus(); }}
@@ -12002,6 +12007,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     same={encryptSame}
     doc={tab?.id ?? null}
     filtered={!!tab && tab.info.rows < tab.info.total_rows}
+    view={tab ? cellsView(tab) : { cols: 0, hidden: [], rows: 0 }}
+    header={tab?.header ?? true}
     onSaved={(n) => { encryptMode = null; encryptSame = null; say(`Saved an encrypted copy (${plural(n, "row")}). Keep the password safe: without it the file cannot be opened.`); grid?.focus(); }}
     onOpened={(info) => { encryptMode = null; encryptSame = null; addTab(info, false); say("Opened the encrypted file. This tab is private: no recovery copies, not in the recent files."); }}
     onClose={() => { encryptMode = null; encryptSame = null; grid?.focus(); }}
@@ -12147,6 +12154,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       return o ? { id: o.id, name: o.name } : null;
     }}
     doc={t.id}
+    view={cellsView(t)}
   />
 {/if}
 

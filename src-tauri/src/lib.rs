@@ -976,6 +976,7 @@ async fn split_to_files(
     doc: u32,
     spec: natendo_engine::tools::SplitParts,
     replace: bool,
+    cells: Option<docs::CellsPart>,
 ) -> CmdResult<Option<docs::SplitReport>> {
     let docs = docs.inner().clone();
     let recent = recent.inner().clone();
@@ -1031,7 +1032,8 @@ async fn split_to_files(
         if whole_folder {
             recent.set_private(&dir, true)?;
         }
-        let mut r = docs.split_to_files(doc, &spec, &dir, &base, replace, &on_written)?;
+        let part = cells.as_ref();
+        let mut r = docs.split_cells(doc, &spec, &dir, &base, replace, &on_written, part)?;
         if whole_folder {
             r.private = r.files;
             r.private_folder = true;
@@ -1553,9 +1555,10 @@ async fn export_preview(
     docs: DocsState<'_>,
     doc: u32,
     options: ExportOptions,
+    cells: Option<docs::CellsPart>,
 ) -> CmdResult<String> {
     let docs = docs.inner().clone();
-    blocking(move || docs.export_preview(doc, &options)).await
+    blocking(move || docs.export_preview_cells(doc, &options, cells.as_ref())).await
 }
 
 /// Export to a file chosen in the native Save dialog. `None` if cancelled.
@@ -1565,6 +1568,7 @@ async fn export_file(
     docs: DocsState<'_>,
     doc: u32,
     options: ExportOptions,
+    cells: Option<docs::CellsPart>,
 ) -> CmdResult<Option<ExportReport>> {
     let docs = docs.inner().clone();
     blocking(move || {
@@ -1587,7 +1591,7 @@ async fn export_file(
             return Ok(None);
         };
         // Parts go beside the chosen name: ask before replacing any.
-        let (same, other) = docs.xlsx_part_clash(doc, &path, &options)?;
+        let (same, other) = docs.xlsx_part_clash(doc, &path, &options, cells.as_ref())?;
         if !same.is_empty() || !other.is_empty() {
             let folder = path
                 .parent()
@@ -1636,7 +1640,8 @@ async fn export_file(
                 return Ok(None);
             }
         }
-        docs.export_file(doc, &path, &options).map(Some)
+        docs.export_file_cells(doc, &path, &options, cells.as_ref())
+            .map(Some)
     })
     .await
 }
@@ -2089,6 +2094,7 @@ async fn sqlite_open(docs: DocsState<'_>, table: String) -> CmdResult<SqliteOpen
 /// Save a tab as a table of a database file chosen in the Save dialog
 /// (an existing file is added to). `None` if cancelled.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn sqlite_save(
     window: WebviewWindow,
     docs: DocsState<'_>,
@@ -2097,6 +2103,7 @@ async fn sqlite_save(
     table: String,
     header: bool,
     replace: bool,
+    cells: Option<docs::CellsPart>,
 ) -> CmdResult<Option<u64>> {
     let docs = docs.inner().clone();
     let recent = recent.inner().clone();
@@ -2114,7 +2121,8 @@ async fn sqlite_save(
         let Some(path) = dialog.save_file() else {
             return Ok(None);
         };
-        let n = docs.save_sqlite(doc, &path, &table, header, replace)?;
+        let part = cells.as_ref();
+        let n = docs.save_sqlite_cells(doc, &path, &table, header, replace, part)?;
         private_copy(&docs, &recent, doc, &path)?;
         Ok(Some(n))
     })
@@ -2273,6 +2281,8 @@ async fn save_encrypted(
     doc: u32,
     password: String,
     same: bool,
+    cells: Option<docs::CellsPart>,
+    header: Option<bool>,
 ) -> CmdResult<Option<u64>> {
     let docs = docs.inner().clone();
     blocking(move || {
@@ -2301,7 +2311,9 @@ async fn save_encrypted(
         let Some(path) = dialog.save_file() else {
             return Ok(None);
         };
-        docs.save_encrypted(doc, &path, &password).map(Some)
+        let header = header.unwrap_or(false);
+        docs.save_encrypted_cells(doc, &path, &password, cells.as_ref(), header)
+            .map(Some)
     })
     .await
 }
@@ -3242,6 +3254,7 @@ async fn save_safe_copy(
     doc: u32,
     spec: natendo_engine::privacy::SafeCopy,
     now: f64,
+    cells: Option<docs::CellsPart>,
 ) -> CmdResult<Option<natendo_engine::privacy::SafeCopyReport>> {
     let docs = docs.inner().clone();
     blocking(move || {
@@ -3261,16 +3274,22 @@ async fn save_safe_copy(
         let Some(path) = dialog.save_file() else {
             return Ok(None);
         };
-        docs.save_safe_copy(doc, &path, &spec, now).map(Some)
+        docs.save_safe_copy_cells(doc, &path, &spec, now, cells.as_ref())
+            .map(Some)
     })
     .await
 }
 
 /// Export as text for the clipboard (written there by the UI).
 #[tauri::command]
-async fn export_text(docs: DocsState<'_>, doc: u32, options: ExportOptions) -> CmdResult<String> {
+async fn export_text(
+    docs: DocsState<'_>,
+    doc: u32,
+    options: ExportOptions,
+    cells: Option<docs::CellsPart>,
+) -> CmdResult<String> {
     let docs = docs.inner().clone();
-    blocking(move || docs.export_text(doc, &options)).await
+    blocking(move || docs.export_text_cells(doc, &options, cells.as_ref())).await
 }
 
 /// Open the document's own file again, optionally reading quoted cells line
