@@ -342,6 +342,10 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, String> {
         let c = cs[i];
         match c {
             '(' => {
+                // `-(a OR b)` negates the group, like `NOT (a OR b)`.
+                if cur == "-" {
+                    cur = "NOT".into();
+                }
                 flush(&mut cur, &mut toks);
                 toks.push(Tok::L);
             }

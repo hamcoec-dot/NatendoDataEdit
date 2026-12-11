@@ -107,6 +107,25 @@ fn a_dash_negates_only_at_the_start_of_a_word() {
 }
 
 #[test]
+fn a_dash_or_not_before_a_bracket_negates_the_group() {
+    let neither = plain("keep.csv");
+    let has_a = plain("zq.csv");
+    let hyphen = file(r"C:\Made", "x-y.csv", None, None);
+    for s in ["-(zq OR wv)", "NOT (zq OR wv)", "NOT(zq OR wv)"] {
+        assert!(yes(s, &neither), "{s}");
+        assert!(!yes(s, &has_a), "{s}");
+        assert!(yes(s, &hyphen), "{s}");
+    }
+    assert!(yes("x-y", &hyphen));
+    assert!(!yes("-(x-y)", &hyphen));
+    assert!(yes("keep -(zzz OR qqq)", &neither));
+    // a lone dash is still a plain word
+    assert!(yes("- x", &hyphen));
+    assert!(!yes("- zq", &has_a));
+    assert!(q("-(zq OR wv)").hint().is_none());
+}
+
+#[test]
 fn only_not_terms_mean_everything_except() {
     let a = plain("keep.csv");
     let b = plain("drop.csv");

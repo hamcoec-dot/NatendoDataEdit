@@ -34,6 +34,9 @@
   let found = $state<Set<number> | null>(null);
   let hint = $state("");
   let asked = 0;
+  // The listing the answer in `found` belongs to, and what was last shown for it.
+  let foundFor: unknown = null;
+  let last: ManagedItem[] = [];
   let sort = $state<Sort>("newest");
   let days = $state(30);
   let picked = $state<Set<number>>(new Set());
@@ -74,9 +77,11 @@
   $effect(() => {
     void items;
     const t = text;
+    const snap = items;
     if (!t.trim()) {
       asked++;
       found = null;
+      foundFor = null;
       hint = "";
       return;
     }
@@ -85,8 +90,10 @@
       backend()
         .recoveryManageSearch(t, mine, -new Date().getTimezoneOffset())
         .then((r) => {
-          if (mine !== asked || r.seq !== mine) return;
+          if (mine !== asked || r.seq !== mine || snap !== items) return;
+          foundFor = snap;
           found = new Set(r.ids);
+          last = (items ?? []).filter((i) => found!.has(i.id));
           hint = r.hint ?? "";
         })
         .catch(() => {});
@@ -96,7 +103,10 @@
 
   /** What the search keeps. */
   const matching = $derived.by(() => {
-    const list = (items ?? []).filter((i) => !found || found.has(i.id));
+    // Until the answer for this text and this listing arrives, keep the last
+    // matching rows (never all rows, never old ids against new rows).
+    const fresh = !text.trim() || (found !== null && foundFor === items);
+    const list = fresh ? (items ?? []).filter((i) => !found || found.has(i.id)) : [...last];
     const by: Record<Sort, (a: ManagedItem, b: ManagedItem) => number> = {
       newest: (a, b) => b.saved - a.saved,
       oldest: (a, b) => a.saved - b.saved,
