@@ -623,6 +623,20 @@ impl Journals {
     /// 1 GB in all. Runs on a background thread after the window shows.
     pub fn prune(&self) {
         let Ok(dir) = self.dir() else { return };
+        // A write cut off by the app closing leaves its temporary file:
+        // never read, removed here.
+        let tmp = natendo_engine::save::TEMP_PREFIX;
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > 600);
+            if old && e.file_name().to_string_lossy().starts_with(tmp) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
         self.trim(&dir);
     }
 

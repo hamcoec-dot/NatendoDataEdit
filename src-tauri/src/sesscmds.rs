@@ -567,7 +567,7 @@ pub struct KeepItem {
 #[tauri::command]
 pub async fn journal_keep(docs: DocsState<'_>, doc: u32, page: Value) -> CmdResult<bool> {
     let docs = docs.inner().clone();
-    blocking(move || docs.keep_history(doc, &page)).await
+    blocking(move || docs.keep_history_soon(doc, page)).await
 }
 
 /// Keep the undo history of every listed tab (quitting), for at most 10
@@ -575,17 +575,25 @@ pub async fn journal_keep(docs: DocsState<'_>, doc: u32, page: Value) -> CmdResu
 /// Returns how many were skipped.
 #[tauri::command]
 pub async fn journal_keep_all(docs: DocsState<'_>, items: Vec<KeepItem>) -> CmdResult<usize> {
-    let docs = docs.inner().clone();
-    blocking(move || {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut skipped = 0;
-        for it in items.into_iter().take(500) {
-            if std::time::Instant::now() >= until {
-                skipped += 1;
-                continue;
+    // The writes run on their own thread; quitting waits for them at most
+    // 10 seconds in all (a tab not reached by then keeps nothing; a write
+    // cut off leaves no journal, as each lands whole or not at all).
+    let total = items.len().min(500);
+    let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (d2, docs) = (done.clone(), docs.inner().clone());
+    let _ = std::thread::Builder::new()
+        .name("journal-quit".into())
+        .spawn(move || {
+            for it in items.into_iter().take(500) {
+                let _ = docs.keep_history(it.doc, &it.page);
+                d2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
-            let _ = docs.keep_history(it.doc, &it.page);
-        }
+            let _ = tx.send(());
+        });
+    blocking(move || {
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(10));
+        let skipped = total - done.load(std::sync::atomic::Ordering::SeqCst).min(total);
         crate::journal::global().note_skipped(skipped);
         crate::journal::global().save_notes();
         Ok(skipped)
