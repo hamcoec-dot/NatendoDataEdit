@@ -127,6 +127,8 @@ pub async fn named_session_save(
     layout_only: bool,
     as_new: bool,
     update_on_quit: bool,
+    name: Option<String>,
+    replace: Option<bool>,
 ) -> CmdResult<Option<SaveSummary>> {
     let tabs = with_second(tabs, &wins);
     let (docs, recent, sessions, rs) = (
@@ -136,7 +138,28 @@ pub async fn named_session_save(
         rs.inner().clone(),
     );
     blocking(move || {
-        let file = match sessions.current_file().filter(|_| !as_new) {
+        // A name typed in the window: saved in Documents\Natendo Sessions
+        // (the folder is chosen here, never by the page).
+        let named = match &name {
+            Some(n) => {
+                let file_name = crate::sessrecent::clean_name(n)?;
+                let folder = dirs_documents()
+                    .map(|d| d.join("Natendo Sessions"))
+                    .ok_or_else(|| CmdError::new("error", "no Documents folder"))?;
+                std::fs::create_dir_all(&folder)
+                    .map_err(|_| CmdError::new("error", "could not make the Natendo Sessions folder"))?;
+                let f = folder.join(file_name);
+                if f.exists() && !replace.unwrap_or(false) {
+                    return Err(CmdError::new(
+                        "exists",
+                        "A session with that name already exists. Replace it?",
+                    ));
+                }
+                Some(f)
+            }
+            None => None,
+        };
+        let file = match named.or_else(|| sessions.current_file().filter(|_| !as_new)) {
             Some(f) => f,
             None => {
                 let start = dirs_documents().map(|d| d.join("Natendo Sessions"));
@@ -518,4 +541,94 @@ pub async fn recent_session_show(
         crate::sessrecent::reveal(&p)
     })
     .await
+}
+
+// ---- undo history kept after closing (journal.rs) ----
+
+/// One tab to keep at quit: its id and the page's part of its history.
+#[derive(Debug, serde::Deserialize)]
+pub struct KeepItem {
+    pub doc: u32,
+    #[serde(default)]
+    pub page: Value,
+}
+
+/// Keep one tab's undo history (closing the tab). `false`: none kept.
+#[tauri::command]
+pub async fn journal_keep(docs: DocsState<'_>, doc: u32, page: Value) -> CmdResult<bool> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.keep_history(doc, &page)).await
+}
+
+/// Keep the undo history of every listed tab (quitting), for at most 10
+/// seconds: tabs not reached are skipped, and the next start says so.
+/// Returns how many were skipped.
+#[tauri::command]
+pub async fn journal_keep_all(docs: DocsState<'_>, items: Vec<KeepItem>) -> CmdResult<usize> {
+    let docs = docs.inner().clone();
+    blocking(move || {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut skipped = 0;
+        for it in items.into_iter().take(500) {
+            if std::time::Instant::now() >= until {
+                skipped += 1;
+                continue;
+            }
+            let _ = docs.keep_history(it.doc, &it.page);
+        }
+        crate::journal::global().note_skipped(skipped);
+        crate::journal::global().save_notes();
+        Ok(skipped)
+    })
+    .await
+}
+
+/// Put a tab's kept undo history back (a saved session or the start-up
+/// reopen opened it). `Err` of kind "journal": one line on why not.
+#[tauri::command]
+pub async fn journal_restore(
+    docs: DocsState<'_>,
+    doc: u32,
+) -> CmdResult<Option<crate::docs::Restored>> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.restore_history(doc)).await
+}
+
+/// Clear undo history of a tab (and what was kept of it after closing).
+#[tauri::command]
+pub async fn journal_clear(docs: DocsState<'_>, doc: u32) -> CmdResult<DocInfo> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.clear_history(doc)).await
+}
+
+/// Delete all undo history kept after closing (Privacy page; the setting
+/// turned off).
+#[tauri::command]
+pub async fn journal_clear_all() -> CmdResult<()> {
+    blocking(|| {
+        crate::journal::global().clear_all();
+        Ok(())
+    })
+    .await
+}
+
+/// The kept undo histories, for the Recovery window (files in private file
+/// mode now are left out).
+#[tauri::command]
+pub async fn journal_list(recent: RecentState<'_>) -> CmdResult<Vec<crate::journal::Kept>> {
+    let recent = recent.inner().clone();
+    blocking(move || Ok(crate::journal::global().list(&|p: &Path| recent.is_private(p)))).await
+}
+
+/// Delete one kept undo history by its id from [`journal_list`].
+#[tauri::command]
+pub async fn journal_delete(id: String) -> CmdResult<()> {
+    blocking(move || crate::journal::global().delete(&id)).await
+}
+
+/// Lines to say once (a key that had to be made again; a quit that ran
+/// out of time).
+#[tauri::command]
+pub fn journal_notes() -> Vec<String> {
+    crate::journal::global().take_notes()
 }

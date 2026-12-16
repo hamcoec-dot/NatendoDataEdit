@@ -1,0 +1,122 @@
+//! Undo history kept after closing (see journal.rs): what a tab gives the
+//! store and takes back from it.
+
+use super::*;
+use crate::journal;
+
+/// What came back onto a tab: the page maps its own records (checkpoints)
+/// from the old step ids through `steps`.
+#[derive(Debug, Clone, Serialize)]
+pub struct Restored {
+    pub steps: Vec<(u64, u64)>,
+    pub undo_steps: usize,
+    pub redo_steps: usize,
+    pub page: serde_json::Value,
+    pub info: DocInfo,
+}
+
+impl Docs {
+    /// The file whose undo history tab `id` may keep: a plain local file,
+    /// not private, not encrypted or marked, with no unsaved changes.
+    fn journal_path(&self, id: u32) -> CmdResult<Option<PathBuf>> {
+        let entry = self.get(id)?;
+        let (private, encrypted) = self.secret_of(&[id]);
+        if private || encrypted {
+            return Ok(None);
+        }
+        let Some(p) = entry.current_path() else {
+            return Ok(None);
+        };
+        let local = matches!(
+            crate::sessfile::classify(&p.to_string_lossy()),
+            crate::sessfile::PathKind::Local(_)
+        ) && !crate::sessfile::remote_drive(&p);
+        let plain = !p
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("ndenc"));
+        Ok((local && plain).then_some(p))
+    }
+
+    /// Keep tab `id`'s undo history (with the page's part). `Ok(false)`:
+    /// there was nothing to keep or it may not be kept; a stale journal of
+    /// the file is then removed, so an older history never comes back.
+    pub fn keep_history(&self, id: u32, page: &serde_json::Value) -> CmdResult<bool> {
+        let Some(path) = self.journal_path(id)? else {
+            return Ok(false);
+        };
+        // Never more than a quarter of the free memory for the image.
+        let free = natendo_engine::sysmem::available_bytes().unwrap_or(u64::MAX);
+        let cap = journal::MAX_JOURNAL.min(free / 4) as usize;
+        let image = {
+            let entry = self.get(id)?;
+            let d = entry.read();
+            if d.is_modified() {
+                None
+            } else {
+                d.export_history(cap)
+            }
+        };
+        let Some(image) = image else {
+            journal::global().remove(&path);
+            return Ok(false);
+        };
+        journal::global().write(&path, &image, page)?;
+        Ok(true)
+    }
+
+    /// Put tab `id`'s kept undo history back, if its file still matches.
+    /// `Err` with kind "journal" says in one line why it could not.
+    pub fn restore_history(&self, id: u32) -> CmdResult<Option<Restored>> {
+        let Some(path) = self.journal_path(id)? else {
+            return Ok(None);
+        };
+        {
+            let entry = self.get(id)?;
+            let d = entry.read();
+            if d.is_modified() || d.can_undo() || d.can_redo() {
+                // Already worked on in this run: the old history no longer fits.
+                return Ok(None);
+            }
+        }
+        let Some(back) = journal::global().read(&path)? else {
+            return Ok(None);
+        };
+        let mut got = None;
+        let info = self.edit_as(id, false, |d| {
+            got = Some(d.import_history(&back.engine)?);
+            Ok(())
+        });
+        // Used once: a later start does not apply it again on top.
+        journal::global().remove(&path);
+        let info = info.map_err(|_| {
+            CmdError::new(
+                "journal",
+                "its undo history could not be put back, so it was deleted",
+            )
+        })?;
+        let h = got.ok_or_else(|| CmdError::new("error", "no history"))?;
+        Ok(Some(Restored {
+            steps: h.steps,
+            undo_steps: h.undo_steps,
+            redo_steps: h.redo_steps,
+            page: back.page,
+            info,
+        }))
+    }
+
+    /// Clear undo history: drop tab `id`'s undo and redo steps (a saved tab
+    /// stays saved) and delete what was kept of them after closing.
+    pub fn clear_history(&self, id: u32) -> CmdResult<DocInfo> {
+        if let Some(p) = self.get(id)?.current_path() {
+            journal::global().remove(&p);
+        }
+        self.edit_as(id, false, |d| {
+            d.clear_history();
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "docs_journal_tests.rs"]
+mod tests;

@@ -109,6 +109,9 @@ impl Docs {
                 e.encrypted_copy.store(true, Ordering::SeqCst);
             }
             crate::recovery::forget(dst);
+            if let Some(p) = e.current_path() {
+                crate::journal::purge_soon(p);
+            }
         }
     }
 

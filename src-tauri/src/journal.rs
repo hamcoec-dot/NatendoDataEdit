@@ -43,6 +43,7 @@ pub const MAX_AGE_MS: u64 = 30 * 86_400_000;
 pub const MAX_PAGE_BYTES: usize = 8 << 20;
 const MAX_HEADER: u32 = 64 << 10;
 const KEY_FILE: &str = "key.bin";
+const NOTES_FILE: &str = "notes.json";
 /// Mixed into DPAPI so another program's DPAPI blob is not ours.
 const ENTROPY: &[u8] = b"Natendo Data Edit undo journal key v1";
 
@@ -74,6 +75,27 @@ pub struct Kept {
 pub struct Back {
     pub engine: Vec<u8>,
     pub page: serde_json::Value,
+}
+
+/// The app's one store (set up by [`init`]; purges reach it from anywhere).
+static STORE: std::sync::LazyLock<Journals> = std::sync::LazyLock::new(Journals::default);
+
+/// The app's store.
+pub fn global() -> &'static Journals {
+    &STORE
+}
+
+/// Where the app keeps its journals (`%LOCALAPPDATA%\...\journal`).
+pub fn init(app_local: PathBuf) {
+    STORE.init(app_local);
+}
+
+/// Delete the journals of a file or of everything under a folder, on a
+/// background thread (it unwraps the key and reads headers).
+pub fn purge_soon(path: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("journal-purge".into())
+        .spawn(move || global().purge_under(&path));
 }
 
 #[derive(Default)]
@@ -199,8 +221,35 @@ impl Journals {
             .ok_or_else(|| CmdError::new("error", "no journal folder"))
     }
 
+    /// Lines to say once: this run's, and those the last run left (quitting
+    /// ran out of time).
     pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut *self.notes.lock().unwrap_or_else(|p| p.into_inner()))
+        let mut out = std::mem::take(&mut *self.notes.lock().unwrap_or_else(|p| p.into_inner()));
+        if let Ok(dir) = self.dir() {
+            let file = dir.join(NOTES_FILE);
+            if let Ok(b) = crate::extras::read_capped(&file, 16 << 10, "notes") {
+                let left: Vec<String> = serde_json::from_slice(&b).unwrap_or_default();
+                for n in left.into_iter().take(8) {
+                    if !out.contains(&n) {
+                        out.push(n);
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(file);
+        }
+        out
+    }
+
+    /// Leave this run's lines for the next start (called at quit).
+    pub fn save_notes(&self) {
+        let n = self.notes.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if n.is_empty() {
+            return;
+        }
+        if let (Ok(dir), Ok(b)) = (self.dir(), serde_json::to_vec(&n)) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::extras::write_atomic(&dir.join(NOTES_FILE), &b);
+        }
     }
 
     fn note(&self, s: &str) {

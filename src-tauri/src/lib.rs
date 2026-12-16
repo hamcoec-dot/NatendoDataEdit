@@ -1788,6 +1788,11 @@ fn set_private(
                 p.clone()
             };
             recent.set_private(&target, on)?;
+            if on {
+                // Undo history kept after closing never stays for a private
+                // file or folder.
+                journal::purge_soon(target.clone());
+            }
             // Every open tab under it follows (old recovery copies and
             // earlier saves are deleted only when the user says so).
             docs.private_changed();
@@ -6519,7 +6524,16 @@ pub fn run() {
             }
             windows::watchdog(app.handle().clone());
             if let Ok(dir) = app.path().app_local_data_dir() {
+                journal::init(dir.clone());
                 recovery::init(dir);
+                // Old and over-cap undo history goes after the window shows
+                // (a plain start never waits on it).
+                let _ = std::thread::Builder::new()
+                    .name("journal-prune".into())
+                    .spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                        journal::global().prune();
+                    });
             }
             applog::info(&format!(
                 "Natendo Data Edit {} started",
@@ -6800,6 +6814,14 @@ pub fn run() {
             sesscmds::recent_session_pin,
             sesscmds::recent_session_rename,
             sesscmds::recent_session_show,
+            sesscmds::journal_keep,
+            sesscmds::journal_keep_all,
+            sesscmds::journal_restore,
+            sesscmds::journal_clear,
+            sesscmds::journal_clear_all,
+            sesscmds::journal_list,
+            sesscmds::journal_delete,
+            sesscmds::journal_notes,
             open_recent,
             first_row_cell,
             first_row_names,

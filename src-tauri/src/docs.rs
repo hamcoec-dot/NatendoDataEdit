@@ -6339,6 +6339,10 @@ impl Docs {
             }
         }
         let entry = self.get(id)?;
+        // Its data now lives encrypted: no plain undo history stays for it.
+        if let Some(p) = entry.current_path() {
+            crate::journal::purge_soon(p);
+        }
         let job = entry.start("Encrypting")?;
         let pw = natendo_engine::privacy::Secret::new(password);
         if part.is_some() {
@@ -16831,3 +16835,7 @@ mod key_binding_tests {
         docs.close(staff);
     }
 }
+
+#[path = "docs_journal.rs"]
+pub mod journal_side;
+pub use journal_side::Restored;
