@@ -90,3 +90,52 @@ fn clear_undo_history_drops_it_and_keeps_the_tab_saved() {
     let id2 = open(&later, &p);
     assert!(later.restore_history(id2).unwrap().is_none());
 }
+
+#[test]
+fn rows_and_columns_removed_by_another_program_get_no_history_back() {
+    let (docs, id, p) = edited_and_saved("outside");
+    assert!(docs.keep_history(id, &serde_json::json!({})).unwrap());
+    docs.close(id);
+    // Another program drops a column and a row.
+    std::fs::write(&p, "id\r\n1\r\n").unwrap();
+    let later = Docs::default();
+    let id2 = open(&later, &p);
+    let e = later.restore_history(id2).unwrap_err();
+    assert_eq!(e.kind, "journal");
+    // Nothing of it was applied: no undo, the file's values as they are.
+    let info = later.info(id2).unwrap();
+    assert!(!info.can_undo && !info.modified);
+    assert_eq!(
+        later.get(id2).unwrap().read().cell(1, 0).as_deref(),
+        Some("1")
+    );
+    // And it is gone, not tried again.
+    let again = Docs::default();
+    let id3 = open(&again, &p);
+    assert!(again.restore_history(id3).unwrap().is_none());
+}
+
+#[test]
+fn a_history_put_onto_a_different_file_is_refused_whole_by_the_engine_too() {
+    // The second line: even if the store's checks were passed, the engine
+    // refuses an image whose file facts (rows, columns, length) differ and
+    // changes nothing.
+    let (docs, id, _) = edited_and_saved("engine");
+    let image = docs
+        .get(id)
+        .unwrap()
+        .read()
+        .export_history(1 << 20)
+        .unwrap();
+    let other = dir("engine-other").join("w.csv");
+    std::fs::write(&other, "id\r\n1\r\n2\r\n3\r\n").unwrap();
+    let id2 = open(&docs, &other);
+    assert!(docs
+        .get(id2)
+        .unwrap()
+        .write()
+        .import_history(&image)
+        .is_err());
+    let info = docs.info(id2).unwrap();
+    assert!(!info.can_undo && !info.modified);
+}

@@ -387,6 +387,16 @@ impl RecentSessions {
                     ext: sessfile::SESSION_EXT,
                     when: Some(e.last().min(i64::MAX as u64) as i64).filter(|t| *t > 0),
                     size: None,
+                }) || names.iter().any(|n| {
+                    // Plain words also find a session by a file inside it.
+                    parsed.matches(&natendo_engine::qsearch::Row {
+                        path: n,
+                        name: n,
+                        folder: "",
+                        ext: sessfile::SESSION_EXT,
+                        when: Some(e.last().min(i64::MAX as u64) as i64).filter(|t| *t > 0),
+                        size: None,
+                    })
                 })
             };
             if ok {
