@@ -105,7 +105,7 @@ pub struct RecentList {
     pub hint: Option<String>,
 }
 
-const DAY_MS: u64 = 86_400_000;
+pub(crate) const DAY_MS: u64 = 86_400_000;
 
 pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -124,16 +124,16 @@ pub(crate) fn shown_path(p: &Path) -> String {
 }
 
 /// The same file, however its letters are cased. Reads no files.
-fn same_key(p: &Path) -> String {
+pub(crate) fn same_key(p: &Path) -> String {
     shown_path(p).to_lowercase()
 }
 
 /// Lower case without accents, for searching.
-fn searchable(s: &str) -> String {
+pub(crate) fn searchable(s: &str) -> String {
     natendo_engine::clean::fold_accents(&s.to_lowercase()).into_owned()
 }
 
-fn extension_of(p: &Path) -> String {
+pub(crate) fn extension_of(p: &Path) -> String {
     p.extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default()
@@ -141,7 +141,7 @@ fn extension_of(p: &Path) -> String {
 
 /// Whether a listed file must not be shown: private (itself or a folder
 /// above it) or encrypted. `private` holds [`same_key`]s. Reads no files.
-fn hidden(p: &Path, private: &[String]) -> bool {
+pub(crate) fn hidden(p: &Path, private: &[String]) -> bool {
     let key = same_key(p);
     extension_of(p) == "ndenc"
         || private.iter().any(|d| {
@@ -155,7 +155,7 @@ fn hidden(p: &Path, private: &[String]) -> bool {
 
 /// Move a damaged list to `recent.json.bad-<unix seconds>`; the three newest
 /// of these are kept.
-fn set_aside(file: &Path) {
+pub(crate) fn set_aside(file: &Path) {
     let secs = now_ms() / 1000;
     let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
         return;
@@ -311,7 +311,7 @@ pub struct RecentItem {
     pub opened: Option<u64>,
 }
 
-fn name_of(p: &Path) -> String {
+pub(crate) fn name_of(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -485,7 +485,7 @@ impl Recent {
         }
     }
 
-    fn private_keys(&self) -> Vec<String> {
+    pub(crate) fn private_keys(&self) -> Vec<String> {
         let list = self.private.lock().unwrap_or_else(|p| p.into_inner());
         list.iter().map(|p| same_key(&local_share(p))).collect()
     }

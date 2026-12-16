@@ -18,6 +18,9 @@ mod links;
 #[cfg(test)]
 mod lockaudit;
 mod recovery;
+mod sesscmds;
+mod sessfile;
+mod sessrecent;
 mod session;
 #[cfg(test)]
 mod testdir;
@@ -258,6 +261,23 @@ pub(crate) fn open_paths(app: &tauri::AppHandle, paths: Vec<PathBuf>, focus: boo
         let imports = app.state::<Arc<Imports>>().inner().clone();
         let recent = app.state::<Arc<Recent>>().inner().clone();
         let mut results = Vec::new();
+        // A session file only ever shows the load preview (the page asks
+        // first, then reads it): nothing in it opens on its own.
+        let (given, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .into_iter()
+            .partition(|p| extras::extension_of(p) == sessfile::SESSION_EXT);
+        if let Some(last) = given.into_iter().last() {
+            app.state::<Arc<sessfile::Sessions>>().offer(last);
+            if let Some(label) = windows::event_target(&windows::open_labels(&app)) {
+                if focus {
+                    if let Some(w) = app.get_webview_window(&label) {
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                }
+                let _ = app.emit_to(label, "session-offered", ());
+            }
+        }
         for path in paths.into_iter().take(MAX_OS_OPENS) {
             let name = path
                 .file_name()
@@ -6489,6 +6509,8 @@ pub fn run() {
         .manage(Arc::new(Imports::default()))
         .manage(Arc::new(Recent::default()))
         .manage(Arc::new(session::Session::default()))
+        .manage(Arc::new(sessfile::Sessions::default()))
+        .manage(Arc::new(sessrecent::RecentSessions::default()))
         .manage(Arc::new(Folders::default()))
         .setup(|app| {
             if let Ok(dir) = app.path().app_log_dir() {
@@ -6505,6 +6527,7 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<Arc<Recent>>().load(&dir);
                 app.state::<Arc<session::Session>>().load(&dir);
+                app.state::<Arc<sessrecent::RecentSessions>>().load(&dir);
             }
             {
                 let recent = app.state::<Arc<Recent>>().inner().clone();
@@ -6755,6 +6778,27 @@ pub fn run() {
             session_keep_last,
             session_open,
             session_clear,
+            sesscmds::named_session_save,
+            sesscmds::named_session_quit,
+            sesscmds::named_session_pick,
+            sesscmds::named_session_offered,
+            sesscmds::named_session_read_offered,
+            sesscmds::named_session_find,
+            sesscmds::named_session_open_tab,
+            sesscmds::named_session_finish,
+            sesscmds::named_session_cancel,
+            sesscmds::named_session_current,
+            sesscmds::named_session_close,
+            sesscmds::named_session_update_on_quit,
+            sesscmds::hide_runs,
+            sesscmds::recent_sessions,
+            sesscmds::recent_session_files,
+            sesscmds::recent_session_load,
+            sesscmds::recent_session_remove,
+            sesscmds::recent_session_clear,
+            sesscmds::recent_session_pin,
+            sesscmds::recent_session_rename,
+            sesscmds::recent_session_show,
             open_recent,
             first_row_cell,
             first_row_names,

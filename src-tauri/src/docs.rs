@@ -363,6 +363,19 @@ pub struct ModifiedDoc {
 /// What stands between the app and a quit: unsaved documents (any window),
 /// documents something holds right now (a save, a long change) and the long
 /// jobs running.
+/// What a saved session may keep of one tab ([`Docs::session_facts`]).
+#[derive(Debug, Clone, Default)]
+pub struct SessionFacts {
+    pub path: Option<PathBuf>,
+    /// Private file mode, or data brought in from a private source.
+    pub private: bool,
+    /// An encrypted file, or data brought in from one.
+    pub encrypted: bool,
+    pub modified: bool,
+    /// Rows hidden by hand (`None`: unsaved changes, or too many runs).
+    pub hidden: Option<Vec<(u64, u64)>>,
+}
+
 #[derive(Debug, Serialize, Clone, PartialEq, Eq, Default)]
 pub struct ModifiedReport {
     pub docs: Vec<ModifiedDoc>,
@@ -4124,6 +4137,35 @@ impl Docs {
     /// Hide shown rows (one undo step; hidden rows are still saved).
     pub fn hide_rows(&self, id: u32, at: u64, count: u64) -> CmdResult<DocInfo> {
         self.edit(id, |d| d.hide_rows(at, count).map(drop))
+    }
+
+    /// What a saved session may keep of tab `id` (see sessfile.rs): its file,
+    /// whether it is private or holds encrypted data, whether it has unsaved
+    /// changes, and its rows hidden by hand as runs of row numbers (only for
+    /// an unchanged tab: the numbers name rows of the file on disk; `None`
+    /// past `max_runs` runs).
+    pub fn session_facts(&self, id: u32, max_runs: usize) -> CmdResult<SessionFacts> {
+        let entry = self.get(id)?;
+        let (private, encrypted) = self.secret_of(&[id]);
+        let d = entry.read();
+        let modified = d.is_modified();
+        let hidden = if modified {
+            None
+        } else {
+            d.hidden_runs(max_runs)
+        };
+        Ok(SessionFacts {
+            path: entry.current_path(),
+            private,
+            encrypted,
+            modified,
+            hidden,
+        })
+    }
+
+    /// Hide rows by row number, as a saved session had them (one undo step).
+    pub fn hide_runs(&self, id: u32, runs: &[(u64, u64)]) -> CmdResult<DocInfo> {
+        self.edit(id, |d| d.hide_runs(runs).map(drop))
     }
 
     /// Rows hidden by hand in the gap just above shown row `row`.

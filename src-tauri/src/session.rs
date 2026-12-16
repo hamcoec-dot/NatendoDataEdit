@@ -279,7 +279,7 @@ impl Session {
 /// nothing from the cells is ever written here; sorting is not replayed.
 /// A tab's look as it is kept: whole if it fits, otherwise without its row
 /// heights (the widths, freeze and the rest still come back), otherwise nothing.
-fn fit_view(mut v: serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn fit_view(mut v: serde_json::Value) -> Option<serde_json::Value> {
     let size = |v: &serde_json::Value| serde_json::to_vec(v).map(|b| b.len()).unwrap_or(usize::MAX);
     if size(&v) <= MAX_VIEW_BYTES {
         return Some(v);
@@ -290,7 +290,7 @@ fn fit_view(mut v: serde_json::Value) -> Option<serde_json::Value> {
     (size(&v) <= MAX_VIEW_BYTES_NO_HEIGHTS).then_some(v)
 }
 
-fn layout_only(mut v: serde_json::Value) -> serde_json::Value {
+pub(crate) fn layout_only(mut v: serde_json::Value) -> serde_json::Value {
     if let Some(o) = v.as_object_mut() {
         o.insert("filter".into(), serde_json::Value::Null);
         o.insert("sort".into(), serde_json::Value::Null);

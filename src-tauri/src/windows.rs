@@ -50,6 +50,10 @@ pub struct HandOver {
     /// Why the tab came back on its own (shown to the person), if it did.
     #[serde(default)]
     pub note: Option<String>,
+    /// The tab as a saved session keeps it (view with its filter, read
+    /// settings, place), built by the window's page.
+    #[serde(default)]
+    pub saved: Option<serde_json::Value>,
 }
 
 impl fmt::Debug for HandOver {
