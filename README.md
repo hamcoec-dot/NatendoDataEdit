@@ -45,7 +45,7 @@ touch.
 
 ## Install
 
-1. Download `Natendo.Data.Edit_0.8.11_x64-setup.exe` from the
+1. Download `Natendo.Data.Edit_0.9.0_x64-setup.exe` from the
    [Releases page](https://github.com/hamcoec-dot/NatendoDataEdit/releases).
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
@@ -758,8 +758,10 @@ everything is also in command search.
   history kept after closing below.
 - **Undo history kept after closing**: when you close a saved file (or quit),
   its undo history is kept, encrypted, for up to 30 days, and comes back when
-  the file is opened again (also from a session or at start-up), so Ctrl+Z
-  still works. It holds earlier values of cells you changed or deleted. Files
+  the file opens again from a saved session or when the app reopens last
+  time's files, so Ctrl+Z still works. It comes back only if the file is
+  exactly as the app left it; if another program changed it, the history is
+  not used and you are told. It holds earlier values of cells you changed or deleted. Files
   in private file mode and encrypted files keep none. Options > Private data
   turns it off (which deletes what was kept) and has Delete all undo history;
   File > Recovery files lists what is kept, with Delete for each; Clear undo

@@ -1,4 +1,1 @@
 ## Not yet released
-
-- **Saved sessions.** File > Save session (Ctrl+Alt+Shift+S), Save session as…, Open session… (Ctrl+Alt+O), Recent sessions… and Close session keep the open tabs, with each tab's view, layout choices, selection and scroll place, in a small `.ndsession` file. Opening one always shows its list first; nothing opens until you press Open. Recent sessions has the same power search as Open recent, plus `has:` and `tabs:`. Paths and settings only, never cell data; layout-only saves for sharing; private tabs left out.
-- **Undo history kept after closing.** Closing a saved file (or quitting) keeps its undo history, encrypted, for up to 30 days, and gives it back when the file is opened again, also from a saved session. Options > Private data turns it off and deletes it; File > Recovery files lists it; Clear undo history clears one tab.
