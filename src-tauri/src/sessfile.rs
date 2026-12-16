@@ -169,7 +169,7 @@ pub enum PathKind {
 }
 
 /// Names Windows keeps for devices (`CON`, `COM1.txt`, ...).
-fn reserved(part: &str) -> bool {
+pub(crate) fn reserved(part: &str) -> bool {
     let stem = part
         .split('.')
         .next()
@@ -191,6 +191,16 @@ fn reserved(part: &str) -> bool {
 pub fn classify(text: &str) -> PathKind {
     if text.is_empty() || text.chars().count() > MAX_PATH_CHARS || text.contains('\0') {
         return PathKind::Refused("not a file path");
+    }
+    // Off Windows (tests only: the app ships for Windows) a full path is
+    // `/...`, with no shares or devices to judge.
+    #[cfg(not(windows))]
+    if text.starts_with('/') {
+        return if text.split('/').any(|seg| seg == "." || seg == "..") {
+            PathKind::Refused("not a plain path")
+        } else {
+            PathKind::Local(PathBuf::from(text))
+        };
     }
     let unified = text.replace('/', "\\");
     // Network: \\server\share\... and \\?\UNC\server\share\...

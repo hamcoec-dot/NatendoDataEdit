@@ -78,6 +78,8 @@ fn never_open(_: &Path) -> bool {
     false
 }
 
+// Windows path text (drives, shares).
+#[cfg(windows)]
 #[test]
 fn paths_are_judged_from_their_text() {
     assert!(matches!(classify(r"C:\Data\a.csv"), PathKind::Local(_)));
@@ -125,6 +127,8 @@ fn paths_are_judged_from_their_text() {
     assert!(matches!(classify(r"C:\Data\COM10.csv"), PathKind::Local(_)));
 }
 
+// Windows path text (drives, shares).
+#[cfg(windows)]
 #[test]
 fn relative_paths_stay_on_their_drive() {
     let dir = Path::new(r"C:\Work\Sessions");
@@ -157,6 +161,8 @@ fn relative_paths_stay_on_their_drive() {
 /// A hostile session must not make Windows contact a server: network paths
 /// (and a rel path beside a session on the network) are not looked at
 /// until the user ticks them and presses Open.
+// Windows path text (drives, shares).
+#[cfg(windows)]
 #[test]
 fn network_paths_are_not_touched_before_open() {
     let mut a = tab(r"\\evil\share\a.csv");
@@ -224,6 +230,8 @@ fn device_paths_are_refused_and_never_open() {
     assert!(s.take_tab(1, &stub).is_err());
 }
 
+// Windows path text (drives, shares).
+#[cfg(windows)]
 #[test]
 fn private_files_are_left_out_and_never_named() {
     let stub = Stub {
@@ -246,6 +254,32 @@ fn private_files_are_left_out_and_never_named() {
     assert!(s.take_tab(0, &stub).is_err());
 }
 
+/// [`private_files_are_left_out_and_never_named`] with paths of any system.
+#[cfg(not(windows))]
+#[test]
+fn private_files_are_left_out_and_never_named_anywhere() {
+    let stub = Stub {
+        files: [("/secret/a.csv".to_string(), (10, 100))].into(),
+        private: vec!["/secret".into()],
+        ..Default::default()
+    };
+    let s = Sessions::default();
+    let p = s
+        .read_bytes(
+            Path::new("/s.ndsession"),
+            &file(vec![tab("/secret/a.csv")]),
+            &stub,
+            &never_open,
+        )
+        .unwrap();
+    assert_eq!(p.rows[0].status, "private");
+    assert!(!p.rows[0].name.contains("a.csv"));
+    assert!(p.rows[0].folder.is_empty());
+    assert!(s.take_tab(0, &stub).is_err());
+}
+
+// Windows path text (drives, shares).
+#[cfg(windows)]
 #[test]
 fn moved_files_are_found_beside_the_session_and_count_as_changed_on_another_drive() {
     let mut a = tab(r"D:\Old\a.csv");

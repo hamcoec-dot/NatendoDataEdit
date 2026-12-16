@@ -139,3 +139,39 @@ fn a_history_put_onto_a_different_file_is_refused_whole_by_the_engine_too() {
     let info = docs.info(id2).unwrap();
     assert!(!info.can_undo && !info.modified);
 }
+
+#[test]
+fn a_file_changed_by_another_program_while_open_keeps_no_history() {
+    let (docs, id, p) = edited_and_saved("open-change");
+    assert!(docs.keep_history(id, &serde_json::json!({})).unwrap());
+    // Another program rewrites the file while the tab is open and unedited.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&p, "id,city\r\n1,Ames\r\n2,Bly\r\n3,Cove\r\n").unwrap();
+    assert!(!docs.keep_history(id, &serde_json::json!({})).unwrap());
+    // The older journal went too, so nothing comes back for the new bytes.
+    docs.close(id);
+    let later = Docs::default();
+    let id2 = open(&later, &p);
+    assert!(later.restore_history(id2).unwrap().is_none());
+}
+
+#[test]
+fn a_late_write_after_the_file_was_saved_again_is_dropped() {
+    let (docs, id, p) = edited_and_saved("late");
+    // What closing takes under the lock...
+    let (path, image, seen) = docs.history_image(id).unwrap().unwrap();
+    docs.close(id);
+    // ...then, before the write lands, the file is reopened, edited and saved.
+    let other = Docs::default();
+    let id2 = open(&other, &p);
+    other.set_cells(id2, vec![(2, 1, "Cove".into())]).unwrap();
+    other.save(id2, None, false, false, None).unwrap();
+    other.close(id2);
+    let e = journal::global()
+        .write_seen(&path, &seen, &image, &serde_json::json!({}))
+        .unwrap_err();
+    assert_eq!(e.kind, "journal");
+    let later = Docs::default();
+    let id3 = open(&later, &p);
+    assert!(later.restore_history(id3).unwrap().is_none());
+}

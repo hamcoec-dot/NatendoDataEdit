@@ -191,10 +191,7 @@ pub fn clean_name(new: &str) -> CmdResult<String> {
     } else {
         format!("{n}.{}", sessfile::SESSION_EXT)
     };
-    if matches!(
-        sessfile::classify(&format!(r"C:\x\{with}")),
-        sessfile::PathKind::Refused(_)
-    ) {
+    if sessfile::reserved(&with) {
         return bad("That name is kept by Windows for a device.");
     }
     Ok(with)

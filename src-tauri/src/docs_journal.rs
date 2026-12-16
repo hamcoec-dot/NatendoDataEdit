@@ -45,36 +45,42 @@ impl Docs {
     /// history image is made here, under the tab's read lock (about 30 ms
     /// for a step over 1M rows).
     pub fn keep_history_soon(&self, id: u32, page: serde_json::Value) -> CmdResult<bool> {
-        let Some((path, image)) = self.history_image(id)? else {
+        let Some((path, image, seen)) = self.history_image(id)? else {
             return Ok(false);
         };
         let _ = std::thread::Builder::new()
             .name("journal-write".into())
             .spawn(move || {
-                let _ = journal::global().write(&path, &image, &page);
+                let _ = journal::global().write_seen(&path, &seen, &image, &page);
             });
         Ok(true)
     }
 
     /// The file and history image tab `id` may keep; with none, any older
     /// journal of the file is removed.
-    fn history_image(&self, id: u32) -> CmdResult<Option<(PathBuf, Vec<u8>)>> {
+    fn history_image(&self, id: u32) -> CmdResult<Option<(PathBuf, Vec<u8>, journal::Seen)>> {
         let Some(path) = self.journal_path(id)? else {
             return Ok(None);
         };
         let free = natendo_engine::sysmem::available_bytes().unwrap_or(u64::MAX);
         let cap = journal::MAX_JOURNAL.min(free / 4) as usize;
+        // The image, the stamp and the fingerprint are all taken under the
+        // same read lock, and only for a tab whose file is as it was read:
+        // a file changed by another program keeps no history.
         let image = {
             let entry = self.get(id)?;
             let d = entry.read();
-            if d.is_modified() {
+            if d.is_modified() || d.changed_on_disk() {
                 None
             } else {
-                d.export_history(cap)
+                match (d.export_history(cap), journal::Seen::now(&path)) {
+                    (Some(i), Ok(seen)) => Some((i, seen)),
+                    _ => None,
+                }
             }
         };
         match image {
-            Some(i) => Ok(Some((path, i))),
+            Some((i, seen)) => Ok(Some((path, i, seen))),
             None => {
                 journal::global().remove(&path);
                 Ok(None)
@@ -83,10 +89,10 @@ impl Docs {
     }
 
     pub fn keep_history(&self, id: u32, page: &serde_json::Value) -> CmdResult<bool> {
-        let Some((path, image)) = self.history_image(id)? else {
+        let Some((path, image, seen)) = self.history_image(id)? else {
             return Ok(false);
         };
-        journal::global().write(&path, &image, page)?;
+        journal::global().write_seen(&path, &seen, &image, page)?;
         Ok(true)
     }
 

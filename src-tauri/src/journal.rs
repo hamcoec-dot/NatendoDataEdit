@@ -70,6 +70,24 @@ pub struct Kept {
     pub saved: u64,
 }
 
+/// A file as seen when its history image was made: (size, time) and the
+/// sampled fingerprint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seen {
+    pub stamp: (u64, u64),
+    pub print: String,
+}
+
+impl Seen {
+    pub fn now(path: &Path) -> CmdResult<Seen> {
+        let stamp = crate::sessfile::stamp_of(path)
+            .ok_or_else(|| CmdError::new("invalid", "that file is not there"))?;
+        let print =
+            fingerprint(path).map_err(|_| CmdError::new("error", "could not read the file"))?;
+        Ok(Seen { stamp, print })
+    }
+}
+
 /// What came back for a file.
 #[derive(Debug)]
 pub struct Back {
@@ -197,9 +215,16 @@ fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 fn dpapi(_data: &[u8], _protect: bool) -> Option<Vec<u8>> {
     None
+}
+
+/// Tests off Windows: no DPAPI, so the key is kept as it is (the sealing,
+/// checks, caps and purges are still tested everywhere).
+#[cfg(all(not(windows), test))]
+fn dpapi(data: &[u8], _protect: bool) -> Option<Vec<u8>> {
+    Some(data.to_vec())
 }
 
 /// Write `bytes` to `path` through a temporary file that is synced first,
@@ -342,18 +367,34 @@ impl Journals {
     }
 
     /// Keep `engine` (the engine's history image) and `page` (the page's
-    /// part) for the file at `path`, which has no unsaved changes.
+    /// part) for the file at `path` as it is now (tests; the app goes
+    /// through [`Journals::write_seen`]).
+    #[cfg(test)]
     pub fn write(&self, path: &Path, engine: &[u8], page: &serde_json::Value) -> CmdResult<()> {
+        let seen = Seen::now(path)?;
+        self.write_seen(path, &seen, engine, page)
+    }
+
+    /// [`Journals::write`] for the file as it was `seen` when the history
+    /// image was made (under the tab's lock). Sealed only if the file still
+    /// has that size and time just before the write lands: a file changed
+    /// meanwhile (by another program, or saved again from a new tab) never
+    /// gets an older history under its new stamp.
+    pub fn write_seen(
+        &self,
+        path: &Path,
+        seen: &Seen,
+        engine: &[u8],
+        page: &serde_json::Value,
+    ) -> CmdResult<()> {
         let page_bytes =
             serde_json::to_vec(page).map_err(|e| CmdError::new("error", e.to_string()))?;
         if page_bytes.len() > MAX_PAGE_BYTES {
             return Err(CmdError::new("too_large", "too much to keep"));
         }
         let key = self.key()?;
-        let (size, modified) = crate::sessfile::stamp_of(path)
-            .ok_or_else(|| CmdError::new("invalid", "that file is not there"))?;
-        let print =
-            fingerprint(path).map_err(|_| CmdError::new("error", "could not read the file"))?;
+        let (size, modified) = seen.stamp;
+        let print = seen.print.clone();
         let header = Header {
             v: 1,
             path: path.to_string_lossy().into_owned(),
@@ -413,6 +454,12 @@ impl Journals {
         out.extend(pn);
         out.extend(&pct);
         let dir = self.dir()?;
+        if Seen::now(path).ok().as_ref() != Some(seen) {
+            return Err(CmdError::new(
+                "journal",
+                "the file changed while its undo history was kept",
+            ));
+        }
         write_synced(&dir.join(self.name_for(&key, path)), &out)?;
         self.trim(&dir);
         Ok(())
