@@ -21,8 +21,8 @@ mod lockaudit;
 mod recovery;
 mod sesscmds;
 mod sessfile;
-mod sessrecent;
 mod session;
+mod sessrecent;
 #[cfg(test)]
 mod testdir;
 mod watch;

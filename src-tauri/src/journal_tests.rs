@@ -29,7 +29,8 @@ fn journals(j: &Journals) -> usize {
 fn history_comes_back_for_the_same_file_only() {
     let (j, dir) = setup("back");
     let a = data(&dir, "a.csv", "x,y\n1,2\n");
-    j.write(&a, b"engine bytes", &json!({"steps": ["Sort"]})).unwrap();
+    j.write(&a, b"engine bytes", &json!({"steps": ["Sort"]}))
+        .unwrap();
     let back = j.read(&a).unwrap().unwrap();
     assert_eq!(back.engine, b"engine bytes");
     assert_eq!(back.page, json!({"steps": ["Sort"]}));
@@ -141,7 +142,10 @@ fn a_half_written_or_damaged_journal_is_deleted_not_used() {
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(names.iter().all(|n| n.ends_with(".ndj") || n == KEY_FILE), "{names:?}");
+    assert!(
+        names.iter().all(|n| n.ends_with(".ndj") || n == KEY_FILE),
+        "{names:?}"
+    );
 }
 
 #[test]

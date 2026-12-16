@@ -269,7 +269,8 @@ impl Journals {
             return Ok(k);
         }
         let dir = self.dir()?;
-        std::fs::create_dir_all(&dir).map_err(|_| CmdError::new("error", "could not make the journal folder"))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|_| CmdError::new("error", "could not make the journal folder"))?;
         let file = dir.join(KEY_FILE);
         for _ in 0..3 {
             if let Ok(blob) = crate::extras::read_capped(&file, 4096, "the key") {
@@ -291,8 +292,11 @@ impl Journals {
             // Created once: never over a key another start wrote meanwhile.
             let tmp = dir.join(format!("key.{}.tmp", std::process::id()));
             {
-                let mut f = std::fs::File::create(&tmp).map_err(|_| CmdError::new("error", "could not write the key"))?;
-                f.write_all(&blob).and_then(|_| f.sync_all()).map_err(|_| CmdError::new("error", "could not write the key"))?;
+                let mut f = std::fs::File::create(&tmp)
+                    .map_err(|_| CmdError::new("error", "could not write the key"))?;
+                f.write_all(&blob)
+                    .and_then(|_| f.sync_all())
+                    .map_err(|_| CmdError::new("error", "could not write the key"))?;
             }
             let made = std::fs::hard_link(&tmp, &file).is_ok();
             let _ = std::fs::remove_file(&tmp);
@@ -302,7 +306,10 @@ impl Journals {
             }
             // Someone else made it first: read theirs.
         }
-        Err(CmdError::new("error", "could not set up the undo history key"))
+        Err(CmdError::new(
+            "error",
+            "could not set up the undo history key",
+        ))
     }
 
     fn name_for(&self, key: &[u8; 32], path: &Path) -> String {
@@ -311,7 +318,12 @@ impl Journals {
         h.update(b"name");
         h.update(crate::extras::same_key(path).as_bytes());
         let d = h.finalize();
-        d[..16].iter().map(|b| format!("{b:02x}")).collect::<String>() + "." + EXT
+        d[..16]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+            + "."
+            + EXT
     }
 
     fn cipher(key: &[u8; 32]) -> ChaCha20Poly1305 {
@@ -320,7 +332,9 @@ impl Journals {
 
     fn payload_aad(h: &Header) -> Vec<u8> {
         let mut a = b"NDJ1 history".to_vec();
-        a.extend(Sha256::digest(crate::extras::same_key(Path::new(&h.path)).as_bytes()));
+        a.extend(Sha256::digest(
+            crate::extras::same_key(Path::new(&h.path)).as_bytes(),
+        ));
         a.extend(h.size.to_le_bytes());
         a.extend(h.modified.to_le_bytes());
         a.extend(h.print.as_bytes());
@@ -330,14 +344,16 @@ impl Journals {
     /// Keep `engine` (the engine's history image) and `page` (the page's
     /// part) for the file at `path`, which has no unsaved changes.
     pub fn write(&self, path: &Path, engine: &[u8], page: &serde_json::Value) -> CmdResult<()> {
-        let page_bytes = serde_json::to_vec(page).map_err(|e| CmdError::new("error", e.to_string()))?;
+        let page_bytes =
+            serde_json::to_vec(page).map_err(|e| CmdError::new("error", e.to_string()))?;
         if page_bytes.len() > MAX_PAGE_BYTES {
             return Err(CmdError::new("too_large", "too much to keep"));
         }
         let key = self.key()?;
         let (size, modified) = crate::sessfile::stamp_of(path)
             .ok_or_else(|| CmdError::new("invalid", "that file is not there"))?;
-        let print = fingerprint(path).map_err(|_| CmdError::new("error", "could not read the file"))?;
+        let print =
+            fingerprint(path).map_err(|_| CmdError::new("error", "could not read the file"))?;
         let header = Header {
             v: 1,
             path: path.to_string_lossy().into_owned(),
@@ -352,23 +368,42 @@ impl Journals {
         plain.extend(engine);
         plain.extend(&page_bytes);
         let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
-        z.write_all(&plain).map_err(|_| CmdError::new("error", "could not pack the history"))?;
+        z.write_all(&plain)
+            .map_err(|_| CmdError::new("error", "could not pack the history"))?;
         drop(plain);
-        let packed = z.finish().map_err(|_| CmdError::new("error", "could not pack the history"))?;
+        let packed = z
+            .finish()
+            .map_err(|_| CmdError::new("error", "could not pack the history"))?;
         let c = Self::cipher(&key);
         let hn: [u8; 12] = random()?;
         let pn: [u8; 12] = random()?;
-        let hbytes = serde_json::to_vec(&header).map_err(|e| CmdError::new("error", e.to_string()))?;
+        let hbytes =
+            serde_json::to_vec(&header).map_err(|e| CmdError::new("error", e.to_string()))?;
         let hct = c
-            .encrypt(Nonce::from_slice(&hn), Payload { msg: &hbytes, aad: b"NDJ1 header" })
+            .encrypt(
+                Nonce::from_slice(&hn),
+                Payload {
+                    msg: &hbytes,
+                    aad: b"NDJ1 header",
+                },
+            )
             .map_err(|_| CmdError::new("error", "could not seal"))?;
         let aad = Self::payload_aad(&header);
         let pct = c
-            .encrypt(Nonce::from_slice(&pn), Payload { msg: &packed, aad: &aad })
+            .encrypt(
+                Nonce::from_slice(&pn),
+                Payload {
+                    msg: &packed,
+                    aad: &aad,
+                },
+            )
             .map_err(|_| CmdError::new("error", "could not seal"))?;
         let total = 4 + 4 + 12 + hct.len() + 12 + pct.len();
         if total as u64 > MAX_JOURNAL {
-            return Err(CmdError::new("too_large", "the undo history is too large to keep"));
+            return Err(CmdError::new(
+                "too_large",
+                "the undo history is too large to keep",
+            ));
         }
         let mut out = Vec::with_capacity(total);
         out.extend(MAGIC);
@@ -397,7 +432,13 @@ impl Journals {
         let mut buf = vec![0u8; 12 + n as usize];
         f.read_exact(&mut buf).ok()?;
         let plain = c
-            .decrypt(Nonce::from_slice(&buf[..12]), Payload { msg: &buf[12..], aad: b"NDJ1 header" })
+            .decrypt(
+                Nonce::from_slice(&buf[..12]),
+                Payload {
+                    msg: &buf[12..],
+                    aad: b"NDJ1 header",
+                },
+            )
             .ok()?;
         let h: Header = serde_json::from_slice(&plain).ok()?;
         (h.v == 1).then_some((h, 8 + 12 + n as u64))
@@ -442,7 +483,10 @@ impl Journals {
         }
         let Ok(packed) = c.decrypt(
             Nonce::from_slice(&rest[..12]),
-            Payload { msg: &rest[12..], aad: &Self::payload_aad(&h) },
+            Payload {
+                msg: &rest[12..],
+                aad: &Self::payload_aad(&h),
+            },
         ) else {
             return gone("its undo history could not be read, so it was deleted");
         };
@@ -492,7 +536,8 @@ impl Journals {
                     p,
                     h,
                     m.as_ref().map_or(0, |m| m.len()),
-                    m.and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH),
+                    m.and_then(|m| m.modified().ok())
+                        .unwrap_or(std::time::UNIX_EPOCH),
                 )
             })
             .collect()
@@ -506,8 +551,10 @@ impl Journals {
             let hit = h.is_none_or(|h| {
                 let k = crate::extras::same_key(Path::new(&h.path));
                 k == key
-                    || k.strip_prefix(key.as_str())
-                        .is_some_and(|r| r.starts_with(std::path::is_separator) || key.ends_with(std::path::is_separator))
+                    || k.strip_prefix(key.as_str()).is_some_and(|r| {
+                        r.starts_with(std::path::is_separator)
+                            || key.ends_with(std::path::is_separator)
+                    })
             });
             if hit {
                 let _ = std::fs::remove_file(p);
@@ -558,7 +605,7 @@ impl Journals {
                 ))
             })
             .collect();
-        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.sort_by_key(|k| std::cmp::Reverse(k.0));
         out.into_iter().map(|(_, k)| k).collect()
     }
 
@@ -605,7 +652,9 @@ impl Journals {
     /// Say at the next start that quitting ran out of time for some.
     pub fn note_skipped(&self, n: usize) {
         if n > 0 {
-            self.note("Some undo history was not kept when the app last closed (it took too long).");
+            self.note(
+                "Some undo history was not kept when the app last closed (it took too long).",
+            );
         }
     }
 }

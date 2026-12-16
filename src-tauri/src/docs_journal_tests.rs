@@ -37,14 +37,19 @@ fn edited_and_saved(name: &str) -> (Docs, u32, PathBuf) {
 #[test]
 fn undo_survives_closing_and_coming_back() {
     let (docs, id, p) = edited_and_saved("back");
-    assert!(docs.keep_history(id, &serde_json::json!({"checkpoints": []})).unwrap());
+    assert!(docs
+        .keep_history(id, &serde_json::json!({"checkpoints": []}))
+        .unwrap());
     docs.close(id);
     let later = Docs::default();
     let id2 = open(&later, &p);
     let r = later.restore_history(id2).unwrap().expect("history back");
     assert_eq!(r.undo_steps, 1);
     later.undo(id2).unwrap();
-    assert_eq!(later.get(id2).unwrap().read().cell(1, 1).as_deref(), Some("Ames"));
+    assert_eq!(
+        later.get(id2).unwrap().read().cell(1, 1).as_deref(),
+        Some("Ames")
+    );
     // Used once.
     let again = Docs::default();
     let id3 = open(&again, &p);

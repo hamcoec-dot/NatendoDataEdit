@@ -146,8 +146,9 @@ pub async fn named_session_save(
                 let folder = dirs_documents()
                     .map(|d| d.join("Natendo Sessions"))
                     .ok_or_else(|| CmdError::new("error", "no Documents folder"))?;
-                std::fs::create_dir_all(&folder)
-                    .map_err(|_| CmdError::new("error", "could not make the Natendo Sessions folder"))?;
+                std::fs::create_dir_all(&folder).map_err(|_| {
+                    CmdError::new("error", "could not make the Natendo Sessions folder")
+                })?;
                 let f = folder.join(file_name);
                 if f.exists() && !replace.unwrap_or(false) {
                     return Err(CmdError::new(
@@ -262,7 +263,10 @@ pub async fn named_session_pick(
             .add_filter("Natendo session", &[sessfile::SESSION_EXT])
             .add_filter("All files", &["*"])
             .set_parent(&window);
-        if let Some(d) = dirs_documents().map(|d| d.join("Natendo Sessions")).filter(|d| d.is_dir()) {
+        if let Some(d) = dirs_documents()
+            .map(|d| d.join("Natendo Sessions"))
+            .filter(|d| d.is_dir())
+        {
             dlg = dlg.set_directory(d);
         }
         let Some(file) = dlg.pick_file() else {
@@ -435,7 +439,10 @@ pub fn named_session_close(sessions: SessionsState<'_>) {
 }
 
 #[tauri::command]
-pub fn named_session_update_on_quit(sessions: SessionsState<'_>, on: bool) -> sessfile::CurrentInfo {
+pub fn named_session_update_on_quit(
+    sessions: SessionsState<'_>,
+    on: bool,
+) -> sessfile::CurrentInfo {
     sessions.set_update_on_quit(on);
     sessions.current()
 }
@@ -536,7 +543,10 @@ pub async fn recent_session_show(
     blocking(move || {
         let p = rs.path(&id)?;
         if crate::sessrecent::needs_yes(&p) && !allow_network {
-            return Err(CmdError::new("network", "that session is on a network drive"));
+            return Err(CmdError::new(
+                "network",
+                "that session is on a network drive",
+            ));
         }
         crate::sessrecent::reveal(&p)
     })

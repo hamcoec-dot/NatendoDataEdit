@@ -157,7 +157,11 @@ impl Extra {
             let c = count.cmp(&n);
             c == ord || (eq && c == std::cmp::Ordering::Equal)
         });
-        tabs_ok && self.has.iter().all(|h| names.iter().any(|n| n.contains(h.as_str())))
+        tabs_ok
+            && self
+                .has
+                .iter()
+                .all(|h| names.iter().any(|n| n.contains(h.as_str())))
     }
 }
 
@@ -172,7 +176,8 @@ pub fn clean_name(new: &str) -> CmdResult<String> {
     if n.chars().count() > MAX_NAME_CHARS {
         return bad("Use 200 characters or fewer.");
     }
-    if n.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) || n.chars().any(char::is_control) {
+    if n.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) || n.chars().any(char::is_control)
+    {
         return bad("A name cannot hold \\ / : * ? \" < > |.");
     }
     if n == "." || n == ".." || n.contains("..") {
@@ -186,7 +191,10 @@ pub fn clean_name(new: &str) -> CmdResult<String> {
     } else {
         format!("{n}.{}", sessfile::SESSION_EXT)
     };
-    if matches!(sessfile::classify(&format!(r"C:\x\{with}")), sessfile::PathKind::Refused(_)) {
+    if matches!(
+        sessfile::classify(&format!(r"C:\x\{with}")),
+        sessfile::PathKind::Refused(_)
+    ) {
         return bad("That name is kept by Windows for a device.");
     }
     Ok(with)
@@ -260,7 +268,10 @@ impl RecentSessions {
         let now = extras::now_ms();
         self.change(|l| {
             let key = extras::same_key(file);
-            let old = l.iter().position(|e| extras::same_key(&e.path) == key).map(|i| l.remove(i));
+            let old = l
+                .iter()
+                .position(|e| extras::same_key(&e.path) == key)
+                .map(|i| l.remove(i));
             l.insert(
                 0,
                 Entry {
@@ -284,7 +295,10 @@ impl RecentSessions {
             .collect();
         self.change(|l| {
             let key = extras::same_key(file);
-            let old = l.iter().position(|e| extras::same_key(&e.path) == key).map(|i| l.remove(i));
+            let old = l
+                .iter()
+                .position(|e| extras::same_key(&e.path) == key)
+                .map(|i| l.remove(i));
             l.insert(
                 0,
                 Entry {
@@ -352,14 +366,20 @@ impl RecentSessions {
             if !when {
                 continue;
             }
-            let names: Vec<String> = tabs.iter().map(|t| extras::searchable(&extras::name_of(t))).collect();
+            let names: Vec<String> = tabs
+                .iter()
+                .map(|t| extras::searchable(&extras::name_of(t)))
+                .collect();
             if !extra.matches(&names, tabs.len()) {
                 continue;
             }
             let ok = parsed.is_empty() || {
                 let path = extras::searchable(&extras::shown_path(&e.path));
                 let name = extras::searchable(&extras::name_of(&e.path));
-                let folder = e.path.parent().map(|d| extras::searchable(&extras::shown_path(d)));
+                let folder = e
+                    .path
+                    .parent()
+                    .map(|d| extras::searchable(&extras::shown_path(d)));
                 parsed.matches(&natendo_engine::qsearch::Row {
                     path: &path,
                     name: &name,
@@ -448,7 +468,13 @@ impl RecentSessions {
 
     pub fn pin(&self, id: &str, on: bool) -> CmdResult<()> {
         let e = self.find(id)?;
-        let pins = self.list.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|e| e.pinned).count();
+        let pins = self
+            .list
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|e| e.pinned)
+            .count();
         if on && !e.pinned && pins >= MAX_PINS {
             return Err(CmdError::new(
                 "invalid",
@@ -481,7 +507,10 @@ impl RecentSessions {
         if extras::same_key(&to) == extras::same_key(&e.path) && to != e.path {
             // Only the case changed: rename through a temporary name.
         } else if to.exists() {
-            return Err(CmdError::new("exists", "a file with that name is already there"));
+            return Err(CmdError::new(
+                "exists",
+                "a file with that name is already there",
+            ));
         }
         rename_no_replace(&e.path, &to)?;
         self.change(|l| {
@@ -531,7 +560,12 @@ fn rename_no_replace(from: &Path, to: &Path) -> CmdResult<()> {
     {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-        let w = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(std::iter::once(0)).collect() };
+        let w = |p: &Path| -> Vec<u16> {
+            p.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        };
         let (a, b) = (w(from), w(to));
         // No MOVEFILE_REPLACE_EXISTING: an existing file makes it fail.
         // SAFETY: both are NUL-terminated wide strings that outlive the call.
@@ -545,9 +579,13 @@ fn rename_no_replace(from: &Path, to: &Path) -> CmdResult<()> {
     #[cfg(not(windows))]
     {
         if to.exists() {
-            return Err(CmdError::new("exists", "a file with that name is already there"));
+            return Err(CmdError::new(
+                "exists",
+                "a file with that name is already there",
+            ));
         }
-        std::fs::rename(from, to).map_err(|_| CmdError::new("error", "could not rename the session file"))
+        std::fs::rename(from, to)
+            .map_err(|_| CmdError::new("error", "could not rename the session file"))
     }
 }
 
@@ -573,7 +611,10 @@ pub fn reveal(path: &Path) -> CmdResult<()> {
     #[cfg(not(windows))]
     {
         let _ = path;
-        Err(CmdError::new("error", "open the folder from the file manager"))
+        Err(CmdError::new(
+            "error",
+            "open the folder from the file manager",
+        ))
     }
 }
 

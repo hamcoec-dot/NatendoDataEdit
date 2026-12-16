@@ -52,16 +52,41 @@ fn searches_by_name_and_by_the_files_inside() {
     let b = d.join("Budget.ndsession");
     std::fs::write(&a, b"{}").unwrap();
     std::fs::write(&b, b"{}").unwrap();
-    r.note_saved(&a, &session(&[&d.join("voters.csv"), &d.join("precincts.csv"), &d.join("x.csv")]));
+    r.note_saved(
+        &a,
+        &session(&[
+            &d.join("voters.csv"),
+            &d.join("precincts.csv"),
+            &d.join("x.csv"),
+        ]),
+    );
     r.note_saved(&b, &session(&[&d.join("budget.xlsx")]));
     let now = extras::now_ms();
     let names = |l: &SessionList| l.items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
-    assert_eq!(names(&r.search(&q(""), &recent, now)), ["Budget.ndsession", "Voters work.ndsession"]);
-    assert_eq!(names(&r.search(&q("has:voters"), &recent, now)), ["Voters work.ndsession"]);
-    assert_eq!(names(&r.search(&q("tabs:>2"), &recent, now)), ["Voters work.ndsession"]);
-    assert_eq!(names(&r.search(&q("tabs:1"), &recent, now)), ["Budget.ndsession"]);
-    assert_eq!(names(&r.search(&q("budget OR voters"), &recent, now)).len(), 2);
-    assert_eq!(names(&r.search(&q("-budget"), &recent, now)), ["Voters work.ndsession"]);
+    assert_eq!(
+        names(&r.search(&q(""), &recent, now)),
+        ["Budget.ndsession", "Voters work.ndsession"]
+    );
+    assert_eq!(
+        names(&r.search(&q("has:voters"), &recent, now)),
+        ["Voters work.ndsession"]
+    );
+    assert_eq!(
+        names(&r.search(&q("tabs:>2"), &recent, now)),
+        ["Voters work.ndsession"]
+    );
+    assert_eq!(
+        names(&r.search(&q("tabs:1"), &recent, now)),
+        ["Budget.ndsession"]
+    );
+    assert_eq!(
+        names(&r.search(&q("budget OR voters"), &recent, now)).len(),
+        2
+    );
+    assert_eq!(
+        names(&r.search(&q("-budget"), &recent, now)),
+        ["Voters work.ndsession"]
+    );
     assert!(r.search(&q("tabs:many"), &recent, now).hint.is_some());
     let first = &r.search(&q("voters"), &recent, now).items[0];
     assert_eq!(first.tabs, 3);
@@ -69,7 +94,10 @@ fn searches_by_name_and_by_the_files_inside() {
     // Pinned go first.
     let id = first.id.clone();
     r.pin(&id, true).unwrap();
-    assert_eq!(names(&r.search(&q(""), &recent, now))[0], "Voters work.ndsession");
+    assert_eq!(
+        names(&r.search(&q(""), &recent, now))[0],
+        "Voters work.ndsession"
+    );
     // Survives a restart.
     let again = RecentSessions::default();
     again.load(&d);
@@ -96,7 +124,11 @@ fn private_files_are_not_shown_or_searched() {
     recent.set_private(&secret, true).unwrap();
     let now = extras::now_ms();
     let l = r.search(&q(""), &recent, now);
-    assert_eq!(l.items.len(), 1, "the session in a private folder is not listed");
+    assert_eq!(
+        l.items.len(),
+        1,
+        "the session in a private folder is not listed"
+    );
     let item = &l.items[0];
     assert_eq!(item.tabs, 1);
     assert!(item.files.iter().all(|f| !f.name.contains("ssn")));
@@ -118,7 +150,14 @@ fn caps_pins_and_forget_all() {
     assert_eq!(r.paths().len(), MAX_SESSIONS);
     let now = extras::now_ms();
     let ids: Vec<String> = r
-        .search(&SessionQuery { limit: Some(MAX_SHOWN), ..q("") }, &recent, now)
+        .search(
+            &SessionQuery {
+                limit: Some(MAX_SHOWN),
+                ..q("")
+            },
+            &recent,
+            now,
+        )
         .items
         .iter()
         .map(|i| i.id.clone())
@@ -156,7 +195,20 @@ fn a_damaged_list_is_set_aside() {
 
 #[test]
 fn rename_is_plain_and_never_replaces() {
-    for bad in ["", "a\\b", "a/b", "c:x", "..", "a..b", "x.", "x ", "CON", "nul.ndsession", "a*b", &"x".repeat(201)] {
+    for bad in [
+        "",
+        "a\\b",
+        "a/b",
+        "c:x",
+        "..",
+        "a..b",
+        "x.",
+        "x ",
+        "CON",
+        "nul.ndsession",
+        "a*b",
+        &"x".repeat(201),
+    ] {
         assert!(clean_name(bad).is_err(), "{bad:?}");
     }
     assert_eq!(clean_name("Monday").unwrap(), "Monday.ndsession");
