@@ -714,6 +714,8 @@ export interface HandOver {
   col: number;
   /** Why the tab came back on its own, if it did. */
   note?: string | null;
+  /** The tab as Save session takes it (so the app can include a tab window 2 holds). */
+  saved?: SaveTab;
 }
 /** A document with unsaved changes, as the quit question lists it. */
 export interface ModifiedDoc {
@@ -747,6 +749,131 @@ export interface SessionPlace {
   row: number;
   col: number;
   changed: boolean;
+}
+// ---- Saved sessions (.ndsession): what the page sends and gets back (names as the app's session files have them) ----
+/** How a tab was read: the layout only when the user chose it, the encoding only when the user picked one. */
+export interface SessionRead {
+  layout: Layout | null;
+  encoding: string | null;
+  line_by_line: boolean;
+}
+/** Where the tab was: active cell, selected blocks [row, col, rows, cols], and the top row and left column scrolled to. */
+export interface SessionWhere {
+  row: number;
+  col: number;
+  blocks: [number, number, number, number][];
+  top: number;
+  left: number;
+}
+/** One tab as Save session takes it (the view is the FULL view, filters and rules included). */
+export interface SaveTab {
+  doc: number;
+  view: unknown;
+  read: SessionRead | null;
+  place: SessionWhere;
+  title: string | null;
+  window: number;
+  active: boolean;
+}
+export interface SaveSummary {
+  name: string;
+  kept: number;
+  notes: { name: string; why: string }[];
+  unchanged: boolean;
+  text: string;
+}
+export type SessionRowStatus = "ok" | "changed" | "missing" | "open" | "private" | "network" | "refused" | "encrypted";
+export interface SessionPreviewRow {
+  id: number;
+  name: string;
+  folder: string;
+  status: SessionRowStatus;
+  note: string | null;
+  ticked: boolean;
+  rel_used: boolean;
+  layout_only: boolean;
+  window: number;
+  active: boolean;
+  title: string | null;
+}
+export interface SessionPreview {
+  name: string;
+  saved: number;
+  layout_only: boolean;
+  rows: SessionPreviewRow[];
+  look: Record<string, unknown> | null;
+  notes: string[];
+}
+/** What the page needs to put an opened tab back as it was. */
+export interface SessionTabPlace {
+  view: unknown | null;
+  read: SessionRead | null;
+  hidden: [number, number][];
+  place: SessionWhere;
+  title: string | null;
+  window: number;
+  active: boolean;
+  changed: boolean;
+  rel_used: boolean;
+  layout_only: boolean;
+}
+/** The session in use. */
+export interface SessionCurrent {
+  name: string | null;
+  update_on_quit: boolean;
+  layout_only: boolean;
+}
+export interface SessionOffered {
+  name: string;
+  network: boolean;
+}
+export interface SessionQuery {
+  text?: string;
+  when?: "" | "today" | "week" | "month" | "older";
+  today?: number;
+  tz?: number;
+  seq?: number;
+  limit?: number;
+}
+export interface SessionTabName {
+  name: string;
+  folder: string;
+}
+export interface RecentSession {
+  id: string;
+  name: string;
+  folder: string;
+  saved: number | null;
+  opened: number | null;
+  tabs: number;
+  files: SessionTabName[];
+  pinned: boolean;
+  network: boolean;
+  missing: boolean;
+}
+export interface RecentSessionList {
+  items: RecentSession[];
+  total: number;
+  matched: number;
+  seq: number;
+  hint: string | null;
+}
+/** Undo history kept after closing (see journal): what a restore gives back. */
+export interface JournalRestored {
+  /** [old step id, new step id] pairs, to carry checkpoint ids over. */
+  steps: [number, number][];
+  undo_steps: number;
+  redo_steps: number;
+  /** The page's own part, as journalKeep was given it. */
+  page: unknown;
+  info: DocInfo;
+}
+export interface JournalKept {
+  id: string;
+  name: string;
+  folder: string;
+  bytes: number;
+  saved: number;
 }
 /** Go To Special: which cells to pick. */
 export type SpecialKind =
@@ -2430,6 +2557,47 @@ export interface Backend {
   /** Reopen a remembered tab, with where it was. */
   sessionOpen(index: number): Promise<{ opened: Opened; place: SessionPlace }>;
   sessionClear(): Promise<void>;
+  /** Save the open tabs as a named session (null: the Save dialog was cancelled). */
+  namedSessionSave(tabs: SaveTab[], look: unknown, layoutOnly: boolean, asNew: boolean, updateOnQuit: boolean, name?: string | null, replace?: boolean): Promise<SaveSummary | null>;
+  /** At quit: write the session in use again when it asked for that. */
+  namedSessionQuit(tabs: SaveTab[], look: unknown): Promise<SaveSummary | null>;
+  /** Pick a session file; what it holds, nothing opened (null: cancelled). */
+  namedSessionPick(): Promise<SessionPreview | null>;
+  /** A session file Windows handed the app (null: none waiting). */
+  namedSessionOffered(): Promise<SessionOffered | null>;
+  /** Read the waiting session file (after a network one was confirmed). */
+  namedSessionReadOffered(): Promise<SessionPreview>;
+  namedSessionFind(id: number): Promise<SessionPreviewRow | null>;
+  namedSessionOpenTab(id: number): Promise<{ opened: Opened; place: SessionTabPlace }>;
+  namedSessionFinish(openedAny: boolean): Promise<SessionCurrent>;
+  namedSessionCancel(): Promise<void>;
+  namedSessionCurrent(): Promise<SessionCurrent>;
+  namedSessionClose(): Promise<void>;
+  namedSessionUpdateOnQuit(on: boolean): Promise<SessionCurrent>;
+  /** Hide rows by row number (one undo step). */
+  hideRuns(doc: number, runs: [number, number][]): Promise<DocInfo>;
+  recentSessions(query: SessionQuery): Promise<RecentSessionList>;
+  recentSessionFiles(id: string): Promise<SessionTabName[]>;
+  recentSessionLoad(id: string): Promise<SessionOffered>;
+  recentSessionRemove(ids: string[]): Promise<void>;
+  recentSessionClear(): Promise<void>;
+  recentSessionPin(id: string, on: boolean): Promise<void>;
+  recentSessionRename(id: string, name: string): Promise<string>;
+  recentSessionShow(id: string, allowNetwork: boolean): Promise<void>;
+  /** Keep a closed tab's undo history (false: none kept). */
+  journalKeep(doc: number, page: unknown): Promise<boolean>;
+  /** Keep every listed tab's history (quitting); how many were skipped (10 s limit). */
+  journalKeepAll(items: { doc: number; page: unknown }[]): Promise<number>;
+  /** Put a tab's kept history back (null: none kept). Error kind "journal": one line to show. */
+  journalRestore(doc: number): Promise<JournalRestored | null>;
+  journalClear(doc: number): Promise<DocInfo>;
+  journalClearAll(): Promise<void>;
+  journalList(): Promise<JournalKept[]>;
+  journalDelete(id: string): Promise<void>;
+  /** Lines to show once at start (what the last quit skipped). */
+  journalNotes(): Promise<string[]>;
+  /** Windows handed the app a session file (main window only). */
+  onSessionOffered(handler: () => void): void;
   /** Open tables picked from a zip file (tabs with no file). */
   zipOpen(token: number, names: string[]): Promise<DocInfo[]>;
   /** Protect these columns from changes (and no others). */
@@ -3362,6 +3530,96 @@ class TauriBackend implements Backend {
   }
   sessionClear() {
     return call<void>("session_clear");
+  }
+  namedSessionSave(tabs: SaveTab[], look: unknown, layoutOnly: boolean, asNew: boolean, updateOnQuit: boolean, name: string | null = null, replace = false) {
+    return call<SaveSummary | null>("named_session_save", { tabs, look, layoutOnly, asNew, updateOnQuit, name, replace });
+  }
+  namedSessionQuit(tabs: SaveTab[], look: unknown) {
+    return call<SaveSummary | null>("named_session_quit", { tabs, look });
+  }
+  namedSessionPick() {
+    return call<SessionPreview | null>("named_session_pick");
+  }
+  namedSessionOffered() {
+    return call<SessionOffered | null>("named_session_offered");
+  }
+  namedSessionReadOffered() {
+    return call<SessionPreview>("named_session_read_offered");
+  }
+  namedSessionFind(id: number) {
+    return call<SessionPreviewRow | null>("named_session_find", { id });
+  }
+  namedSessionOpenTab(id: number) {
+    return call<{ opened: Opened; place: SessionTabPlace }>("named_session_open_tab", { id });
+  }
+  namedSessionFinish(openedAny: boolean) {
+    return call<SessionCurrent>("named_session_finish", { openedAny });
+  }
+  namedSessionCancel() {
+    return call<void>("named_session_cancel");
+  }
+  namedSessionCurrent() {
+    return call<SessionCurrent>("named_session_current");
+  }
+  namedSessionClose() {
+    return call<void>("named_session_close");
+  }
+  namedSessionUpdateOnQuit(on: boolean) {
+    return call<SessionCurrent>("named_session_update_on_quit", { on });
+  }
+  hideRuns(doc: number, runs: [number, number][]) {
+    return call<DocInfo>("hide_runs", { doc, runs });
+  }
+  recentSessions(query: SessionQuery) {
+    return call<RecentSessionList>("recent_sessions", { query });
+  }
+  recentSessionFiles(id: string) {
+    return call<SessionTabName[]>("recent_session_files", { id });
+  }
+  recentSessionLoad(id: string) {
+    return call<SessionOffered>("recent_session_load", { id });
+  }
+  recentSessionRemove(ids: string[]) {
+    return call<void>("recent_session_remove", { ids });
+  }
+  recentSessionClear() {
+    return call<void>("recent_session_clear");
+  }
+  recentSessionPin(id: string, on: boolean) {
+    return call<void>("recent_session_pin", { id, on });
+  }
+  recentSessionRename(id: string, name: string) {
+    return call<string>("recent_session_rename", { id, name });
+  }
+  recentSessionShow(id: string, allowNetwork: boolean) {
+    return call<void>("recent_session_show", { id, allowNetwork });
+  }
+  journalKeep(doc: number, page: unknown) {
+    return call<boolean>("journal_keep", { doc, page });
+  }
+  journalKeepAll(items: { doc: number; page: unknown }[]) {
+    return call<number>("journal_keep_all", { items });
+  }
+  journalRestore(doc: number) {
+    return call<JournalRestored | null>("journal_restore", { doc });
+  }
+  journalClear(doc: number) {
+    return call<DocInfo>("journal_clear", { doc });
+  }
+  journalClearAll() {
+    return call<void>("journal_clear_all");
+  }
+  journalList() {
+    return call<JournalKept[]>("journal_list");
+  }
+  journalDelete(id: string) {
+    return call<void>("journal_delete", { id });
+  }
+  journalNotes() {
+    return call<string[]>("journal_notes");
+  }
+  onSessionOffered(handler: () => void) {
+    void listenHere("session-offered", handler);
   }
   zipOpen(token: number, names: string[]) {
     return call<DocInfo[]>("zip_open", { token, names });

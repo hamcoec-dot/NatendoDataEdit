@@ -86,6 +86,7 @@ import { readNumberFor } from "./readers";
 import { scanGremlins } from "./invisible";
 import { disjoint, type Rect } from "./selection";
 import type { CellFormula, FacetCard, Facets, FormulaReport, Insights, InsightSpec, Profile, ProfileSpec } from "./backend";
+import type { JournalKept, JournalRestored, SaveSummary, SaveTab, SessionCurrent, SessionOffered, SessionPreview, SessionPreviewRow, SessionQuery, SessionTabName, SessionTabPlace, RecentSession, RecentSessionList } from "./backend";
 import type { CompareCols, CompareColsReport, TitleSpec, SessionItem, SessionPlace, SessionTab, SpecialCells, SpecialSpec, AgentStatus, Check, CheckMark, CheckReport, CheckSpec, ComputePreview, ComputeSpec, FileType, JoinPreview, JoinSpec, OsOpen, TallySpec, ValueTally, LookAlikeSpec, LookAlikes, HandOver, ModifiedReport } from "./backend";
 import { guessStarts, LOG_PRESETS, splitFixed, toJsPattern } from "./m8";
 import { mockEval } from "./mockexpr";
@@ -456,6 +457,32 @@ function naturalCompare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
+
+interface MockSessionTab {
+  path: string;
+  view: unknown;
+  read: SaveTab["read"];
+  place: SaveTab["place"];
+  title: string | null;
+  window: number;
+  active: boolean;
+  hidden: number[][];
+}
+interface MockSessionFile {
+  tabs: MockSessionTab[];
+  look: unknown;
+  layoutOnly: boolean;
+  saved: number;
+}
+interface MockRecentSession {
+  id: string;
+  file: string;
+  saved: number | null;
+  opened: number | null;
+  paths: string[];
+  pinned: boolean;
+}
+const glob = (pattern: string, name: string): boolean => new RegExp(`^${[...pattern].map((c) => (c === "*" ? ".*" : c === "?" ? "." : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`, "i").test(name);
 const err = (kind: string, message: string): CmdError => ({ kind, message, row: null });
 
 /** A tiny stand-in for the engine's importers (browser preview only). */
@@ -3949,6 +3976,314 @@ export class MockBackend implements Backend {
   }
   async sessionClear(): Promise<void> {
     this.lastTabs = [];
+  }
+
+  // ---- Saved sessions (.ndsession): kept in the stub's memory, by file name ----
+  /** Tests: the session files "on disk" (name -> what was saved). */
+  sessionFiles = new Map<string, MockSessionFile>();
+  /** Tests: paths of session tabs that are gone, or changed since the save. */
+  sessionGone = new Set<string>();
+  sessionChanged = new Set<string>();
+  /** Tests: the name the next Save session dialog gives; null: the dialog is cancelled. */
+  sessionDialogName: string | null = "Work.ndsession";
+  /** Tests: the session file Open session picks (null: the last one saved). */
+  sessionPick: string | null = null;
+  /** Tests: the session file a second launch offers. */
+  sessionOffer: string | null = null;
+  private sessionCur: { file: string; update: boolean; layout: boolean } | null = null;
+  private sessionPending: string | null = null;
+  private sessionOnOffered: (() => void) | null = null;
+  /** Tests: the path "Find it" picks for a missing file. */
+  sessionFindPath: string | null = null;
+  recentSess: MockRecentSession[] = [];
+  private sessName(path: string): string {
+    return path.split("/").at(-1)!;
+  }
+  private sessCurrent(): SessionCurrent {
+    return { name: this.sessionCur?.file ?? null, update_on_quit: this.sessionCur?.update ?? false, layout_only: this.sessionCur?.layout ?? false };
+  }
+  private noteRecent(file: string, saved: boolean): void {
+    const f = this.sessionFiles.get(file);
+    if (!f) return;
+    const at = this.recentSess.find((r) => r.file === file);
+    const names = f.tabs.map((t) => t.path);
+    if (at) {
+      if (saved) at.saved = Date.now();
+      else at.opened = Date.now();
+      at.paths = names;
+    } else this.recentSess.unshift({ id: `ss${++this.sessSeq}`, file, saved: saved ? Date.now() : null, opened: saved ? null : Date.now(), paths: names, pinned: false });
+  }
+  private sessSeq = 0;
+  async namedSessionSave(tabs: SaveTab[], look: unknown, layoutOnly: boolean, asNew: boolean, updateOnQuit: boolean, name: string | null = null, replace = false): Promise<SaveSummary | null> {
+    this.calls.push(`namedSessionSave:${tabs.length}:${layoutOnly ? "layout" : "full"}:${asNew ? "new" : "same"}${name ? `:${name}` : ""}${replace ? ":replace" : ""}`);
+    let file = this.sessionCur?.file ?? null;
+    if (name !== null) {
+      // As the app does: a plain name in the Natendo Sessions folder, never replacing without being told.
+      const n = name.trim();
+      if (!n) throw err("invalid", "Give the session a name.");
+      if (/[\\/:*?"<>|]|\.\./.test(n) || /[. ]$/.test(n)) throw err("invalid", "Use a plain name: no \\ / : * ? \" < > | or .. and no dot or space at the end.");
+      file = n.toLowerCase().endsWith(".ndsession") ? n : `${n}.ndsession`;
+      if (this.sessionFiles.has(file) && !replace) throw err("exists", "A session with that name already exists.");
+    } else if (!file || asNew) {
+      file = this.sessionDialogName;
+      if (!file) return null;
+    }
+    const kept: MockSessionTab[] = [];
+    const notes: { name: string; why: string }[] = [];
+    for (const t of tabs) {
+      const d = this.docs.get(t.doc);
+      if (!d?.info.path) {
+        notes.push({ name: d?.info.name ?? "a tab", why: "no file" });
+        continue;
+      }
+      let view = t.view as Record<string, unknown> | null;
+      if (layoutOnly && view) view = { ...view, sort: null, filter: null, highlights: [], checks: [], columns: ((view.columns as { title: string }[]) ?? []).map((c) => ({ ...c, title: "" })) };
+      kept.push({ path: d.info.path, view: structuredClone(view), read: t.read, place: t.place, title: t.title, window: t.window, active: t.active, hidden: [] });
+    }
+    this.sessionFiles.set(file, { tabs: kept, look: structuredClone(look), layoutOnly, saved: Date.now() });
+    this.sessionCur = { file, update: updateOnQuit, layout: layoutOnly };
+    this.noteRecent(file, true);
+    const text = `Saved ${file}: ${kept.length} ${kept.length === 1 ? "tab" : "tabs"}.${notes.length ? ` Left out: ${notes.map((n) => `${n.name} (${n.why})`).join(", ")}.` : ""}`;
+    return { name: file, kept: kept.length, notes, unchanged: false, text };
+  }
+  async namedSessionQuit(tabs: SaveTab[], look: unknown): Promise<SaveSummary | null> {
+    this.calls.push("namedSessionQuit");
+    if (!this.sessionCur?.update) return null;
+    return this.namedSessionSave(tabs, look, this.sessionCur.layout, false, true);
+  }
+  private sessPreview(file: string): SessionPreview {
+    const f = this.sessionFiles.get(file);
+    if (!f) throw err("invalid", "that session file is not there");
+    this.sessionPending = file;
+    const rows: SessionPreviewRow[] = f.tabs.map((t, id) => {
+      const network = t.path.startsWith("//");
+      const status = network ? "network" : this.sessionGone.has(t.path) ? "missing" : this.openAt(t.path) !== null ? "open" : this.sessionChanged.has(t.path) ? "changed" : "ok";
+      const parts = t.path.split("/");
+      return {
+        id,
+        name: parts.at(-1)!,
+        folder: parts.at(-2) ?? "",
+        status,
+        note: network ? "Network file, not checked" : status === "missing" ? "not found" : null,
+        ticked: status === "ok" || status === "changed",
+        rel_used: false,
+        layout_only: f.layoutOnly,
+        window: t.window,
+        active: t.active,
+        title: t.title,
+      };
+    });
+    return { name: file, saved: f.saved, layout_only: f.layoutOnly, rows, look: (f.look as Record<string, unknown> | null) ?? null, notes: f.layoutOnly ? ["Saved as layout only: no filters or rules."] : [] };
+  }
+  async namedSessionPick(): Promise<SessionPreview | null> {
+    this.calls.push("namedSessionPick");
+    const file = this.sessionPick ?? [...this.sessionFiles.keys()].at(-1);
+    if (!file) return null;
+    return this.sessPreview(file);
+  }
+  async namedSessionOffered(): Promise<SessionOffered | null> {
+    this.calls.push("namedSessionOffered");
+    if (!this.sessionOffer) return null;
+    this.sessionWaiting = this.sessionOffer;
+    const f = this.sessionOffer;
+    this.sessionOffer = null;
+    return { name: f, network: f.startsWith("//") };
+  }
+  private sessionWaiting: string | null = null;
+  async namedSessionReadOffered(): Promise<SessionPreview> {
+    this.calls.push("namedSessionReadOffered");
+    const f = this.sessionWaiting;
+    this.sessionWaiting = null;
+    if (!f) throw err("invalid", "that session file is no longer waiting");
+    return this.sessPreview(f);
+  }
+  async namedSessionFind(id: number): Promise<SessionPreviewRow | null> {
+    this.calls.push(`namedSessionFind:${id}`);
+    const f = this.sessionPending ? this.sessionFiles.get(this.sessionPending) : null;
+    const t = f?.tabs[id];
+    if (!t || !this.sessionFindPath) return null;
+    this.sessionGone.delete(t.path);
+    t.path = this.sessionFindPath;
+    const row = this.sessPreview(this.sessionPending!).rows[id]!;
+    return row;
+  }
+  async namedSessionOpenTab(id: number): Promise<{ opened: Opened; place: SessionTabPlace }> {
+    this.calls.push(`namedSessionOpenTab:${id}`);
+    const t = this.sessionPending ? this.sessionFiles.get(this.sessionPending)?.tabs[id] : null;
+    if (!t) throw err("invalid", "that file is not part of the session being loaded");
+    const open = this.openAt(t.path);
+    let opened: Opened;
+    if (open !== null) opened = { doc: { ...this.get(open).info }, import: null };
+    else {
+      const info = this.make(this.sessName(t.path), 2_001, 6);
+      this.get(info.id).info.path = t.path;
+      opened = { doc: { ...this.get(info.id).info }, import: null };
+    }
+    const changed = this.sessionChanged.has(t.path);
+    const f = this.sessionFiles.get(this.sessionPending!)!;
+    return { opened, place: { view: t.view, read: t.read, hidden: t.hidden as [number, number][], place: t.place, title: t.title, window: t.window, active: t.active, changed, rel_used: false, layout_only: f.layoutOnly } };
+  }
+  async namedSessionFinish(openedAny: boolean): Promise<SessionCurrent> {
+    this.calls.push(`namedSessionFinish:${openedAny}`);
+    const file = this.sessionPending;
+    this.sessionPending = null;
+    if (openedAny && file) {
+      this.sessionCur = { file, update: false, layout: this.sessionFiles.get(file)?.layoutOnly ?? false };
+      this.noteRecent(file, false);
+    }
+    return this.sessCurrent();
+  }
+  async namedSessionCancel(): Promise<void> {
+    this.calls.push("namedSessionCancel");
+    this.sessionPending = null;
+  }
+  async namedSessionCurrent(): Promise<SessionCurrent> {
+    return this.sessCurrent();
+  }
+  async namedSessionClose(): Promise<void> {
+    this.calls.push("namedSessionClose");
+    this.sessionCur = null;
+  }
+  async namedSessionUpdateOnQuit(on: boolean): Promise<SessionCurrent> {
+    if (this.sessionCur) this.sessionCur.update = on;
+    return this.sessCurrent();
+  }
+  async hideRuns(doc: number, runs: [number, number][]): Promise<DocInfo> {
+    this.calls.push(`hideRuns:${doc}:${JSON.stringify(runs)}`);
+    return { ...this.get(doc).info };
+  }
+  private sessItem(r: MockRecentSession): RecentSession {
+    const parts = (p: string) => ({ name: p.split("/").at(-1)!, folder: p.split("/").at(-2) ?? "" });
+    return { id: r.id, name: r.file, folder: "Natendo Sessions", saved: r.saved, opened: r.opened, tabs: r.paths.length, files: r.paths.slice(0, 8).map(parts), pinned: r.pinned, network: r.file.startsWith("//"), missing: !this.sessionFiles.has(r.file) };
+  }
+  async recentSessions(q: SessionQuery): Promise<RecentSessionList> {
+    this.calls.push(`recentSessions:${q.text ?? ""}`);
+    let text = q.text ?? "";
+    let has: string | null = null;
+    let tabs: { op: string; n: number } | null = null;
+    text = text.replace(/\bhas:(\S+)/i, (_m, v: string) => ((has = fold(v)), ""));
+    text = text.replace(/\btabs:(<=|>=|<|>|=)?(\d+)/i, (_m, op: string | undefined, n: string) => ((tabs = { op: op ?? "=", n: Number(n) }), ""));
+    const parsed = qsearch(text, { now: Date.now(), tz: q.tz ?? 0, sizeOk: false });
+    const since = (t: number | null, ms: number) => t !== null && t >= ms;
+    const days = (n: number) => Date.now() - n * 86_400_000;
+    const stamp = (r: MockRecentSession) => r.opened ?? r.saved;
+    const found = this.recentSess.filter((r) => {
+      const t = stamp(r);
+      const when = q.when === "today" ? since(t, q.today ?? 0) : q.when === "week" ? since(t, days(7)) : q.when === "month" ? since(t, days(30)) : q.when === "older" ? !since(t, days(30)) : true;
+      const n = r.paths.length;
+      const tk = tabs as { op: string; n: number } | null;
+      const tabsOk = !tk || (tk.op === ">" ? n > tk.n : tk.op === ">=" ? n >= tk.n : tk.op === "<" ? n < tk.n : tk.op === "<=" ? n <= tk.n : n === tk.n);
+      const hasOk = has === null || r.paths.some((p) => glob(has!, this.sessName(p)));
+      return when && tabsOk && hasOk && parsed.matches({ path: fold(r.file), name: fold(r.file), folder: fold("Natendo Sessions"), ext: "ndsession", when: t, size: null });
+    });
+    const plain = !(q.text ?? "").trim() && !q.when;
+    const ordered = [...found].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (stamp(b) ?? 0) - (stamp(a) ?? 0));
+    const shown = ordered.slice(0, Math.min(q.limit ?? (plain ? 15 : 200), 200));
+    return { items: shown.map((r) => this.sessItem(r)), total: this.recentSess.length, matched: found.length, seq: q.seq ?? 0, hint: parsed.hint };
+  }
+  async recentSessionFiles(id: string): Promise<SessionTabName[]> {
+    const r = this.recentSess.find((x) => x.id === id);
+    if (!r) throw err("invalid", "that session is not on the list");
+    return r.paths.map((p) => ({ name: p.split("/").at(-1)!, folder: p.split("/").at(-2) ?? "" }));
+  }
+  async recentSessionLoad(id: string): Promise<SessionOffered> {
+    this.calls.push(`recentSessionLoad:${id}`);
+    const r = this.recentSess.find((x) => x.id === id);
+    if (!r) throw err("invalid", "that session is not on the list");
+    this.sessionWaiting = r.file;
+    return { name: r.file, network: r.file.startsWith("//") };
+  }
+  async recentSessionRemove(ids: string[]): Promise<void> {
+    this.calls.push(`recentSessionRemove:${ids.join(",")}`);
+    this.recentSess = this.recentSess.filter((r) => !ids.includes(r.id));
+  }
+  async recentSessionClear(): Promise<void> {
+    this.calls.push("recentSessionClear");
+    this.recentSess = [];
+  }
+  async recentSessionPin(id: string, on: boolean): Promise<void> {
+    this.calls.push(`recentSessionPin:${id}:${on}`);
+    const r = this.recentSess.find((x) => x.id === id);
+    if (!r) throw err("invalid", "that session is not on the list");
+    r.pinned = on;
+  }
+  async recentSessionRename(id: string, name: string): Promise<string> {
+    this.calls.push(`recentSessionRename:${id}:${name}`);
+    const r = this.recentSess.find((x) => x.id === id);
+    if (!r) throw err("invalid", "that session is not on the list");
+    if (/[\\/:]|\.\./.test(name) || !name.trim()) throw err("invalid", "use a plain name: no \\ / : or ..");
+    const file = name.toLowerCase().endsWith(".ndsession") ? name : `${name}.ndsession`;
+    if (this.sessionFiles.has(file)) throw err("invalid", "a session with that name is there already");
+    const data = this.sessionFiles.get(r.file);
+    if (data) {
+      this.sessionFiles.delete(r.file);
+      this.sessionFiles.set(file, data);
+    }
+    r.file = file;
+    return r.id;
+  }
+  async recentSessionShow(id: string, allowNetwork: boolean): Promise<void> {
+    this.calls.push(`recentSessionShow:${id}:${allowNetwork}`);
+    const r = this.recentSess.find((x) => x.id === id);
+    if (r?.file.startsWith("//") && !allowNetwork) throw err("network", "that session is on a network drive");
+  }
+  // ---- Undo history kept after closing (stub: kept in memory by file path) ----
+  /** Tests: histories kept by path, what the page gave with them. */
+  journal = new Map<string, { page: unknown; name: string; saved: number }>();
+  /** Tests: the lines journalNotes gives (once). */
+  journalLines: string[] = [];
+  /** Tests: a restore fails with this line (error kind "journal"). */
+  journalFail: string | null = null;
+  async journalKeep(doc: number, page: unknown): Promise<boolean> {
+    this.calls.push(`journalKeep:${doc}`);
+    const d = this.docs.get(doc);
+    if (!d?.info.path || d.info.modified) return false;
+    this.journal.set(d.info.path, { page, name: d.info.name, saved: Date.now() });
+    return true;
+  }
+  async journalKeepAll(items: { doc: number; page: unknown }[]): Promise<number> {
+    this.calls.push(`journalKeepAll:${items.length}`);
+    for (const it of items) await this.journalKeep(it.doc, it.page);
+    return 0;
+  }
+  async journalRestore(doc: number): Promise<JournalRestored | null> {
+    this.calls.push(`journalRestore:${doc}`);
+    const d = this.get(doc);
+    if (this.journalFail) throw err("journal", this.journalFail);
+    const k = d.info.path ? this.journal.get(d.info.path) : null;
+    if (!k) return null;
+    this.journal.delete(d.info.path!);
+    // Step ids start over: old id n comes back as n + 100.
+    const ids = ((k.page as { checkpoints?: [number, string][] } | null)?.checkpoints ?? []).map(([id]) => id);
+    return { steps: ids.map((id) => [id, id + 100] as [number, number]), undo_steps: 2, redo_steps: 0, page: k.page, info: { ...d.info } };
+  }
+  async journalClear(doc: number): Promise<DocInfo> {
+    this.calls.push(`journalClear:${doc}`);
+    const d = this.get(doc);
+    if (d.info.path) this.journal.delete(d.info.path);
+    return { ...d.info };
+  }
+  async journalClearAll(): Promise<void> {
+    this.calls.push("journalClearAll");
+    this.journal.clear();
+  }
+  async journalList(): Promise<JournalKept[]> {
+    return [...this.journal.entries()].map(([p, k]) => ({ id: p, name: k.name, folder: p.split("/").at(-2) ?? "", bytes: 2048, saved: k.saved }));
+  }
+  async journalDelete(id: string): Promise<void> {
+    this.calls.push(`journalDelete:${id}`);
+    this.journal.delete(id);
+  }
+  async journalNotes(): Promise<string[]> {
+    return this.journalLines.splice(0);
+  }
+  onSessionOffered(f?: () => void): void {
+    this.sessionOnOffered = f ?? null;
+  }
+  /** Tests: Windows hands the app a session file. */
+  sessionArrives(file: string): void {
+    this.sessionOffer = file;
+    this.sessionOnOffered?.();
   }
 
   async recentFiles(q: RecentQuery = {}): Promise<RecentList> {

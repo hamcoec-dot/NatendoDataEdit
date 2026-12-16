@@ -146,6 +146,12 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import FormatDialog from "./lib/FormatDialog.svelte";
   import KeysDialog from "./lib/KeysDialog.svelte";
   import RecentDialog from "./lib/RecentDialog.svelte";
+  import RecentSessionsDialog from "./lib/RecentSessionsDialog.svelte";
+  import SessionDialog from "./lib/SessionDialog.svelte";
+  import SessionSaveDialog from "./lib/SessionSaveDialog.svelte";
+  import { journalPage, remapCheckpoints, shouldKeep } from "./lib/journal";
+  import { applyLook, buildSaveTab, fillTitles, needsTitles, cleanLook, loadSummary, lookDiffers, lookOf, networkQuestion, openOrder, sameRead, saveFirstQuestion, type OpenMode } from "./lib/sessions";
+  import type { RecentSession, SaveTab, SessionCurrent, SessionOffered, SessionPreview, SessionPreviewRow } from "./lib/backend";
   import RecentMenu from "./lib/RecentMenu.svelte";
   import SuggestDialog from "./lib/SuggestDialog.svelte";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
@@ -1919,6 +1925,45 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
   }
 
+  // ---- undo history kept after closing ----
+  /** A closing tab with nothing unsaved and some history gives it to the app to keep (encrypted, 30 days). */
+  async function keepUndoOf(t: Tab): Promise<void> {
+    if (!shouldKeep(prefs.data.keepUndo, t.info.modified, !!t.info.path) || !(t.info.can_undo || t.info.can_redo)) return;
+    try {
+      await backend().journalKeep(t.id, journalPage(await backend().checkpointList(t.id).catch(() => [])));
+    } catch {
+      // Nothing kept; the tab closes all the same.
+    }
+  }
+
+  /** A reopened file gets its kept undo history back. Returns one line when that could not be done. */
+  async function restoreUndo(t: Tab): Promise<string> {
+    if (!prefs.data.keepUndo || !t.info.path) return "";
+    try {
+      const r = await backend().journalRestore(t.id);
+      if (!r) return "";
+      t.update(r.info, false);
+      for (const [id] of remapCheckpoints(r.page, r.steps)) t.checkpointLooks.set(id, 0);
+      t.checkpointTick++;
+      return "";
+    } catch (e) {
+      return isCmdError(e) && e.kind === "journal" ? e.message : "";
+    }
+  }
+
+  async function clearUndo(): Promise<void> {
+    const t = tab;
+    if (!t) return;
+    try {
+      t.update(await backend().journalClear(t.id), false);
+      t.checkpointLooks.clear();
+      t.checkpointTick++;
+      say(`Cleared the undo history of ${t.info.name}, and what was kept of it after closing.`);
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
   async function closeTab(i = active): Promise<boolean> {
     const t = tabs[i];
     if (!t) return false;
@@ -1938,6 +1983,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       if (a === "cancel") return false;
       if (a === "save" && !(await save(false))) return false;
     }
+    await keepUndoOf(t);
     await backend().closeDocument(t.id).catch(() => {});
     if ((t.private.file || t.private.folder) && filledFrom(t.id)) {
       await writeClipboard("", []).catch(() => {});
@@ -1952,13 +1998,16 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   /** A tab's look and place, to show it in the other window (the file itself
    *  is not read again: documents and undo history are shared). */
   function handOverOf(t: Tab): HandOver {
+    const full = currentView(t, t.info.name);
     return {
       doc: t.id,
       state: exportHandTab(t),
       // The same layout-only view the remembered session keeps.
-      view: sessionView(currentView(t, t.info.name)),
+      view: sessionView(full),
       row: t.cell.row,
       col: t.cell.col,
+      // As Save session takes the tab (so the app can include a tab this window holds).
+      saved: sessionTabOf(t, full),
     };
   }
 
@@ -2132,6 +2181,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   async function reopenSession(items: { index: number; name: string; active: boolean }[]): Promise<void> {
     let activeTab: Tab | null = null;
     const fresh: string[] = [];
+    const undoLines: string[] = [];
     for (const it of items) {
       try {
         const { opened: o, place } = await backend().sessionOpen(it.index);
@@ -2149,6 +2199,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         // The view and the cell need the file read first.
         for (let k = 0; k < 600 && !t.info.indexed && !t.info.error; k++) await new Promise((r) => setTimeout(r, 100));
         if (!t.info.indexed) continue;
+        if (!known) {
+          const line = await restoreUndo(t);
+          if (line && !undoLines.includes(line)) undoLines.push(line);
+        }
         if (place.view && !known) {
           active = tabs.indexOf(t);
           await tick();
@@ -2169,7 +2223,480 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     // its open finished; otherwise last time's front tab.
     const front = launchTab && tabs.includes(launchTab) ? launchTab : activeTab;
     if (front && tabs.includes(front)) active = tabs.indexOf(front);
+    if (undoLines.length) say(undoLines.join(" "));
     if (fresh.length) say(`${fresh.join(", ")} changed since last time, so ${fresh.length === 1 ? "it was" : "they were"} opened fresh (the view was not put back).`);
+  }
+
+  // ---- saved sessions (.ndsession) ----------------------------------------------------
+  // A session holds file paths and each tab's settings, never cells. The app
+  // reads and writes the file; this window builds each tab's settings and
+  // puts them back. Nothing opens from a session without the preview and Open.
+
+  /** The encoding the user picked in the picker, by tab (null: found by looking at the file). */
+  const chosenEncodings = new WeakMap<Tab, string>();
+  /** Lines about kept undo history that could not come back, for the summary of the load running. */
+  let sessionUndoLines: string[] = [];
+  /** The session in use (title in the status bar, what Save session writes). */
+  let sessionInfo = $state<SessionCurrent>({ name: null, update_on_quit: false, layout_only: false });
+  let sessionSaveAsk = $state<{ asNew: boolean } | null>(null);
+  let sessionPreview = $state<SessionPreview | null>(null);
+  let sessionLoading = $state(false);
+  let recentSessionsOpen = $state(false);
+  let recentSessionsVersion = $state(0);
+  /** The newest sessions, for the start page. */
+  let startSessions = $state<RecentSession[]>([]);
+  let startSessionsTotal = $state(0);
+
+  async function loadStartSessions(): Promise<void> {
+    if (SECOND_WINDOW) return;
+    try {
+      const l = await backend().recentSessions({ limit: 5 });
+      startSessions = l.items;
+      startSessionsTotal = l.total;
+    } catch {
+      startSessions = [];
+      startSessionsTotal = 0;
+    }
+    recentSessionsVersion++;
+  }
+
+  /** One tab as Save session takes it: the FULL view, the read settings only where the user chose them, and where it was. */
+  function sessionTabOf(t: Tab, full: View = currentView(t, t.info.name)): SaveTab {
+    const rowPx = Math.max(1, grid?.plainRowPx() ?? 22);
+    const frozenX = t.columns.x(Math.min(t.frozenCols, Math.max(0, t.info.cols - 1)));
+    return buildSaveTab({
+      doc: t.id,
+      view: full,
+      layoutConfidence: t.info.layout_confidence,
+      layout: { delimiter: t.info.delimiter, quote: t.info.quote, escape: t.info.escape, merge: t.info.merge, skip_lines: t.info.preamble_lines },
+      lineByLine: t.info.line_by_line,
+      chosenEncoding: chosenEncodings.get(t) ?? null,
+      cell: { row: t.cell.row, col: t.cell.col },
+      areas: t.areas,
+      top: Math.max(0, Math.floor(t.scrollY / rowPx)),
+      left: Math.max(0, t.columns.at(t.scrollX + frozenX)),
+      // (Tabs have no name of their own: renaming a tab renames its file.)
+      title: null,
+      window: SECOND_WINDOW ? 1 : 0,
+      active: t === tab,
+    });
+  }
+
+  /** Every tab as Save session takes it. A tab never shown has no column titles loaded: they are fetched (the call the view code uses) first. */
+  async function sessionTabsOf(): Promise<SaveTab[]> {
+    return Promise.all(
+      tabs.map(async (t) => {
+        const full = currentView(t, t.info.name);
+        if (t.header && t.info.indexed && t.info.rows > 0 && needsTitles(full.columns)) {
+          try {
+            full.columns = fillTitles(full.columns, await backend().firstRowNames(t.id));
+          } catch {
+            // Saved with the placeholder titles.
+          }
+        }
+        return sessionTabOf(t, full);
+      }),
+    );
+  }
+
+  async function refreshSession(): Promise<void> {
+    try {
+      sessionInfo = await backend().namedSessionCurrent();
+    } catch {
+      // Keep what is shown.
+    }
+  }
+
+  /** File > Sessions > Save session (again, when one is in use) or Save session as…. */
+  async function saveNamedSession(asNew: boolean): Promise<void> {
+    if (SECOND_WINDOW) {
+      say("Sessions are saved from the main window.");
+      return;
+    }
+    if (!tabs.length) {
+      say("Open a file first: a session keeps the open tabs.");
+      return;
+    }
+    if (tabs.some((t) => !t.info.indexed)) {
+      say("Wait until the files have been read, then save the session.");
+      return;
+    }
+    if (grid?.isEditing() && !(await grid.commitEdit())) return;
+    // Unsaved changes (or a tab with no file): a session never holds cells.
+    const modified = tabs.filter((t) => t.info.modified && t.info.path);
+    const noFile = tabs.filter((t) => !t.info.path);
+    if (modified.length || noFile.length) {
+      const q = saveFirstQuestion(modified.map((t) => t.info.name), noFile.map((t) => t.info.name));
+      const a = await ask(q.title, q.message, q.buttons, "cancel");
+      if (a === "cancel") return;
+      if (a === "files") {
+        // The app's normal save for each tab (this keeps the undo history, as Ctrl+S does); a tab with no file gets Save As.
+        const start = tab;
+        for (const t of tabs.filter((x) => (x.info.modified && x.info.path) || !x.info.path)) {
+          if (!tabs.includes(t)) continue;
+          active = tabs.indexOf(t);
+          await tick();
+          if (!(await save(false))) {
+            say("The session was not saved: a file was not saved.");
+            return;
+          }
+        }
+        const i = start ? tabs.indexOf(start) : -1;
+        if (i >= 0) active = i;
+        await tick();
+      }
+    }
+    if (asNew || !sessionInfo.name) {
+      // A name and Save (the unsaved-files question is already answered).
+      sessionSaveAsk = { asNew };
+      return;
+    }
+    try {
+      const sum = await backend().namedSessionSave(
+        await sessionTabsOf(),
+        lookOf(prefs.data),
+        sessionInfo.layout_only,
+        false,
+        sessionInfo.update_on_quit,
+      );
+      if (sum) await afterNamedSave(sum.text);
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  async function afterNamedSave(text: string): Promise<void> {
+    say(text);
+    await refreshSession();
+    void loadStartSessions();
+  }
+
+  /** Save from the box: with a name (in Documents\Natendo Sessions) or, with no name, where the system's Save box says. */
+  async function saveFromBox(o: { name: string | null; layoutOnly: boolean; updateOnQuit: boolean }): Promise<string> {
+    const list = await sessionTabsOf();
+    const call = (replace: boolean) => backend().namedSessionSave(list, lookOf(prefs.data), o.layoutOnly, true, o.updateOnQuit, o.name, replace);
+    try {
+      let sum: Awaited<ReturnType<typeof call>>;
+      try {
+        sum = await call(false);
+      } catch (e) {
+        if (!(isCmdError(e) && e.kind === "exists")) throw e;
+        const a = await ask("A session with that name already exists", "Replace it?", [{ id: "yes", label: "Replace", danger: true }, { id: "no", label: "Cancel", primary: true }], "no");
+        if (a !== "yes") return "Pick another name.";
+        sum = await call(true);
+      }
+      if (!sum) return ""; // the system's Save box was cancelled: stay here
+      prefs.data.sessionLayoutOnly = o.layoutOnly;
+      prefs.save();
+      sessionSaveAsk = null;
+      await afterNamedSave(sum.text);
+      return "";
+    } catch (e) {
+      return errorText(e);
+    }
+  }
+
+  async function toggleSessionUpdate(): Promise<void> {
+    try {
+      sessionInfo = await backend().namedSessionUpdateOnQuit(!sessionInfo.update_on_quit);
+      say(sessionInfo.update_on_quit ? "This session is updated when you quit. Tabs you close are left out next time." : "This session is no longer updated when you quit.");
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  async function closeNamedSession(): Promise<void> {
+    await backend().namedSessionClose().catch(() => {});
+    await refreshSession();
+    say("Closed the session: the tabs stay open, and Save session asks where to save.");
+  }
+
+  /** File > Sessions > Open session…: pick a file; its list shows before anything opens. */
+  async function openNamedSession(): Promise<void> {
+    if (SECOND_WINDOW || sessionLoading) return;
+    try {
+      const p = await backend().namedSessionPick();
+      if (p) sessionPreview = p;
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  /** A session waiting (from Windows, or picked in Recent sessions): ask first when it is on the network, then show it. */
+  async function readWaitingSession(o: SessionOffered): Promise<void> {
+    if (o.network) {
+      const q = networkQuestion(o);
+      const a = await ask(q.title, q.message, [{ id: "read", label: "Read it", primary: true }, { id: "no", label: "Cancel" }], "no");
+      if (a !== "read") return;
+    }
+    try {
+      sessionPreview = await backend().namedSessionReadOffered();
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  async function sessionOffered(): Promise<void> {
+    if (SECOND_WINDOW || sessionLoading) return;
+    const o = await backend().namedSessionOffered().catch(() => null);
+    if (o) await readWaitingSession(o);
+  }
+
+  async function loadRecentSession(s: RecentSession): Promise<void> {
+    recentSessionsOpen = false;
+    try {
+      await readWaitingSession(await backend().recentSessionLoad(s.id));
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  async function findSessionFile(r: SessionPreviewRow): Promise<SessionPreviewRow | null> {
+    try {
+      return await backend().namedSessionFind(r.id);
+    } catch (e) {
+      say(errorText(e));
+      return null;
+    }
+  }
+
+  function closeSessionPreview(): void {
+    sessionPreview = null;
+    void backend().namedSessionCancel().catch(() => {});
+    grid?.focus();
+  }
+
+  /** Put a tab back as the session had it. `t` may be replaced (a read setting that needs the file opened again). */
+  async function placeSessionTab(t0: Tab, place: import("./lib/backend").SessionTabPlace, known: boolean): Promise<Tab> {
+    let t = t0;
+    const at = (): number => tabs.indexOf(t);
+    const waitRead = async (x: Tab): Promise<boolean> => {
+      for (let k = 0; k < 600 && !x.info.indexed && !x.info.error; k++) await new Promise((r) => setTimeout(r, 100));
+      return x.info.indexed;
+    };
+    if (!(await waitRead(t))) return t;
+    active = at();
+    await tick();
+    if (!known) {
+      // How it was read, when that differs from how it opened (only what the user had chosen is in the session).
+      const want = place.read;
+      const now = { layout: { delimiter: t.info.delimiter, quote: t.info.quote, escape: t.info.escape, merge: t.info.merge, skip_lines: t.info.preamble_lines }, encoding: t.info.encoding, lineByLine: t.info.line_by_line };
+      if (want && !sameRead(now, want)) {
+        const i = at();
+        await reopenTab(t, want.line_by_line, want.layout ?? null, false, want.encoding ?? undefined);
+        const nt = tabs[i];
+        if (nt && nt !== t) {
+          t = nt;
+          if (!(await waitRead(t))) return t;
+          active = at();
+          await tick();
+        }
+      }
+      // Its kept undo history comes back before the view is put back (the view then adds its own step).
+      const uline = await restoreUndo(t);
+      if (uline && !sessionUndoLines.includes(uline)) sessionUndoLines.push(uline);
+      const v = place.view as View | null;
+      if (v) {
+        // Reading and putting a view back must not teach the app a title-row choice for this file.
+        const touched = t.headerTouched;
+        // A file that changed has other rows: its heights are not put back (the view's columns are matched by title).
+        const view: View = place.changed ? { ...v, row_heights: undefined } : v;
+        t.recordView();
+        const start = t.info.history_pos;
+        t.grouping = true;
+        try {
+          await applyViewSteps(view, t, !place.changed);
+        } finally {
+          t.endGroup(start);
+        }
+        t.headerTouched = touched;
+      }
+      if (!place.changed && place.hidden.length) {
+        try {
+          t.update(await backend().hideRuns(t.id, place.hidden), false);
+        } catch {
+          // Left as they were.
+        }
+      }
+    }
+    active = at();
+    await tick();
+    if (!place.changed) {
+      const w = place.place;
+      const row = Math.min(w.row, Math.max(0, t.info.rows - 1));
+      const col = Math.min(w.col, Math.max(0, t.info.cols - 1));
+      grid?.select({ row, col }, { row, col });
+      const blocks = w.blocks.flatMap(([r, c, nr, nc]) => (r < t.info.rows && c < t.info.cols ? [{ row: r, col: c, rows: Math.min(nr, t.info.rows - r), cols: Math.min(nc, t.info.cols - c) }] : []));
+      if (blocks.length && (blocks.length > 1 || blocks[0]!.rows > 1 || blocks[0]!.cols > 1)) t.setBlocks(blocks, { row, col });
+      const rowPx = Math.max(1, grid?.plainRowPx() ?? 22);
+      t.scrollY = Math.max(0, w.top * rowPx);
+      t.scrollX = Math.max(0, t.columns.x(Math.min(w.left, Math.max(0, t.info.cols - 1))) - t.columns.x(Math.min(t.frozenCols, Math.max(0, t.info.cols - 1))));
+      grid?.redraw();
+    }
+    return t;
+  }
+
+  /** Open what was ticked in the preview. Esc stops after the current tab. */
+  async function runSessionLoad(p: SessionPreview, o: { ticked: number[]; mode: OpenMode; putLook: boolean }): Promise<void> {
+    sessionLoading = true;
+    sessionUndoLines = [];
+    let stop = false;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === "Escape") {
+        stop = true;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    const changed: string[] = [];
+    const rel: string[] = [];
+    let done = 0;
+    let skipped = 0;
+    let kept = 0;
+    let stoppedEarly = false;
+    try {
+      if (tabs.length) {
+        prefs.data.sessionOpenMode = o.mode;
+        prefs.save();
+      }
+      if (tabs.length && o.mode === "replace") {
+        // As quit does: unsaved changes are asked about first; Cancel keeps everything as it is.
+        for (let i = tabs.length - 1; i >= 0; i--) {
+          if (!(await closeTab(i))) {
+            await backend().namedSessionCancel().catch(() => {});
+            say("The session was not opened: your tabs are as they were.");
+            return;
+          }
+        }
+      }
+      const look = cleanLook(p.look, prefs.data);
+      if (o.putLook && lookDiffers(look, prefs.data)) {
+        applyLook(look, prefs.data);
+        prefs.data.sessionPutLook = true;
+        prefs.save();
+      } else if (lookDiffers(look, prefs.data)) {
+        prefs.data.sessionPutLook = false;
+        prefs.save();
+      }
+      const rows = openOrder(p.rows, new Set(o.ticked));
+      const made = new Map<number, Tab>();
+      let n = 0;
+      for (const r of rows) {
+        if (stop) {
+          stoppedEarly = true;
+          skipped += rows.length - n;
+          break;
+        }
+        n++;
+        say(`Opening ${n} of ${rows.length}: ${r.name}`);
+        try {
+          const { opened: op, place } = await backend().namedSessionOpenTab(r.id);
+          if (!op.doc) {
+            opened(op);
+            // An import screen waits for the user: the rest stay unopened.
+            skipped += rows.length - n;
+            break;
+          }
+          const known = tabs.some((x) => x.id === op.doc!.id);
+          if (!known) opened(op);
+          let t = tabs.find((x) => x.id === op.doc!.id);
+          if (!t) continue;
+          t = await placeSessionTab(t, place, known);
+          if (!tabs.includes(t)) continue;
+          made.set(r.id, t);
+          done++;
+          if (place.changed) changed.push(r.name);
+          if (place.rel_used) rel.push(r.name);
+          if (r.window !== 0 && !stop) {
+            // Window 1's tabs go to the second window once the main ones are open; one that cannot go stays here.
+            active = tabs.indexOf(t);
+            await tick();
+            await moveTabToWindow();
+            if (tabs.includes(t)) kept++;
+          }
+        } catch (e) {
+          skipped++;
+          say(`${r.name}: ${errorText(e)}`);
+        }
+      }
+      const front = rows.find((r) => r.active && made.has(r.id));
+      const ft = front ? made.get(front.id) : undefined;
+      if (ft && tabs.includes(ft)) active = tabs.indexOf(ft);
+      sessionInfo = await backend().namedSessionFinish(done > 0).catch(() => sessionInfo);
+      void loadStartSessions();
+      say(loadSummary({ opened: done, changed, rel, skipped, stopped: stoppedEarly, kept, notes: sessionUndoLines }));
+    } finally {
+      window.removeEventListener("keydown", onKey, true);
+      sessionLoading = false;
+      void tick().then(() => grid?.focus());
+    }
+  }
+
+  async function pinRecentSession(s: RecentSession, on: boolean): Promise<void> {
+    try {
+      await backend().recentSessionPin(s.id, on);
+    } catch (e) {
+      say(errorText(e));
+    }
+    void loadStartSessions();
+  }
+
+  function renameRecentSession(s: RecentSession): Promise<void> {
+    prompt = {
+      title: "Rename session",
+      label: "Name",
+      value: s.name.replace(/\.ndsession$/i, ""),
+      note: "The session file is renamed in its own folder (never replacing another file).",
+      check: (v) => (!v.trim() ? "Give the session a name." : ""),
+      done: (name) => {
+        void backend()
+          .recentSessionRename(s.id, name.trim())
+          .then(() => void loadStartSessions())
+          .catch((e) => say(errorText(e)));
+      },
+    };
+    return Promise.resolve();
+  }
+
+  async function showRecentSession(s: RecentSession): Promise<void> {
+    let allow = false;
+    if (s.network) {
+      const a = await ask("This session is on a network drive", "Showing it in File Explorer touches the network. Show it anyway?", [{ id: "show", label: "Show it", primary: true }, { id: "no", label: "Cancel" }], "no");
+      if (a !== "show") return;
+      allow = true;
+    }
+    try {
+      await backend().recentSessionShow(s.id, allow);
+    } catch (e) {
+      say(errorText(e));
+    }
+  }
+
+  async function removeRecentSessions(ids: string[]): Promise<void> {
+    try {
+      await backend().recentSessionRemove(ids);
+    } catch (e) {
+      say(errorText(e));
+    }
+    await loadStartSessions();
+  }
+
+  async function clearRecentSessions(): Promise<void> {
+    const a = await ask(
+      "Forget all recent sessions?",
+      "This empties the list of recent sessions, pinned ones too. No session file is deleted or changed.",
+      [{ id: "clear", label: "Forget all", danger: true }, { id: "keep", label: "Cancel", primary: true }],
+      "keep",
+    );
+    if (a !== "clear") return;
+    try {
+      await backend().recentSessionClear();
+      say("Forgot all recent sessions.");
+    } catch (e) {
+      say(errorText(e));
+    }
+    await loadStartSessions();
   }
 
   /** The quit question is open (a second close request meanwhile is ignored). */
@@ -2222,6 +2749,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         if (a !== "quit") return;
       }
       await Promise.all(tabs.filter((t) => !t.info.modified).map((t) => rememberTab(t)));
+      // Undo history of tabs with nothing unsaved is kept for next time (at most 10 s; the next start says what was skipped).
+      if (prefs.data.keepUndo) {
+        const keep = await Promise.all(
+          tabs.filter((t) => shouldKeep(true, t.info.modified, !!t.info.path) && (t.info.can_undo || t.info.can_redo)).map(async (t) => ({ doc: t.id, page: journalPage(await backend().checkpointList(t.id).catch(() => [])) })),
+        );
+        if (keep.length) await backend().journalKeepAll(keep).catch(() => 0);
+      }
+      // The session in use, when it asked to be written again at quit (the app decides; errors never stop a quit).
+      if (sessionInfo.name) await backend().namedSessionQuit(await sessionTabsOf(), lookOf(prefs.data)).catch(() => null);
       await saveSession(true);
       const reply = await backend().quitApp(r.docs.map((d) => ({ id: d.id, generation: d.generation }))).catch(() => "exiting");
       if (reply !== "ask_again") return;
@@ -2246,6 +2782,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (!t) return;
     if (c.direct && now?.direct) {
       if (await apply((x) => backend().encodingApply(x.id, c.label), true, t)) {
+        chosenEncodings.set(t, c.label);
         encodingOpen = false;
         say(`The file is read as ${c.name} now. Ctrl+Z reads it as before. Save keeps its bytes as they are; use Save As to write it in another encoding.`);
       }
@@ -2305,6 +2842,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       }
       await backend().closeDocument(t.id).catch(() => {});
       const nt = new Tab(d, DEFAULT_COL_WIDTH);
+      if (encoding) chosenEncodings.set(nt, encoding);
       // Another layout means other columns: guess the header row afresh.
       nt.header = fresh ? false : t.header;
       nt.headerTouched = !fresh;
@@ -8874,6 +9412,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     { id: "file.recent", label: "Open &recent files…", keys: ["Ctrl+Shift+O"], run: () => void loadRecent().then(() => (recentOpen = true)) },
     { id: "file.recentRemove", label: "Remove files from the recent list…", run: () => void loadRecent().then(() => (recentOpen = true)) },
     { id: "file.recentClear", label: "Clear recent files…", run: () => void clearRecent() },
+    { id: "file.sessionSave", label: "Save session", keys: ["Ctrl+Alt+Shift+S"], run: () => void saveNamedSession(false), enabled: () => !SECOND_WINDOW && tabs.length > 0 },
+    { id: "file.sessionSaveAs", label: "Save session as…", run: () => void saveNamedSession(true), enabled: () => !SECOND_WINDOW && tabs.length > 0 },
+    { id: "file.sessionOpen", label: "Open session…", keys: ["Ctrl+Alt+O"], run: () => void openNamedSession(), enabled: () => !SECOND_WINDOW && !sessionLoading },
+    { id: "file.recentSessions", label: "Recent sessions…", run: () => { void loadStartSessions(); recentSessionsOpen = true; }, enabled: () => !SECOND_WINDOW && !sessionLoading },
+    { id: "file.sessionClose", label: "Close session", run: () => void closeNamedSession(), enabled: () => !!sessionInfo.name },
+    { id: "file.clearUndo", label: "Clear undo history", run: () => void clearUndo(), enabled: () => !!tab && (tab.info.can_undo || tab.info.can_redo || !!tab.info.path) },
+    { id: "file.sessionUpdate", label: "Update this session when I quit", run: () => void toggleSessionUpdate(), enabled: () => !!sessionInfo.name, checked: () => sessionInfo.update_on_quit },
     { id: "file.openEncrypted", label: "Open an &encrypted file…", run: () => { encryptMode = "open"; } },
     { id: "file.saveEncrypted", label: "Save an encr&ypted copy…", run: () => { encryptMode = "save"; }, enabled: ready },
     { id: "file.openSqlite", label: "Open a table from a &database or GeoPackage…", run: () => { sqliteStart = null; sqliteMode = "open"; } },
@@ -9366,7 +9911,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   reg.setOverrides(cleanShortcuts(prefs.data.shortcuts, (id) => !!reg.get(id)));
 
   const menus: Menu[] = [
-    { label: "&File", items: ["file.new", "file.open", "file.recent", "file.recentRemove", "file.recentClear", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.recoveryFiles", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
+    { label: "&File", items: ["file.new", "file.open", "file.recent", "file.recentRemove", "file.recentClear", "-", "file.sessionOpen", "file.sessionSave", "file.sessionSaveAs", "file.recentSessions", "file.sessionClose", "file.sessionUpdate", "-", "file.save", "file.saveAs", "file.saveAll", "-", "file.import", "file.importClipboard", "file.importNotes", "file.export", "file.safeCopy", "-", "file.openEncrypted", "file.saveEncrypted", "file.openSqlite", "file.saveSqlite", "-", "file.print", "file.printSel", "file.pdf", "file.mail", "-", "file.layout", "file.reopenLines", "file.readOnly", "file.private", "file.privateFolder", "file.revert", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.showFolder", "file.copyPath", "file.checkDisk", "-", "file.recover", "file.recoveryFiles", "file.versions", "-", "window.moveToNew", "window.moveToMain", "-", "file.options", "-", "file.close", "file.closeOthers", "file.closeUnchanged", "file.reopenClosed", "file.quit"] },
     {
       label: "&Edit",
       items: [
@@ -9435,7 +9980,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   const contextItems: Record<string, string[]> = {
     tabcolour: [...TAB_COLOURS.map((c) => `file.tabColour.${c.name}`), "-", "file.tabColour.none"],
     totals: [...TOTAL_CHOICES.map(([c]) => `view.total.${c}`), "view.total.auto", "-", "view.copyTotal", "view.copyTotals", "-", "view.totalsRow"],
-    tab: ["file.save", "file.saveAs", "-", "data.compareLists", "data.patchSave", "data.patchApply", "tools.encoding", "edit.checkpoint", "edit.sinceCheckpoint", "data.pivotRefresh", "view.panelSteps", "tools.recipe", "tools.recipeFiles", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.copyPath", "file.showFolder", "format.forgetHeader", "-", "window.moveTabLeft", "window.moveTabRight", "window.moveToNew", "window.moveToMain", "-", "file.close", "file.closeOthers", "file.closeRight", "file.closeUnchanged", "file.reopenClosed"],
+    tab: ["file.save", "file.saveAs", "-", "file.sessionSave", "file.sessionSaveAs", "file.sessionOpen", "-", "file.clearUndo", "data.compareLists", "data.patchSave", "data.patchApply", "tools.encoding", "edit.checkpoint", "edit.sinceCheckpoint", "data.pivotRefresh", "view.panelSteps", "tools.recipe", "tools.recipeFiles", "-", "file.rename", "file.duplicate", "file.duplicateShown", "file.duplicateHidden", "file.tabColour", "file.copyPath", "file.showFolder", "format.forgetHeader", "-", "window.moveTabLeft", "window.moveTabRight", "window.moveToNew", "window.moveToMain", "-", "file.close", "file.closeOthers", "file.closeRight", "file.closeUnchanged", "file.reopenClosed"],
     cell: ["data.countsShow", "data.countsHide", "-", "edit.cut", "edit.copy", "edit.copyWithNames", "edit.copyHidden", "edit.paste", "edit.pasteNames", "edit.moveCut", "edit.cancelCut", "edit.pasteSpecial", "format.pasteLook", "edit.copyToTab", "edit.moveToTab", "edit.clear", "-", "edit.cell", "edit.pickList", "edit.note", "edit.gotoSpecial", "view.panelRecord", "data.repairRow", "data.checkDates", "data.reviewDates", "data.nextDate", "data.dateMarksOff", "data.nextLeftBlank", "data.fillMarksOff", "edit.checkpoint", "edit.sinceCheckpoint", "-", "find.thisValue", "find.replaceValue", "find.allInColumn", "find.ghosts", "-", "data.filterBySel", "data.sortAsc", "data.sortDesc", "data.orderFromCells", "data.gaps", "clean.matrixHere", "view.totalsRow", "-", "insert.cellsAsk", "insert.copied", "edit.deleteCellsAsk", "-", "insert.rowsAbove", "insert.rowsBelow", "edit.deleteRows", "-", "insert.colsLeft", "insert.colsRight", "edit.deleteCols", "-", "format.hideRows", "format.hideCols", "-", "edit.fillDown", "edit.fillRight", "-", "view.showEdits", "edit.changes", "-", "data.nextProblem", "data.diffNext", "data.diffPrev", "data.diffClear", "-", "file.printSel"],
     row: ["edit.cut", "edit.copy", "edit.paste", "edit.moveCut", "edit.cancelCut", "-", "view.panelRecord", "-", "insert.rowsAbove", "insert.rowsBelow", "insert.rowsMany", "insert.copied", "edit.deleteRows", "-", "edit.moveRowsUp", "edit.moveRowsDown", "edit.copyToTab", "edit.moveToTab", "-", "format.hideRows", "format.showRows", "tools.deleteHidden", "-", "format.rowHeightSet", "format.rowHeightFit", "format.rowHeightReset", "-", "data.shuffle", "data.repairRow", "data.ragged", "-", "format.makeHeader", "data.headersStartHere", "data.setAsideFoot", "-", "edit.clear"],
     type: ["col.typeAuto", "col.typeText", "col.typeNumber", "col.typeDate", "col.typeDateDmy", "col.typeDateMdy", "col.typeId"],
@@ -10686,6 +11231,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     } else {
       backend().onOpened(() => void takeOpened());
       void takeOpened();
+      // A session file Windows handed the app: its list shows first, nothing opens by itself.
+      backend().onSessionOffered(() => void sessionOffered());
+      void sessionOffered();
+      void loadStartSessions();
     }
     backend().onAgentGoto((g) => {
       const i = tabs.findIndex((t) => t.id === g.doc);
@@ -10698,6 +11247,8 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       .appInfo()
       .then((i) => (info = i));
     void loadRecent();
+    // What the last quit could not keep of the undo history, said once.
+    if (!SECOND_WINDOW) void backend().journalNotes().then((l) => { if (l.length) say(l.join(" ")); }).catch(() => {});
     backend().onCloseRequested(() => void quit());
     // Work left unsaved by a run that stopped is offered back once, at
     // start; otherwise the files open last time are.
@@ -11400,6 +11951,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
               <RecentMenu x={recentMenu.x} y={recentMenu.y} entries={startMenu(recentMenu.r)} onClose={() => (recentMenu = null)} />
             {/if}
           {/if}
+          {#if startSessions.length}
+            <h2>Sessions</h2>
+            <ul class="recent" aria-label="Sessions">
+              {#each startSessions as s (s.id)}
+                <li><button type="button" title={`${s.name}: ${s.tabs} ${s.tabs === 1 ? "tab" : "tabs"}`} onclick={() => void loadRecentSession(s)}><span class="name">{s.pinned ? "★ " : ""}{s.name}</span> <span class="muted">{s.tabs} {s.tabs === 1 ? "tab" : "tabs"}</span></button></li>
+              {/each}
+            </ul>
+            <p class="hint"><button type="button" class="recent-more" onclick={() => (recentSessionsOpen = true)}>{startSessions.length} of {startSessionsTotal}: all sessions</button></p>
+          {/if}
           <p class="hint">Alt+Q searches every command.</p>
         </div>
       </div>
@@ -11496,6 +12056,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       <span>Ready</span>
     {/if}
     <span class="spacer"></span>
+    {#if sessionInfo.name}<span class="muted" title="The session in use: Save session writes it again. File > Close session stops using it.">Session: {sessionInfo.name}</span>{/if}
     {#if findOpen && tab && tab.findCount !== null}<span class="muted" title="Cells that match the find bar's search">Find: {tab.findCount.toLocaleString()}</span>{/if}
     {#if extendMode}<button type="button" class="small" title="Arrow keys grow the selection. Click to end (or F8, or Esc)." onclick={() => toggleExtend()}>Extend selection</button>{/if}
     {#if tab?.diffOn}
@@ -11834,6 +12395,40 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   />
 {/if}
 
+{#if sessionSaveAsk}
+  <SessionSaveDialog
+    name={sessionInfo.name?.replace(/\.ndsession$/i, "") ?? "Session"}
+    layoutOnly={prefs.data.sessionLayoutOnly}
+    updateOnQuit={sessionInfo.update_on_quit}
+    onSave={saveFromBox}
+    onClose={() => (sessionSaveAsk = null)}
+  />
+{/if}
+{#if sessionPreview}
+  {@const sp = sessionPreview}
+  <SessionDialog
+    preview={sp}
+    tabsOpen={tabs.length > 0}
+    mode={prefs.data.sessionOpenMode}
+    lookDiffers={lookDiffers(cleanLook(sessionPreview?.look, prefs.data), prefs.data)}
+    putLook={prefs.data.sessionPutLook}
+    onFind={findSessionFile}
+    onOpen={(o) => { const keep = sp; sessionPreview = null; void runSessionLoad(keep, o); }}
+    onClose={closeSessionPreview}
+  />
+{/if}
+{#if recentSessionsOpen}
+  <RecentSessionsDialog
+    version={recentSessionsVersion}
+    onLoad={(s) => void loadRecentSession(s)}
+    onPin={pinRecentSession}
+    onRename={renameRecentSession}
+    onShow={showRecentSession}
+    onRemove={removeRecentSessions}
+    onClear={() => void clearRecentSessions()}
+    onClose={() => { recentSessionsOpen = false; grid?.focus(); }}
+  />
+{/if}
 {#if recentOpen}
   <RecentDialog version={recentVersion} openDocs={openDocs()} onOpen={(list) => void openRecentMany(list)} onOpenKeep={(r) => void openRecentMany([r], true)} onRemove={removeRecent} onClear={() => void clearRecent()} onClose={() => { recentOpen = false; grid?.focus(); }} />
 {/if}

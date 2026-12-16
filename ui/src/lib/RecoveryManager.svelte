@@ -5,7 +5,7 @@
   // backend; it shows a name, a short folder and an id, never a full path.
   // Deleting is permanent (no Recycle Bin) and always asks first, saying how
   // many and how much. A copy a tab is using cannot be ticked or deleted.
-  import { backend, errorText, type DocInfo } from "./backend";
+  import { backend, errorText, type DocInfo, type JournalKept } from "./backend";
   import type { DialogButton } from "./Dialog.svelte";
   import FormShell from "./FormShell.svelte";
   import RecentMenu from "./RecentMenu.svelte";
@@ -43,6 +43,16 @@
   let shown = $state<Record<ManagedKind, number>>({ unsaved: PAGE, earlier: PAGE });
   let menu = $state<{ x: number; y: number; r: ManagedItem } | null>(null);
   let busy = $state(false);
+  /** Undo history kept after closing (a simple list: name, folder, size, date, Delete). */
+  let undoKept = $state<JournalKept[]>([]);
+  async function loadKept(): Promise<void> {
+    undoKept = await backend().journalList().catch(() => []);
+  }
+  async function deleteKept(k: JournalKept): Promise<void> {
+    await backend().journalDelete(k.id).catch((e: unknown) => say(errorText(e)));
+    await loadKept();
+  }
+  void loadKept();
 
   async function load(): Promise<void> {
     try {
@@ -336,6 +346,21 @@
       {@render list("earlier", earlier, totals.earlier_count, totals.earlier_bytes, "Earlier saves")}
     {/if}
   {/if}
+  <h3 class="kept-h">Kept undo history</h3>
+  {#if undoKept.length}
+    <ul class="kept" aria-label="Kept undo history">
+      {#each undoKept as k (k.id)}
+        <li>
+          <span class="kn">{k.name}</span>
+          <span class="kf">{k.folder}</span>
+          <span class="kd">{size(k.bytes)}, {new Date(k.saved).toLocaleDateString()}</span>
+          <button type="button" onclick={() => void deleteKept(k)}>Delete</button>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="note">No undo history is kept. Closing a saved file keeps its undo history for up to 30 days (Options turns this off).</p>
+  {/if}
   {#if menu}
     <RecentMenu x={menu.x} y={menu.y} entries={entries(menu.r)} onClose={() => (menu = null)} />
   {/if}
@@ -451,5 +476,29 @@
   }
   .older input {
     width: 4.5em;
+  }
+  .kept-h {
+    margin: 12px 0 4px;
+  }
+  .kept {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .kept li {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 3px 6px;
+  }
+  .kn {
+    font-weight: 600;
+  }
+  .kf,
+  .kd {
+    color: var(--muted);
+  }
+  .kd {
+    margin-left: auto;
   }
 </style>

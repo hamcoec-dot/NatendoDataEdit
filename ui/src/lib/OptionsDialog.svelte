@@ -32,6 +32,21 @@
     }
   }
 
+  let undoNote = $state("");
+  function keepUndoChanged(): void {
+    prefs.save();
+    // Turning it off deletes what was kept.
+    if (!prefs.data.keepUndo) void backend().journalClearAll().then(() => (undoNote = "Deleted all kept undo history.")).catch((e) => (undoNote = errorText(e)));
+  }
+  async function deleteUndo(): Promise<void> {
+    try {
+      await backend().journalClearAll();
+      undoNote = "Deleted all kept undo history.";
+    } catch (e) {
+      undoNote = errorText(e);
+    }
+  }
+
   let types = $state<FileType[]>([]);
   let chosen = $state<Record<string, boolean>>({});
   let agent = $state<AgentStatus>({ on: false, port: null });
@@ -177,6 +192,12 @@
     <p class="note">
       A file looks private when a column holds things like Social Security numbers, birth dates, phone numbers, e-mail or street addresses. Tools › Private data offers a share-safe copy instead. For files that should leave no trace on this computer, use File › Private file mode: no recovery copies, no earlier saves, not in the recent files, and the clipboard is cleared when the tab closes.
     </p>
+    <label class="row"><input type="checkbox" bind:checked={prefs.data.keepUndo} onchange={keepUndoChanged} /> Keep undo history after closing</label>
+    <p class="note">Undo history kept after closing holds earlier values of cells you changed or deleted, encrypted, for up to 30 days. Private and encrypted files never keep any. Turning this off deletes what was kept.</p>
+    <div class="row">
+      <button type="button" onclick={() => void deleteUndo()}>Delete all undo history</button>
+      {#if undoNote}<span class="note">{undoNote}</span>{/if}
+    </div>
   </fieldset>
   <fieldset>
     <legend>Log files</legend>

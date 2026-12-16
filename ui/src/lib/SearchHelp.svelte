@@ -4,8 +4,9 @@
   // hide; Esc inside it hides it. The same search runs in both boxes.
   interface Props {
     /** "recovery" adds size: and says dates mean when the copy was kept. */
-    where: "recent" | "recovery";
+    where: "recent" | "recovery" | "sessions";
   }
+  import { SESSION_SEARCH_EXTRA } from "./sessions";
   let { where }: Props = $props();
   let open = $state(false);
   const examples: { q: string; says: string }[] = $derived([
@@ -17,6 +18,7 @@
     { q: "ext:csv,tsv folder:elections", says: "file type and folder (name: too)" },
     where === "recovery" ? { q: "saved:>2026-12-01 size:>10mb", says: "kept after that day, and over 10 MB (B, KB, MB, GB)" } : { q: "opened:>2026-12-01", says: "opened after that day (also 7d, 2w, 3m back, and 12/1/2026)" },
     { q: "(roster OR ballots) NOT old", says: "brackets group" },
+    ...(where === "sessions" ? SESSION_SEARCH_EXTRA.map((x) => ({ q: x.q, says: x.says })) : []),
   ]);
 </script>
 

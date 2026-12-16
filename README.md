@@ -23,6 +23,7 @@ touch.
 - [Features](#features)
   - [Opening and saving](#opening-and-saving)
   - [The grid](#the-grid)
+  - [Sessions](#sessions)
   - [Editing](#editing)
   - [Find, sort and filter](#find-sort-and-filter)
   - [Seeing what is in the data](#seeing-what-is-in-the-data)
@@ -705,6 +706,65 @@ everything is also in command search.
   cells is refused. Sorting, filtering and renaming still work. A small
   padlock shows in the heading; protection follows the column when columns
   move and is saved with views.
+
+### Sessions
+
+- **Saved sessions**: File > Save session (Ctrl+Alt+Shift+S) keeps the open
+  tabs as a small `.ndsession` file you can open again later, on this or
+  another PC: which files were open, in what order and which was in front,
+  and how each tab looked (column widths, hidden columns, frozen panes, sort,
+  filter, highlight rules, data checks, formats, hand-hidden rows, row
+  heights, selection and scroll place), the layout you chose in the file
+  layout and encoding screens, and which tabs were in a second window. The
+  save box is a name and Save (sessions go in Documents\Natendo Sessions);
+  File > Save session as… saves under a new name, and "Save somewhere else…"
+  under More options uses the system's Save box. An existing name asks before
+  it is replaced. File > Open session… (Ctrl+Alt+O) opens one. Saving first asks about files with unsaved changes: **Save the
+  files first** (the normal save, so Undo still works afterwards), **Save the
+  session anyway** (they reopen as last saved) or Cancel. Under More options
+  in the save box: **Leave out filters and rules (layout only)**, for sessions
+  you share, and **Update this session when I quit** (tabs you close are left
+  out next time). File > Close session stops using it; the tabs stay open, and
+  the status bar shows "Session: name" while one is in use.
+- **Opening a session** always shows its list first, and nothing opens until
+  you press Open: each file with its state (changed since, missing, already
+  open, encrypted, network), tick boxes to skip some, **Find it…** for a
+  missing file, and **Replace open tabs** or **Add to open tabs** when tabs
+  are open (remembered). A file unchanged since the save comes back exactly;
+  one changed since gets its view by column title and says so (rows hidden by
+  hand, row heights and selection are not put back). The zoom and look come
+  back only when you tick "Also put back the zoom and look". Esc stops after
+  the current tab. A double-clicked, dropped or second-launched `.ndsession`
+  file only shows this list.
+- **Recent sessions** (File > Recent sessions…, and the Sessions list on the
+  start page): the newest 15, with a search over the last 1,000 using the
+  same power search as Open recent (words, `OR`, `NOT`, brackets, quotes,
+  `*` and `?`, `name:`, `folder:`, `opened:`, `saved:`), plus `has:turnout.csv`
+  (a session holding a file of that name) and `tabs:>5`. Click the arrow to
+  see a session's files. Enter or a double-click shows its list; right-click
+  for Pin to top, Rename, Show in folder and Remove from list; Forget all asks
+  first and takes pinned ones too. The list is local only and never reads a
+  session file or the network while you browse.
+- **What a session keeps and what it does not**: file paths (and the path
+  from the session's folder, so a folder of files and its session can move
+  together) and settings only, never cell data. Filters, highlight rules and
+  data checks keep the text you typed in them unless you tick layout only.
+  Private tabs are left out. Encrypted tabs keep their layout only, never a
+  password. Network files are never touched until you tick them and press
+  Open; device paths are refused. A session from someone else is read as
+  data, with its size and tab count capped. It never changes a privacy or
+  safety setting; only the zoom, theme and other looks can come back, and
+  only if you tick it. Undo history is not in the session file; see Undo
+  history kept after closing below.
+- **Undo history kept after closing**: when you close a saved file (or quit),
+  its undo history is kept, encrypted, for up to 30 days, and comes back when
+  the file is opened again (also from a session or at start-up), so Ctrl+Z
+  still works. It holds earlier values of cells you changed or deleted. Files
+  in private file mode and encrypted files keep none. Options > Private data
+  turns it off (which deletes what was kept) and has Delete all undo history;
+  File > Recovery files lists what is kept, with Delete for each; Clear undo
+  history (tab right-click, or Alt+Q) clears one tab's. If the app could not
+  keep some at quit, the next start says so.
 
 ### Editing
 

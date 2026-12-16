@@ -85,6 +85,14 @@ export interface PrefsData {
   csvFormulaGuardSplit: boolean;
   /** Searches saved by name in the find bar (only when Save is pressed). */
   savedSearches: SavedSearch[];
+  /** Save session: leave out filters and rules (for sessions that are shared). */
+  sessionLayoutOnly: boolean;
+  /** Open session with tabs open: replace them or add to them. */
+  sessionOpenMode: "replace" | "add";
+  /** Open session: also put back the zoom and look (only asked when they differ). */
+  sessionPutLook: boolean;
+  /** Keep a closed tab's undo history (encrypted, 30 days) so it comes back when the file is opened again. */
+  keepUndo: boolean;
 }
 
 export type TotalKind = "sum" | "average" | "count" | "numbers" | "min" | "max" | "distinct" | "chars";
@@ -180,6 +188,10 @@ const DEFAULTS: PrefsData = {
   csvFormulaGuard: true,
   csvFormulaGuardSplit: false,
   savedSearches: [],
+  sessionLayoutOnly: false,
+  sessionOpenMode: "replace",
+  sessionPutLook: false,
+  keepUndo: true,
 };
 
 function load(): PrefsData {
@@ -233,6 +245,10 @@ export function parsePrefs(raw: string | null): PrefsData {
       csvFormulaGuard: p.csvFormulaGuard !== false,
       csvFormulaGuardSplit: p.csvFormulaGuardSplit === true,
       savedSearches: savedSearches(p.savedSearches),
+      sessionLayoutOnly: p.sessionLayoutOnly === true,
+      sessionOpenMode: p.sessionOpenMode === "add" ? "add" : "replace",
+      sessionPutLook: p.sessionPutLook === true,
+      keepUndo: p.keepUndo !== false,
       autosaveMinutes: typeof p.autosaveMinutes === "number" && Number.isFinite(p.autosaveMinutes) ? Math.min(60, Math.max(1, Math.round(p.autosaveMinutes))) : 2,
     };
   } catch {

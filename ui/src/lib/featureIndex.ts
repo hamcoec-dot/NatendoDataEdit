@@ -104,6 +104,11 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "zipped and gzipped files": ["file.open", "file.recent"],
   "pick up where you left off": ["file.options", "file.recent"],
   "recent files": ["file.recent", "file.recentRemove", "file.recentClear"],
+  "saved sessions": ["file.sessionSave", "file.sessionSaveAs", "file.sessionClose", "file.sessionUpdate"],
+  "opening a session": ["file.sessionOpen"],
+  "recent sessions": ["file.recentSessions"],
+  "undo history kept after closing": ["file.clearUndo", "file.recoveryFiles", "file.options"],
+  "what a session keeps and what it does not": ["file.sessionSave", "file.sessionOpen"],
   "power search open recent and recovery files": ["file.recent", "file.recoveryFiles"],
   // The grid
   "a spreadsheet style grid that stays": ["help.keys", "edit.repeat", "data.filter"],
