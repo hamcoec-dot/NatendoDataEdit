@@ -381,6 +381,63 @@ impl Document {
         Ok(pos.len() as u64)
     }
 
+    /// The rows hidden by hand, as runs `[start, end)` of row numbers in the
+    /// whole table (shown or not, title row included). `None` when there
+    /// are more than `max_runs` runs (the caller leaves them out).
+    pub fn hidden_runs(&self, max_runs: usize) -> Option<Vec<(u64, u64)>> {
+        let Some(bits) = self.hidden_bits() else {
+            return Some(Vec::new());
+        };
+        let mut runs: Vec<(u64, u64)> = Vec::new();
+        for (p, id) in self.ids().enumerate() {
+            let hidden = bits
+                .get((id >> 6) as usize)
+                .is_some_and(|w| (w >> (id & 63)) & 1 == 1);
+            if !hidden {
+                continue;
+            }
+            let p = p as u64;
+            match runs.last_mut() {
+                Some(last) if last.1 == p => last.1 = p + 1,
+                _ => {
+                    if runs.len() >= max_runs {
+                        return None;
+                    }
+                    runs.push((p, p + 1));
+                }
+            }
+        }
+        Some(runs)
+    }
+
+    /// Hide rows by their number in the whole table (runs `[start, end)`,
+    /// as [`Document::hidden_runs`] gives them), on top of those hidden
+    /// already (one undo step). Runs past the end are cut. Returns how many
+    /// rows are hidden now that were not.
+    pub fn hide_runs(&mut self, runs: &[(u64, u64)]) -> Result<u64, Error> {
+        self.ready_for_bulk()?;
+        let total = self.total_rows();
+        let words = (self.next_row_id() as usize).div_ceil(64);
+        let mut bits: Vec<u64> = self.hidden_bits().map(|h| h.to_vec()).unwrap_or_default();
+        bits.resize(words.max(bits.len()), 0);
+        let mut added = 0u64;
+        for &(a, b) in runs {
+            for p in a.min(total)..b.min(total) {
+                let id = self.doc_id_at(p).ok_or(Error::OutOfRange)?;
+                let w = &mut bits[(id >> 6) as usize];
+                let m = 1u64 << (id & 63);
+                if *w & m == 0 {
+                    *w |= m;
+                    added += 1;
+                }
+            }
+        }
+        if added > 0 {
+            self.set_hidden(Some(Arc::new(bits)));
+        }
+        Ok(added)
+    }
+
     /// How many rows the person hid by hand lie just above shown row `row`
     /// (`row` = the shown row count: after the last one). The rest of that
     /// gap is filtered out.
@@ -551,6 +608,33 @@ mod tests {
         assert_eq!(d.row_count(), 4);
         let gaps: Vec<u64> = (0..=4).map(|r| d.hidden_by_hand_before(r)).collect();
         assert_eq!(gaps, [0, 0, 0, 1, 0]);
+    }
+
+    /// Saved sessions keep rows hidden by hand as runs of row numbers: read
+    /// back and put on a fresh copy, the same rows are hidden (one undo step).
+    #[test]
+    fn hidden_runs_round_trip_onto_a_fresh_copy() {
+        let text: String = (0..200).map(|i| format!("{i}\n")).collect();
+        let mut d = doc(&text);
+        assert_eq!(d.hidden_runs(10), Some(vec![]));
+        // Shown-row positions: hide 3..6, then 10 (shown row 7 now), then the last row.
+        d.hide_rows(3, 3).unwrap();
+        d.hide_rows(7, 1).unwrap();
+        d.hide_rows(d.row_count() - 1, 1).unwrap();
+        let runs = d.hidden_runs(10).unwrap();
+        assert_eq!(runs, vec![(3, 6), (10, 11), (199, 200)]);
+        assert_eq!(d.hidden_runs(2), None, "over the cap: left out");
+        let mut fresh = doc(&text);
+        let pos = fresh.history_pos();
+        assert_eq!(fresh.hide_runs(&runs).unwrap(), 5);
+        assert_eq!(fresh.hidden_runs(10).unwrap(), runs);
+        assert_eq!(col(&fresh, 0), col(&d, 0));
+        // Past the end is cut; again on top adds nothing.
+        assert_eq!(fresh.hide_runs(&[(198, 5_000), (3, 6)]).unwrap(), 1);
+        assert!(fresh.undo());
+        assert!(fresh.undo());
+        assert_eq!(fresh.history_pos(), pos);
+        assert_eq!(fresh.hidden_rows(), 0);
     }
 
     #[test]
