@@ -14,6 +14,7 @@ mod docs;
 mod drops;
 mod extras;
 mod imports;
+mod journal;
 mod links;
 #[cfg(test)]
 mod lockaudit;
