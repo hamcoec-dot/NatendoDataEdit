@@ -31,12 +31,14 @@
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --unregister-file-types'
 !macroend
 
-; After uninstall (not an update): remove recovery copies and earlier saves,
+; After uninstall (not an update): remove recovery copies, earlier saves and
+; kept undo history,
 ; which hold copies of the user's data in the app's private folder.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     SetShellVarContext current
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}\recovery"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}\versions"
+    RmDir /r "$LOCALAPPDATA\${BUNDLEID}\journal"
   ${EndIf}
 !macroend
