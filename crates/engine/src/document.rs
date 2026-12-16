@@ -27,6 +27,8 @@ mod move_tests;
 pub mod ragged;
 mod rebase;
 pub use rebase::HistoryKept;
+mod journal;
+pub use journal::ImportedHistory;
 pub mod duplicate;
 #[cfg(test)]
 mod duplicate_tests;
