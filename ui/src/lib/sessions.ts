@@ -175,3 +175,12 @@ export function fillTitles<T extends { title: string }>(columns: T[], names: str
     return /^Column \d+$/.test(c.title) && v ? { ...c, title: v } : c;
   });
 }
+
+/** Quit asks "Save these tabs as a session?" only for 4 or more tabs a session can keep, never from the second
+ *  window, never when the session in use updates itself at quit, and not when that session already holds the same
+ *  files in the same order (`current` is null when that is not known: then it asks). */
+export function shouldAskSessionOnQuit(o: { pref: boolean; secondWindow: boolean; keepable: string[]; autoUpdate: boolean; current: string[] | null }): boolean {
+  if (!o.pref || o.secondWindow || o.autoUpdate || o.keepable.length < 4) return false;
+  const c = o.current;
+  return !(c && c.length === o.keepable.length && c.every((n, i) => n === o.keepable[i]));
+}

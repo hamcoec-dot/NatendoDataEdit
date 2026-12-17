@@ -337,6 +337,110 @@ const url = process.argv[3] || "http://localhost:5391";
   await wait(400);
   ok((await calls()).some((c) => c.startsWith("journalClear:")), "Clear undo history is a command (Alt+Q, tab right-click)");
 
+  // ---- quit with 4+ tabs asks about a session ----
+  const askDlg = ".dialog[role=alertdialog]:has(h2:has-text('Save these tabs as a session?'))";
+  const quitCalls = async () => (await calls()).filter((c) => c.startsWith("quitApp")).length;
+  if (await p.isVisible(recentDlg)) await p.click(`${recentDlg} button:has-text('Cancel')`);
+  await wait(300);
+  await closeAll();
+  await run("file.sessionClose");
+  await p.evaluate(async () => {
+    const n = window.__nde;
+    n.prefs.data.askSessionOnQuit = true;
+    const list = (await n.backend.recentFiles()).items.slice(0, 4);
+    for (const r of list) n.addTab((await n.backend.openRecent(r.id)).doc);
+  });
+  await wait(1500);
+  const four = await tabs();
+  ok(four === 4, `4 files are open for the quit test (${four})`);
+  await run("file.quit");
+  await wait(500);
+  ok(await p.isVisible(askDlg), "quit with 4 tabs asks to save a session");
+  ok(/You have 4 tabs open\. A session lets you open them all again later\./.test((await p.textContent(askDlg)) ?? ""), "the question says how many tabs");
+  await p.keyboard.press("Escape");
+  await wait(400);
+  ok(!(await p.isVisible(askDlg)) && (await quitCalls()) === 0 && (await tabs()) === 4, "Esc (Cancel) keeps the app open");
+  await run("file.quit");
+  await wait(500);
+  await p.getByRole("button", { name: "Don't save" }).click();
+  await wait(600);
+  ok((await quitCalls()) === 1, "Don't save continues the quit");
+  await run("file.quit");
+  await wait(500);
+  await p.locator(`${askDlg} input[type=checkbox]`).check();
+  await p.locator(`${askDlg} button:has-text('Cancel')`).click();
+  await wait(400);
+  ok(await p.evaluate(() => window.__nde.prefs.data.askSessionOnQuit), "Cancel with Don't ask again ticked leaves the setting on");
+  await run("file.quit");
+  await wait(500);
+  await p.locator(`${askDlg} input[type=checkbox]`).check();
+  await p.getByRole("button", { name: "Don't save" }).click();
+  await wait(600);
+  ok(!(await p.evaluate(() => window.__nde.prefs.data.askSessionOnQuit)), "Don't ask again turns the setting off");
+  const q0 = await quitCalls();
+  await run("file.quit");
+  await wait(600);
+  ok(!(await p.isVisible(askDlg)) && (await quitCalls()) === q0 + 1, "with the setting off, quit does not ask");
+  // Save session: box, saved, then quit goes on and the unsaved question lists only what is still unsaved.
+  await p.evaluate(() => {
+    const n = window.__nde;
+    n.prefs.data.askSessionOnQuit = true;
+    n.backend.sessionDialogName = "Quit.ndsession";
+    for (const t of n.tabs.slice(0, 2)) { t.info.modified = true; n.backend.docs.get(t.id).info.modified = true; }
+  });
+  const modNames = await p.evaluate(() => window.__nde.tabs.slice(0, 2).map((t) => t.info.name));
+  await run("file.quit");
+  await wait(500);
+  await p.getByRole("button", { name: "Save session" }).first().click();
+  await wait(500);
+  // The "save the files first?" question of Save session runs as today: keep the files as they are.
+  await p.getByRole("button", { name: /Save the session anyway/ }).click();
+  await wait(500);
+  ok(await p.isVisible(saveDlg), "Save session opens the Save session box");
+  await p.locator(`${saveDlg} button:has-text('Cancel')`).last().click();
+  await wait(500);
+  ok((await quitCalls()) === q0 + 1 && (await tabs()) === 4 && !(await p.isVisible(saveDlg)), `Cancelling the box returns to the app (${await quitCalls()} ${q0} ${await tabs()} ${await p.isVisible(saveDlg)} ${await p.isVisible(askDlg)})`);
+  await run("file.quit");
+  await wait(500);
+  await p.getByRole("button", { name: "Save session" }).first().click();
+  await wait(500);
+  await p.getByRole("button", { name: /Save the session anyway/ }).click();
+  await wait(500);
+  await p.locator(`${saveDlg} input[type=text]`).first().fill("Quit");
+  await p.locator(`${saveDlg} button:has-text('Save')`).last().click();
+  await wait(800);
+  ok((await calls()).some((c) => c.startsWith("namedSessionSave:4") && c.includes(":Quit")), "the session was saved from the box");
+  const unsaved = (await p.isVisible(alert)) ? ((await p.textContent(alert)) ?? "") : "";
+  ok(modNames.every((n) => unsaved.includes(n)) && /2 files have unsaved changes/.test(unsaved), `then the unsaved-files question lists the 2 still-unsaved tabs (${unsaved.slice(0, 120)})`);
+  await p.getByRole("button", { name: "Cancel" }).click();
+  await wait(300);
+  // A session in use that already holds these files in this order: no question.
+  await p.evaluate(() => { for (const t of window.__nde.tabs) { t.info.modified = false; window.__nde.backend.docs.get(t.id).info.modified = false; } });
+  const q1 = await quitCalls();
+  await run("file.quit");
+  await wait(600);
+  ok(!(await p.isVisible(askDlg)) && (await quitCalls()) === q1 + 1, "no question when the session in use already holds the same files");
+  // Only the second window closing never asks.
+  const p2 = await p.context().newPage();
+  await p2.goto(url + (url.includes("?") ? "&" : "?") + "window=2");
+  await p2.waitForTimeout(1200);
+  const p2err = await p2.evaluate(async () => {
+    try {
+      const n = window.__nde;
+      n.prefs.data.askSessionOnQuit = true;
+      for (const r of (await n.backend.recentFiles()).items.slice(0, 4)) n.addTab((await n.backend.openRecent(r.id)).doc);
+      return "";
+    } catch (e) {
+      return JSON.stringify(e);
+    }
+  });
+  if (p2err) console.log("second window setup:", p2err);
+  await p2.waitForTimeout(1200);
+  await p2.evaluate(() => void window.__nde.reg.run("file.quit"));
+  await p2.waitForTimeout(600);
+  ok(!(await p2.isVisible(askDlg)), "closing the second window never asks (the stub cannot open files there; the 4-tab case is in the unit test)");
+  await p2.close();
+
   // ---- Alt+Q finds the commands ----
   for (const [q, name] of [["open session", "Open session"], ["save session", "Save session"], ["recent sessions", "Recent sessions"]]) {
     await p.keyboard.press("Alt+q");

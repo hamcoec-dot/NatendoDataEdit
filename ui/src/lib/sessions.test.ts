@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MockBackend } from "./mock";
 import { journalPage, remapCheckpoints, shouldKeep } from "./journal";
 import { parsePrefs, type PrefsData } from "./prefs.svelte";
-import { applyLook, buildSaveTab, fillTitles, needsTitles, cleanLook, loadSummary, LOOK_KEYS, lookDiffers, lookOf, openOrder, sameRead, saveFirstQuestion, startTicks, type TabFacts } from "./sessions";
+import { applyLook, buildSaveTab, fillTitles, needsTitles, cleanLook, loadSummary, LOOK_KEYS, lookDiffers, lookOf, openOrder, sameRead, saveFirstQuestion, shouldAskSessionOnQuit, startTicks, type TabFacts } from "./sessions";
 import type { SaveTab, SessionPreviewRow } from "./backend";
 
 const facts = (over: Partial<TabFacts> = {}): TabFacts => ({
@@ -332,5 +332,27 @@ describe("titles of a tab never shown", () => {
     // Titles already known are left alone; blank names keep the placeholder.
     expect(fillTitles([{ title: "id" }, { title: "Column 2" }], ["x", ""]).map((c) => c.title)).toEqual(["id", "Column 2"]);
     expect(needsTitles([{ title: "id" }])).toBe(false);
+  });
+});
+
+describe("shouldAskSessionOnQuit", () => {
+  const base = { pref: true, secondWindow: false, keepable: ["a", "b", "c", "d"], autoUpdate: false, current: null as string[] | null };
+  it("asks at 4 keepable tabs, not at 3", () => {
+    expect(shouldAskSessionOnQuit(base)).toBe(true);
+    expect(shouldAskSessionOnQuit({ ...base, keepable: ["a", "b", "c"] })).toBe(false);
+  });
+  it("does not ask with the pref off, an auto-updating session or the second window", () => {
+    expect(shouldAskSessionOnQuit({ ...base, pref: false })).toBe(false);
+    expect(shouldAskSessionOnQuit({ ...base, autoUpdate: true })).toBe(false);
+    expect(shouldAskSessionOnQuit({ ...base, secondWindow: true })).toBe(false);
+  });
+  it("skips when the session holds the same files in the same order, asks for another order", () => {
+    expect(shouldAskSessionOnQuit({ ...base, current: ["a", "b", "c", "d"] })).toBe(false);
+    expect(shouldAskSessionOnQuit({ ...base, current: ["b", "a", "c", "d"] })).toBe(true);
+    expect(shouldAskSessionOnQuit({ ...base, current: ["a", "b", "c"] })).toBe(true);
+  });
+  it("defaults the pref on and parses it", () => {
+    expect(parsePrefs("{}").askSessionOnQuit).toBe(true);
+    expect(parsePrefs(JSON.stringify({ askSessionOnQuit: false })).askSessionOnQuit).toBe(false);
   });
 });

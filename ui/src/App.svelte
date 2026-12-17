@@ -150,7 +150,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import SessionDialog from "./lib/SessionDialog.svelte";
   import SessionSaveDialog from "./lib/SessionSaveDialog.svelte";
   import { journalPage, remapCheckpoints, shouldKeep } from "./lib/journal";
-  import { applyLook, buildSaveTab, fillTitles, needsTitles, cleanLook, loadSummary, lookDiffers, lookOf, networkQuestion, openOrder, sameRead, saveFirstQuestion, type OpenMode } from "./lib/sessions";
+  import { applyLook, buildSaveTab, fillTitles, needsTitles, cleanLook, loadSummary, lookDiffers, lookOf, networkQuestion, openOrder, sameRead, saveFirstQuestion, shouldAskSessionOnQuit, type OpenMode } from "./lib/sessions";
   import type { RecentSession, SaveTab, SessionCurrent, SessionOffered, SessionPreview, SessionPreviewRow } from "./lib/backend";
   import RecentMenu from "./lib/RecentMenu.svelte";
   import SuggestDialog from "./lib/SuggestDialog.svelte";
@@ -505,9 +505,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     messageTimer = window.setTimeout(() => (message = ""), 6000);
   }
 
-  function ask(title: string, msg: string, buttons: DialogButton[], cancel: string, detail?: string): Promise<string> {
+  function ask(title: string, msg: string, buttons: DialogButton[], cancel: string, detail?: string, check?: { label: string; set: (on: boolean) => void }): Promise<string> {
     return new Promise((resolve) => {
-      dialog = { title, message: msg, detail, buttons, cancel, resolve };
+      dialog = { title, message: msg, detail, buttons, cancel, check, resolve };
     });
   }
 
@@ -2365,7 +2365,13 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
   }
 
+  /** Counts finished session saves; the quit question compares it. */
+  let namedSaves = 0;
+  /** Set while quit waits for the Save session box to be saved or cancelled. */
+  let sessionBoxWait: (() => void) | null = null;
+
   async function afterNamedSave(text: string): Promise<void> {
+    namedSaves++;
     say(text);
     await refreshSession();
     void loadStartSessions();
@@ -2390,6 +2396,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       prefs.save();
       sessionSaveAsk = null;
       await afterNamedSave(sum.text);
+      sessionBoxWait?.();
       return "";
     } catch (e) {
       return errorText(e);
@@ -2699,6 +2706,50 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     await loadStartSessions();
   }
 
+  /** Quit with 4 or more tabs: "Save these tabs as a session?". False = Cancel (stay in the app). */
+  async function askSessionOnQuit(): Promise<boolean> {
+    const mine = tabs.filter((t) => rememberable({ info: { path: t.info.path ?? null }, private: t.private ?? { file: false, folder: false } }));
+    // The other window's tabs are known by name only: counted as keepable, and then the "same files" check is skipped.
+    const there = await backend().otherWindowTabs().catch(() => [] as OtherTab[]);
+    const keepable = [...mine.map((t) => t.info.name), ...there.map((o) => o.name)];
+    let current: string[] | null = null;
+    if (sessionInfo.name && !sessionInfo.update_on_quit && !there.length) {
+      try {
+        const l = await backend().recentSessions({ text: sessionInfo.name, limit: 200 });
+        const it = l.items.find((x) => x.name === sessionInfo.name);
+        if (it) current = (await backend().recentSessionFiles(it.id)).map((f) => f.name);
+      } catch {
+        current = null;
+      }
+    }
+    if (!shouldAskSessionOnQuit({ pref: prefs.data.askSessionOnQuit, secondWindow: SECOND_WINDOW, keepable, autoUpdate: !!sessionInfo.name && sessionInfo.update_on_quit, current })) return true;
+    const named = sessionInfo.name?.replace(/\.ndsession$/i, "") ?? "";
+    let again = false;
+    const a = await ask(
+      "Save these tabs as a session?",
+      `You have ${keepable.length} tabs open. A session lets you open them all again later.`,
+      [
+        { id: "save", label: sessionInfo.name ? `Update \u2018${named}\u2019` : "Save session", primary: true },
+        { id: "no", label: "Don't save" },
+        { id: "cancel", label: "Cancel" },
+      ],
+      "cancel",
+      undefined,
+      { label: "Don't ask again", set: (on) => (again = on) },
+    );
+    if (a === "cancel") return false;
+    if (again) {
+      prefs.data.askSessionOnQuit = false;
+      prefs.save();
+    }
+    if (a === "no") return true;
+    const before = namedSaves;
+    await saveNamedSession(false);
+    if (sessionSaveAsk) await new Promise<void>((res) => (sessionBoxWait = res));
+    sessionBoxWait = null;
+    return namedSaves > before;
+  }
+
   /** The quit question is open (a second close request meanwhile is ignored). */
   let quitAsking = false;
 
@@ -2714,9 +2765,14 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (quitAsking) return;
     quitAsking = true;
     try {
+      let asked = false;
       // The app says "ask_again" when something changed after the question was
       // shown; the question then comes round again with the new list.
       for (;;) {
+      if (!asked) {
+        asked = true;
+        if (!(await askSessionOnQuit())) return;
+      }
       let r: ModifiedReport;
       try {
         r = await backend().modifiedDocs();
@@ -10399,6 +10455,10 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
       startSession() {
         return startSession();
       },
+      /** Tests: the settings. */
+      get prefs() {
+        return prefs;
+      },
       /** Tests: the "files open last time" setting (not saved). */
       setReopen(v: "ask" | "always" | "never") {
         prefs.data.reopenLast = v;
@@ -12401,7 +12461,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     layoutOnly={prefs.data.sessionLayoutOnly}
     updateOnQuit={sessionInfo.update_on_quit}
     onSave={saveFromBox}
-    onClose={() => (sessionSaveAsk = null)}
+    onClose={() => { sessionSaveAsk = null; sessionBoxWait?.(); }}
   />
 {/if}
 {#if sessionPreview}

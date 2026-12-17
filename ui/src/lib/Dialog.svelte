@@ -12,6 +12,8 @@
     buttons: DialogButton[];
     /** Button id returned by Escape. */
     cancel: string;
+    /** A tick box under the text; its value is reported with whatever button is pressed. */
+    check?: { label: string; set: (on: boolean) => void };
     resolve: (id: string) => void;
   }
 </script>
@@ -25,7 +27,10 @@
   let { request, onDone }: Props = $props();
   let box: HTMLDivElement;
 
+  let ticked = $state(false);
+
   function choose(id: string): void {
+    request.check?.set(ticked);
     request.resolve(id);
     onDone();
   }
@@ -37,8 +42,8 @@
       choose(request.cancel);
     } else if (e.key === "Tab") {
       // Keep focus inside the dialog.
-      const items = [...box.querySelectorAll<HTMLButtonElement>("button")];
-      const i = items.indexOf(document.activeElement as HTMLButtonElement);
+      const items = [...box.querySelectorAll<HTMLElement>("button, input")];
+      const i = items.indexOf(document.activeElement as HTMLElement);
       const next = items[(i + (e.shiftKey ? items.length - 1 : 1)) % items.length];
       e.preventDefault();
       next?.focus();
@@ -56,6 +61,7 @@
     <h2 id="dlg-title">{request.title}</h2>
     <p>{request.message}</p>
     {#if request.detail}<p class="detail">{request.detail}</p>{/if}
+    {#if request.check}<label class="tick"><input type="checkbox" bind:checked={ticked} /> {request.check.label}</label>{/if}
     <div class="buttons">
       {#each request.buttons as b (b.id)}
         <button type="button" class:primary={b.primary} class:danger={b.danger} onclick={() => choose(b.id)}>{b.label}</button>
@@ -96,6 +102,12 @@
   .detail {
     color: var(--muted);
     font-size: 13px;
+  }
+  .tick {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 6px;
   }
   .buttons {
     display: flex;

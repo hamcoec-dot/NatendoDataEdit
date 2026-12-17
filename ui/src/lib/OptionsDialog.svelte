@@ -192,6 +192,7 @@
     <p class="note">
       A file looks private when a column holds things like Social Security numbers, birth dates, phone numbers, e-mail or street addresses. Tools › Private data offers a share-safe copy instead. For files that should leave no trace on this computer, use File › Private file mode: no recovery copies, no earlier saves, not in the recent files, and the clipboard is cleared when the tab closes.
     </p>
+    <label class="row"><input type="checkbox" data-testid="opt-ask-session" bind:checked={prefs.data.askSessionOnQuit} onchange={() => prefs.save()} /> When closing with 4 or more tabs, ask to save a session</label>
     <label class="row"><input type="checkbox" bind:checked={prefs.data.keepUndo} onchange={keepUndoChanged} /> Keep undo history after closing</label>
     <p class="note">Undo history kept after closing holds earlier values of cells you changed or deleted, encrypted, for up to 30 days. Private and encrypted files never keep any. Turning this off deletes what was kept.</p>
     <div class="row">

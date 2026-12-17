@@ -91,6 +91,8 @@ export interface PrefsData {
   sessionOpenMode: "replace" | "add";
   /** Open session: also put back the zoom and look (only asked when they differ). */
   sessionPutLook: boolean;
+  /** Quitting with 4 or more tabs open asks whether to save a session. */
+  askSessionOnQuit: boolean;
   /** Keep a closed tab's undo history (encrypted, 30 days) so it comes back when the file is opened again. */
   keepUndo: boolean;
 }
@@ -191,6 +193,7 @@ const DEFAULTS: PrefsData = {
   sessionLayoutOnly: false,
   sessionOpenMode: "replace",
   sessionPutLook: false,
+  askSessionOnQuit: true,
   keepUndo: true,
 };
 
@@ -248,6 +251,7 @@ export function parsePrefs(raw: string | null): PrefsData {
       sessionLayoutOnly: p.sessionLayoutOnly === true,
       sessionOpenMode: p.sessionOpenMode === "add" ? "add" : "replace",
       sessionPutLook: p.sessionPutLook === true,
+      askSessionOnQuit: p.askSessionOnQuit !== false,
       keepUndo: p.keepUndo !== false,
       autosaveMinutes: typeof p.autosaveMinutes === "number" && Number.isFinite(p.autosaveMinutes) ? Math.min(60, Math.max(1, Math.round(p.autosaveMinutes))) : 2,
     };

@@ -106,6 +106,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   "recent files": ["file.recent", "file.recentRemove", "file.recentClear"],
   "saved sessions": ["file.sessionSave", "file.sessionSaveAs", "file.sessionClose", "file.sessionUpdate"],
   "opening a session": ["file.sessionOpen"],
+  "ask on quit": ["file.options", "file.sessionSave"],
   "recent sessions": ["file.recentSessions"],
   "undo history kept after closing": ["file.clearUndo", "file.recoveryFiles", "file.options"],
   "what a session keeps and what it does not": ["file.sessionSave", "file.sessionOpen"],

@@ -726,6 +726,7 @@ everything is also in command search.
   you share, and **Update this session when I quit** (tabs you close are left
   out next time). File > Close session stops using it; the tabs stay open, and
   the status bar shows "Session: name" while one is in use.
+- **Ask on quit**: quitting with 4 or more tabs open asks "Save these tabs as a session?" (Save session, Don't save, Cancel; with a session in use the button is Update ‘name’). It does not ask when the session in use updates itself at quit or already holds the same files in the same order. Tick "Don't ask again" or turn it off in Options > Private data ("When closing with 4 or more tabs, ask to save a session").
 - **Opening a session** always shows its list first, and nothing opens until
   you press Open: each file with its state (changed since, missing, already
   open, encrypted, network), tick boxes to skip some, **Find it…** for a
