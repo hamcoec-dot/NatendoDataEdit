@@ -46,6 +46,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import ColumnFilterMenu from "./lib/ColumnFilterMenu.svelte";
   import { COLUMN_FILTER_JOB, countsReleased, hideRanges } from "./lib/colfilter";
   import SortDialog from "./lib/SortDialog.svelte";
+  import { clearFindOnAll } from "./lib/findClear";
   import FindPanel from "./lib/FindPanel.svelte";
   import { FIND_DEFAULTS, describeRule, ruleFor, withRule, type FindOptions } from "./lib/filters";
   import type { Pattern, Rule, SortKey, SortSpec, DataOp, Dir, FillSpec, OpReport, TableOp, ChipInfo, Wider, XferDone, ClipShape } from "./lib/backend";
@@ -11752,7 +11753,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
             return false;
           }
         }}
-        onClose={() => { findOpen = false; findBlock = null; findBlocks = []; grid?.focus(); }}
+        onClose={() => { findOpen = false; findBlock = null; findBlocks = []; clearFindOnAll(tabs, (id) => void backend().findCountCancel(id).catch(() => {})); grid?.focus(); }}
       />
     {/if}
   {/if}
