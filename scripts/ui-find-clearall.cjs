@@ -1,10 +1,10 @@
 // UI test: closing the Find bar clears the find highlights on EVERY tab (X, then Esc).
 // Run: (cd ui && npx vite --port 5197) then
-// NODE_PATH=<folder with playwright> node scripts/ui-find-clearall.cjs [url]
+// NODE_PATH=<folder with playwright> node scripts/ui-find-clearall.cjs [screenshot dir] [url]
 const { chromium } = require("playwright");
-const url = process.argv[2] || "http://localhost:5197";
+const url = process.argv[3] || "http://localhost:5197";
 (async () => {
-  const b = await chromium.launch({ channel: "msedge" });
+  const b = await chromium.launch(process.env.NDE_BROWSER === "chromium" ? { executablePath: process.env.NDE_CHROMIUM } : { channel: "msedge" });
   const p = await b.newPage({ viewport: { width: 1360, height: 860 } });
   const errors = [];
   p.on("pageerror", (e) => errors.push(String(e)));
