@@ -1058,6 +1058,11 @@ fn judge_split(
     let sparse = strong_sep
         && judged.len() >= 3
         && head_agree >= 0.99
+        && judged.iter().all(|r| {
+            r.spans
+                .iter()
+                .any(|&(a, e)| !head[a..e].trim_ascii().is_empty())
+        })
         && width >= 3
         && empties[..width - 1]
             .iter()

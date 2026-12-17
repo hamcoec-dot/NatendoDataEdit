@@ -102,3 +102,26 @@ fn sparse_pipe_file() {
     }
     expect(&s, "txt", "|", 9);
 }
+
+#[test]
+fn blank_rows_inside_a_sparse_file_and_all_empty_rows() {
+    // Rows with no value at all between the filled ones do not change the reading.
+    let mut s = String::new();
+    for i in 0..20 {
+        s += &format!(
+            "{},{}/{}/2026{}\n",
+            1000 + i,
+            1 + i % 12,
+            1 + i % 28,
+            ",".repeat(15)
+        );
+        if i % 5 == 0 {
+            s += &format!("{}\n", ",".repeat(16));
+        }
+    }
+    expect(&s, "csv", ",", 17);
+    // A file of nothing but empty cells is not taken for a sparse table and does not fail.
+    let empty = format!("{}\n", ",".repeat(16)).repeat(10);
+    let d = open(&empty, "csv");
+    assert!(d.col_count() >= 1);
+}
