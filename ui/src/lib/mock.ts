@@ -4181,6 +4181,13 @@ export class MockBackend implements Backend {
     const shown = ordered.slice(0, Math.min(q.limit ?? (plain ? 15 : 200), 200));
     return { items: shown.map((r) => this.sessItem(r)), total: this.recentSess.length, matched: found.length, seq: q.seq ?? 0, hint: parsed.hint };
   }
+  async namedSessionHolds(tabs: number[]): Promise<boolean> {
+    const at = this.sessionCur && this.recentSess.find((r) => r.file === this.sessionCur!.file);
+    if (!at) return false;
+    const key = (p: string | null | undefined) => (p ?? "").replace(/\\/g, "/").toLowerCase();
+    const open = tabs.map((t) => key(this.docs.get(t)?.info.path));
+    return at.paths.length === open.length && at.paths.every((p, i) => key(p) === open[i]);
+  }
   async recentSessionFiles(id: string): Promise<SessionTabName[]> {
     const r = this.recentSess.find((x) => x.id === id);
     if (!r) throw err("invalid", "that session is not on the list");

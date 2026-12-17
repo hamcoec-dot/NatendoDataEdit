@@ -6804,6 +6804,7 @@ pub fn run() {
             sesscmds::named_session_cancel,
             sesscmds::named_session_current,
             sesscmds::named_session_close,
+            sesscmds::named_session_holds,
             sesscmds::named_session_update_on_quit,
             sesscmds::hide_runs,
             sesscmds::recent_sessions,

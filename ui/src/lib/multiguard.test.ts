@@ -195,6 +195,7 @@ const NOT_WRITES = [
   "journalNotes",
   "recentSessions",
   "recentSessionFiles",
+  "namedSessionHolds",
   "recentSessionLoad",
   "recentSessionRemove",
   "recentSessionClear",

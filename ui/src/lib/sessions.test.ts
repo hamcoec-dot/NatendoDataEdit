@@ -164,6 +164,16 @@ describe("sessions in the stand-in backend", () => {
     await expect(m.namedSessionOpenTab(0)).rejects.toBeTruthy();
     expect((await m.namedSessionCurrent()).name).toBe("Work.ndsession");
   });
+  it("the session in use holds the same files only with the same folders and order", async () => {
+    const m = new MockBackend();
+    const ids = await withFiles(m, ["C:/A/a.csv", "C:/A/b.csv", "C:/A/c.csv", "C:/A/d.csv"]);
+    await m.namedSessionSave(ids.map((i) => saveTab(i)), null, false, true, false);
+    expect(await m.namedSessionHolds(ids)).toBe(true);
+    expect(await m.namedSessionHolds([...ids].reverse())).toBe(false);
+    // Same names, other folder: not the same files.
+    const other = await withFiles(m, ["C:/B/a.csv", "C:/B/b.csv", "C:/B/c.csv", "C:/B/d.csv"]);
+    expect(await m.namedSessionHolds(other)).toBe(false);
+  });
   it("layout only keeps no filter text or titles", async () => {
     const m = new MockBackend();
     const [a] = await withFiles(m, ["C:/Made/a.csv"]);
@@ -336,20 +346,19 @@ describe("titles of a tab never shown", () => {
 });
 
 describe("shouldAskSessionOnQuit", () => {
-  const base = { pref: true, secondWindow: false, keepable: ["a", "b", "c", "d"], autoUpdate: false, current: null as string[] | null };
+  const base = { pref: true, secondWindow: false, keepable: 4, autoUpdate: false, sameAsSession: false };
   it("asks at 4 keepable tabs, not at 3", () => {
     expect(shouldAskSessionOnQuit(base)).toBe(true);
-    expect(shouldAskSessionOnQuit({ ...base, keepable: ["a", "b", "c"] })).toBe(false);
+    expect(shouldAskSessionOnQuit({ ...base, keepable: 3 })).toBe(false);
   });
   it("does not ask with the pref off, an auto-updating session or the second window", () => {
     expect(shouldAskSessionOnQuit({ ...base, pref: false })).toBe(false);
     expect(shouldAskSessionOnQuit({ ...base, autoUpdate: true })).toBe(false);
     expect(shouldAskSessionOnQuit({ ...base, secondWindow: true })).toBe(false);
   });
-  it("skips when the session holds the same files in the same order, asks for another order", () => {
-    expect(shouldAskSessionOnQuit({ ...base, current: ["a", "b", "c", "d"] })).toBe(false);
-    expect(shouldAskSessionOnQuit({ ...base, current: ["b", "a", "c", "d"] })).toBe(true);
-    expect(shouldAskSessionOnQuit({ ...base, current: ["a", "b", "c"] })).toBe(true);
+  it("skips when the session holds the same files, asks otherwise", () => {
+    expect(shouldAskSessionOnQuit({ ...base, sameAsSession: true })).toBe(false);
+    expect(shouldAskSessionOnQuit({ ...base, sameAsSession: false })).toBe(true);
   });
   it("defaults the pref on and parses it", () => {
     expect(parsePrefs("{}").askSessionOnQuit).toBe(true);

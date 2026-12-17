@@ -247,3 +247,20 @@ fn network_sessions_are_not_looked_at() {
     assert!(r.rename(&l.items[0].id, "x").is_err());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn same_files_means_same_paths_in_the_same_order() {
+    let d = dir("holds");
+    let r = RecentSessions::default();
+    r.load(&d);
+    let (a, b) = (d.join("x").join("a.csv"), d.join("y").join("a.csv"));
+    let s = d.join("S.ndsession");
+    r.note_saved(&s, &session(&[&a, &b]));
+    assert!(r.holds_same(&s, &[a.clone(), b.clone()]));
+    // Same names, other order or other folder: not the same.
+    assert!(!r.holds_same(&s, &[b.clone(), a.clone()]));
+    assert!(!r.holds_same(&s, &[a.clone(), d.join("z").join("a.csv")]));
+    assert!(!r.holds_same(&s, std::slice::from_ref(&a)));
+    assert!(!r.holds_same(&d.join("Other.ndsession"), &[a, b]));
+    let _ = std::fs::remove_dir_all(&d);
+}

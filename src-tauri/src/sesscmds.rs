@@ -432,6 +432,26 @@ pub fn named_session_current(sessions: SessionsState<'_>) -> sessfile::CurrentIn
     sessions.current()
 }
 
+/// Whether the session in use already lists exactly the files of tabs
+/// `docs`, in that order (asked before "Save these tabs as a session?" at
+/// quit). The page passes tab ids only; paths are compared here.
+#[tauri::command]
+pub fn named_session_holds(
+    docs: DocsState<'_>,
+    sessions: SessionsState<'_>,
+    rs: RecentSessionsState<'_>,
+    tabs: Vec<u32>,
+) -> bool {
+    let Some(file) = sessions.current_file() else {
+        return false;
+    };
+    let paths: Option<Vec<PathBuf>> = tabs
+        .iter()
+        .map(|&id| docs.path_of(id).ok().flatten())
+        .collect();
+    paths.is_some_and(|p| rs.holds_same(&file, &p))
+}
+
 /// Close session: forget the one in use (tabs stay open).
 #[tauri::command]
 pub fn named_session_close(sessions: SessionsState<'_>) {

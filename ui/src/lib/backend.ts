@@ -2578,6 +2578,8 @@ export interface Backend {
   hideRuns(doc: number, runs: [number, number][]): Promise<DocInfo>;
   recentSessions(query: SessionQuery): Promise<RecentSessionList>;
   recentSessionFiles(id: string): Promise<SessionTabName[]>;
+  /** Whether the session in use lists exactly these tabs' files, in this order (paths compared in Rust). */
+  namedSessionHolds(tabs: number[]): Promise<boolean>;
   recentSessionLoad(id: string): Promise<SessionOffered>;
   recentSessionRemove(ids: string[]): Promise<void>;
   recentSessionClear(): Promise<void>;
@@ -3575,6 +3577,9 @@ class TauriBackend implements Backend {
   }
   recentSessionFiles(id: string) {
     return call<SessionTabName[]>("recent_session_files", { id });
+  }
+  namedSessionHolds(tabs: number[]) {
+    return call<boolean>("named_session_holds", { tabs });
   }
   recentSessionLoad(id: string) {
     return call<SessionOffered>("recent_session_load", { id });

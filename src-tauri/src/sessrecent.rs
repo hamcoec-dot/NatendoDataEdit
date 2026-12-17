@@ -463,6 +463,23 @@ impl RecentSessions {
             .collect())
     }
 
+    /// Whether the session file at `session` lists exactly the files
+    /// `open`, in that order (paths compared as Windows does: case and
+    /// slashes aside). Unknown session: false.
+    pub fn holds_same(&self, session: &Path, open: &[PathBuf]) -> bool {
+        let key = extras::same_key(session);
+        let list = self.list.lock().unwrap_or_else(|p| p.into_inner());
+        list.iter()
+            .find(|e| extras::same_key(&e.path) == key)
+            .is_some_and(|e| {
+                e.tabs.len() == open.len()
+                    && e.tabs
+                        .iter()
+                        .zip(open)
+                        .all(|(a, b)| extras::same_key(a) == extras::same_key(b))
+            })
+    }
+
     pub fn remove(&self, ids: &[String]) {
         let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         self.change(|l| l.retain(|e| !ids.contains(self.id_of(&e.path).as_str())));

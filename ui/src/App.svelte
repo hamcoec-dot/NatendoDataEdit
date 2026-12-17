@@ -2711,23 +2711,15 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     const mine = tabs.filter((t) => rememberable({ info: { path: t.info.path ?? null }, private: t.private ?? { file: false, folder: false } }));
     // The other window's tabs are known by name only: counted as keepable, and then the "same files" check is skipped.
     const there = await backend().otherWindowTabs().catch(() => [] as OtherTab[]);
-    const keepable = [...mine.map((t) => t.info.name), ...there.map((o) => o.name)];
-    let current: string[] | null = null;
-    if (sessionInfo.name && !sessionInfo.update_on_quit && !there.length) {
-      try {
-        const l = await backend().recentSessions({ text: sessionInfo.name, limit: 200 });
-        const it = l.items.find((x) => x.name === sessionInfo.name);
-        if (it) current = (await backend().recentSessionFiles(it.id)).map((f) => f.name);
-      } catch {
-        current = null;
-      }
-    }
-    if (!shouldAskSessionOnQuit({ pref: prefs.data.askSessionOnQuit, secondWindow: SECOND_WINDOW, keepable, autoUpdate: !!sessionInfo.name && sessionInfo.update_on_quit, current })) return true;
+    const keepable = mine.length + there.length;
+    // Same files as the session in use: compared by full path, in Rust (folder and order count).
+    const sameAsSession = !!sessionInfo.name && !sessionInfo.update_on_quit && !there.length && (await backend().namedSessionHolds(mine.map((t) => t.id)).catch(() => false));
+    if (!shouldAskSessionOnQuit({ pref: prefs.data.askSessionOnQuit, secondWindow: SECOND_WINDOW, keepable, autoUpdate: !!sessionInfo.name && sessionInfo.update_on_quit, sameAsSession })) return true;
     const named = sessionInfo.name?.replace(/\.ndsession$/i, "") ?? "";
     let again = false;
     const a = await ask(
       "Save these tabs as a session?",
-      `You have ${keepable.length} tabs open. A session lets you open them all again later.`,
+      `You have ${keepable} tabs open. A session lets you open them all again later.`,
       [
         { id: "save", label: sessionInfo.name ? `Update \u2018${named}\u2019` : "Save session", primary: true },
         { id: "no", label: "Don't save" },
