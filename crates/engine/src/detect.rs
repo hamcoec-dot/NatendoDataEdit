@@ -1048,12 +1048,61 @@ fn judge_split(
     } else {
         0.0
     };
+    // A sparse table is not an over-split one: when every row has the same
+    // columns, at least one is filled on every judged row, the empty ones
+    // are empty on every judged row, and the separator is a usual one, most
+    // columns being empty is the file's own shape (an export with a few
+    // filled fields and many blank ones). With less to go on the score
+    // stays as it was and the guess asks to be checked.
+    let strong_sep = matches!(sep, b"," | b";" | b"\t" | b"|");
+    let sparse = strong_sep
+        && judged.len() >= 3
+        && head_agree >= 0.99
+        && width >= 3
+        && empties[..width - 1]
+            .iter()
+            .all(|&n| n == judged.len() as u32 || n == 0);
+    if !sparse && strong_sep && empty_cols >= 0.5 {
+        doubt = true;
+    }
+    let empty_weight = if sparse { 0.3 } else { 0.8 };
+    // A separator that is also part of values (the `/` of a date) whose
+    // pieces still hold a usual separator of the file (`,`) on every judged
+    // row, the same number of times: the cut went through the values.
+    let cut_by_part = if part_of_values && judged.len() >= 3 {
+        let steady = others
+            .iter()
+            .filter(|&&o| !d.delimiter().contains(&o))
+            .any(|&o| {
+                // Only pieces that are not quoted: a quoted value may hold
+                // the separator on purpose.
+                let count = |r: &Row| {
+                    r.spans
+                        .iter()
+                        .map(|&(a, e)| &head[a..e])
+                        .filter(|c| c.trim_ascii().first() != d.quote().as_ref())
+                        .flatten()
+                        .filter(|&&b| b == o)
+                        .count()
+                };
+                let first = count(judged[0]);
+                first > 0 && judged.iter().all(|r| count(r) == first)
+            });
+        if steady {
+            0.3
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
 
     let quality = agree
         * agree
         * (0.35 + 0.65 * plaus)
         * (0.75 + 0.25 * typed)
-        * (1.0 - 0.8 * empty_cols)
+        * (1.0 - empty_weight * empty_cols)
+        * cut_by_part
         * (1.0 - broken)
         * if long { 0.5 } else { 1.0 }
         * if whole >= 0.5 && part_of_values {
