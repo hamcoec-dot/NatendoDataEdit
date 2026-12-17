@@ -109,7 +109,11 @@ fn searches_by_name_and_by_the_files_inside() {
 /// matched by name; a session saved inside a private folder is not listed.
 #[test]
 fn private_files_are_not_shown_or_searched() {
+    // The full long-name form (a temp folder can be given with 8.3 short
+    // names, such as RUNNER~1 on build machines; file dialogs never do).
     let d = dir("private");
+    let d = extras::place(&d).unwrap();
+    let d = PathBuf::from(d.to_string_lossy().trim_start_matches(r"\\?\"));
     let secret = d.join("Secret");
     std::fs::create_dir_all(&secret).unwrap();
     let hidden_file = secret.join("ssn-list.csv");
