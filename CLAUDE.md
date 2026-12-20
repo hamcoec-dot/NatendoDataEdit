@@ -25,7 +25,9 @@ Private rules (machine names, local paths, personal details) are in the gitignor
 
 ## Roles and threads
 - The Planner plans only big multi-step phases; a Builder plans small things; the Reviewer approves EVERY plan before code.
-- Reviewers only review; Builders only implement. Builders and Reviewers can't message each other: the coordinator relays.
+- Reviewers only review; Builders only implement.
+- Reviewer verdicts: "VERDICT: approve" or "VERDICT: reject", then WHY in about 3 lines, then FIX FIRST on a reject; say "clear to merge" explicitly when it is. A done claim without that session's test output is rejected; the Reviewer runs the tests itself. Reports go in the shared `reviews/` folder, and every code review includes a side-by-side 1M-row speed check against main.
+- Builders and Reviewers can't message each other: the coordinator relays.
 - Models: Reviewer Opus 5.5; Planner and Builder Sonnet 5.5. Thread titles start `Builder:`, `Reviewer:` or `Planner:`. Routing: Haiku digs, Sonnet builds, Opus judges.
 - Flow: branch per feature, push the branch, coordinator relays to the Reviewer, Builder fixes, merge to local main.
 - Never resolve Builder, Reviewer or Planner threads unless the owner says so.
@@ -51,7 +53,7 @@ Tests must pass on Linux too (reviews run in a Linux cloud box): build test path
 - Privacy-safe defaults. Tests and screenshots use made-up data only, and screenshots never show the owner's real recent files or real data.
 
 ## Product mentality
-- Power-user app (wildcards, OR/NOT, phrases and fields in search boxes; Excel/Sheets hotkeys and direct manipulation; find Excel/Sheets gaps proactively), but it must stay user-friendly: simple UI, sensible defaults, few prompts. Don't overengineer.
+- Power-user app with word-processor features (wildcards, OR/NOT, phrases and fields in search boxes; Excel/Sheets hotkeys and direct manipulation; find Excel/Sheets gaps proactively), but it must stay user-friendly: simple UI, sensible defaults, few prompts. Don't overengineer.
 - All code, UI, names, icons and docs are original; only the feature set is matched. No row limits, no ads.
 - Column pickers start unticked, with Select all / Unselect all.
 - Anything that deletes or copies "hidden" rows or columns also counts those hidden by filters (row filters and the column filter). A hidden-cells copy is hidden rows × hidden columns when both exist; with nothing hidden it copies what is shown.
