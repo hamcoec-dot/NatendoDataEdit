@@ -24,10 +24,12 @@ Every feature or fix also:
 - adds right-click menu entries for new actions, and screenshots where useful;
 - runs tests, build and lint in THIS session, with the output kept as proof: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, unit tests, `scripts\ci.ps1` and the relevant screen suites;
 - passes a verify run and gets Reviewer approval.
-Never skip, disable or loosen a failing test. Every plan is approved by the Reviewer before code is written. All review findings get fixed, including optional ones.
+Tests must pass on Linux too (reviews run in a Linux cloud box): build test paths with `Path::join` or a helper, and gate Windows-only behaviour with `#[cfg(windows)]`. Never skip, disable or loosen a failing test. Every plan is approved by the Reviewer before code is written. All review findings get fixed, including optional ones.
 
 ## Speed, security, privacy
 - Performance and security come first. Speed gate: no feature may slow the app. Time new work on a 1,000,000-row file of made-up data against main; a miss is a must-fix (faster design, or set the feature aside). Long work runs as a job with progress and Cancel.
+- Boundary rule: the webview is untrusted. It never sends a file path to open, write or delete; it gets ids and short labels, and Rust holds the paths.
+- Privacy marks: any new tab made from data goes through `add_derived` (it stays private or encrypted when its source was); every clipboard write goes through `copiedFrom`; private and encrypted files never appear in lists, histories or logs.
 - Privacy-safe defaults. Tests and screenshots use made-up data only, and screenshots never show the owner's real recent files or real data.
 
 ## Product mentality
@@ -36,5 +38,5 @@ Never skip, disable or loosen a failing test. Every plan is approved by the Revi
 - Anything that deletes or copies "hidden" rows or columns also counts those hidden by filters.
 
 ## Talking to the owner
-- Nate is not a developer: report in plain language, a few lines.
-- Never ask him to run `/compact`.
+- The owner is not a developer: report in plain language, a few lines.
+- Never ask the owner to run `/compact`.
