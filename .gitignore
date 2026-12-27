@@ -52,3 +52,6 @@ desktop.ini
 # Browser-suite screenshots written to the working folder
 /*.png
 /scratch-out/
+
+# Private agent rules for this PC
+/.agents/rules/private.md
