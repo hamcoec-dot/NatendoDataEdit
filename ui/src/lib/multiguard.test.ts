@@ -216,6 +216,8 @@ const NOT_WRITES = [
   "clipboardSeq",
   "clipCopied",
   "clipCopiedFiles",
+  "sourcesPrivate",
+  "clipboardWritePrivate",
   "clipPasting",
   "copyToClipboard",
   "clipboardShape",

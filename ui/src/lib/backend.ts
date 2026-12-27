@@ -2340,6 +2340,10 @@ export interface Backend {
   /** Copied from a list or preview of files that are not open (`previews`: import screens). No file is named:
    *  `kept` says which of the files the engine itself kept were listed. */
   clipCopiedFiles(previews: number[], combine: number | null, kept: { folderSearch: boolean; patch: boolean; database: boolean }): Promise<void>;
+  /** Whether any of these copy sources is private or encrypted (fails closed on missing tabs or combines). */
+  sourcesPrivate(docIds: number[], previews: number[], combine: number | null, kept: { folderSearch: boolean; patch: boolean; database: boolean }): Promise<boolean>;
+  /** Put private text on the clipboard marked to stay out of Windows clipboard history and cloud sync (only through lib/clipmark). */
+  clipboardWritePrivate(text: string): Promise<number | null>;
   /** A large copy, built and put on the clipboard by the engine (a job); gives the change count after it. Blocks
    *  go side by side (`side`) or one under the other; `names`: those columns' names on top. */
   copyToClipboard(doc: number, areas: DropArea[], side: boolean, skip: number[], names: number[] | null): Promise<number | null>;
@@ -3149,6 +3153,12 @@ class TauriBackend implements Backend {
   }
   clipCopiedFiles(previews: number[], combine: number | null, kept: { folderSearch: boolean; patch: boolean; database: boolean }) {
     return call<void>("clip_copied_files", { previews, combine, ...kept });
+  }
+  sourcesPrivate(docIds: number[], previews: number[], combine: number | null, kept: { folderSearch: boolean; patch: boolean; database: boolean }) {
+    return call<boolean>("sources_private", { docIds, previews, combine, ...kept });
+  }
+  clipboardWritePrivate(text: string) {
+    return call<number | null>("clipboard_write_private", { text });
   }
   clipPasting(doc: number) {
     return call<void>("clip_pasting", { doc });

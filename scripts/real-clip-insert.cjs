@@ -345,6 +345,10 @@ const PEOPLE =
         /Ames &lt;b&gt;&amp;/.test(c1.html || "") && !/<b>/.test(c1.html || ""),
         "values escaped in the table",
       );
+      ok(
+        c1.history === null && c1.cloud === null && c1.monitor === null,
+        `non-private copy has no privacy exclusion formats (history=${c1.history}, cloud=${c1.cloud}, monitor=${c1.monitor})`,
+      );
       fs.writeFileSync(path.join(evidence, "cf_html.txt"), c1.html || "");
 
       // ---- Excel: the table pasted keeps the values; side by side with a text-only paste ----
@@ -447,6 +451,10 @@ const PEOPLE =
         !(c2.formats || []).includes("HTML Format") &&
           /000-00-0000/.test(c2.text || ""),
         "a private tab: only the text, no table",
+      );
+      ok(
+        c2.history === "0,0,0,0" && c2.cloud === "0,0,0,0" && c2.monitor !== null,
+        `a private tab sets Windows clipboard-history and cloud-clipboard exclusion formats (history=${c2.history}, cloud=${c2.cloud}, monitor=${c2.monitor})`,
       );
       await cmd(m, "Private file mode (this file)");
       await sleep(800);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { backend } from "./backend";
-import { clipPasting, copiedFrom, nativeCopy,onScreen, showing } from "./clipmark";
+import { clipPasting, copiedFrom, nativeCopy, onScreen, showing, writeClipboard } from "./clipmark";
 
 const sources = Object.entries(import.meta.glob("../**/*.{svelte,ts}", { query: "?raw", import: "default", eager: true }) as Record<string, string>).filter(
   ([f]) => !/(\.test\.ts|\/clipmark\.ts|\/mock\.ts|^\.\/clipmark\.ts|^\.\/mock\.ts)$/.test(f),
@@ -8,7 +8,7 @@ const sources = Object.entries(import.meta.glob("../**/*.{svelte,ts}", { query: 
 const app = sources.find(([f]) => f.endsWith("/App.svelte"))?.[1] ?? "";
 
 /** Anything that fills the clipboard (or takes hold of it to do so). */
-const WRITES = /navigator\s*\??\.\s*clipboard(?!\.readText\()|execCommand|clipboardData\??\.setData|\.copyToClipboard\(|\.copyPartToClipboard\(/;
+const WRITES = /navigator\s*\??\.\s*clipboard(?!\.readText\()|execCommand|clipboardData\??\.setData|\.copyToClipboard\(|\.copyPartToClipboard\(|\.clipboardWritePrivate\(/;
 
 describe("clipboard writes", () => {
   it("all go through clipmark, which records the tab they came from", () => {
@@ -118,5 +118,76 @@ describe("a copy by the browser itself", () => {
     void clipPasting(2);
     await vi.advanceTimersByTimeAsync(5000);
     expect(asked).toEqual([0, 1000, 5000]);
+  });
+});
+
+describe("private clipboard writes", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function mockNavigatorClipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(globalThis, "navigator", {
+      value: { clipboard: { writeText } },
+      configurable: true,
+    });
+    return writeText;
+  }
+
+  it("uses clipboardWritePrivate when sourcesPrivate returns true", async () => {
+    const writeText = mockNavigatorClipboard();
+    const priv = vi.spyOn(backend(), "sourcesPrivate").mockResolvedValue(true);
+    const writePriv = vi.spyOn(backend(), "clipboardWritePrivate").mockResolvedValue(42);
+    vi.spyOn(backend(), "clipCopied").mockResolvedValue();
+
+    await writeClipboard("secret", [{ id: 1 }]);
+
+    expect(priv).toHaveBeenCalledWith([1], [], null, { folderSearch: false, patch: false, database: false });
+    expect(writePriv).toHaveBeenCalledWith("secret");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("uses navigator.clipboard.writeText when sourcesPrivate returns false", async () => {
+    const writeText = mockNavigatorClipboard();
+    vi.spyOn(backend(), "sourcesPrivate").mockResolvedValue(false);
+    const writePriv = vi.spyOn(backend(), "clipboardWritePrivate").mockResolvedValue(42);
+    vi.spyOn(backend(), "clipCopied").mockResolvedValue();
+
+    await writeClipboard("plain", [{ id: 1 }]);
+
+    expect(writePriv).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledWith("plain");
+  });
+
+  it("fails closed to clipboardWritePrivate if sourcesPrivate rejects", async () => {
+    const writeText = mockNavigatorClipboard();
+    vi.spyOn(backend(), "sourcesPrivate").mockRejectedValue(new Error("ipc down"));
+    const writePriv = vi.spyOn(backend(), "clipboardWritePrivate").mockResolvedValue(42);
+    vi.spyOn(backend(), "clipCopied").mockResolvedValue();
+
+    await writeClipboard("secret", [{ id: 1 }]);
+
+    expect(writePriv).toHaveBeenCalledWith("secret");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to navigator.clipboard.writeText when clipboardWritePrivate rejects", async () => {
+    const writeText = mockNavigatorClipboard();
+    vi.spyOn(backend(), "sourcesPrivate").mockResolvedValue(true);
+    vi.spyOn(backend(), "clipboardWritePrivate").mockRejectedValue(new Error("clipboard busy"));
+
+    await expect(writeClipboard("secret", [{ id: 1 }])).rejects.toThrow("clipboard busy");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("skips sourcesPrivate when clearing the clipboard with no sources", async () => {
+    const writeText = mockNavigatorClipboard();
+    const priv = vi.spyOn(backend(), "sourcesPrivate").mockResolvedValue(true);
+
+    await writeClipboard("", []);
+
+    expect(priv).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledWith("");
   });
 });

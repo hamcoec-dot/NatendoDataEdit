@@ -253,12 +253,10 @@ everything is also in command search.
   (drag it onto this tab, or Edit > Move selection to another file, to
   move it). Cells from a private or encrypted file go only into another
   private or encrypted one.
-  **Note on Windows clipboard history:** any text you copy, from a private
-  tab too, can be kept by Windows clipboard history (Win+V) and, if it is
-  turned on, synced to your other devices by cloud clipboard. The app does
-  not yet mark private copies to be kept out of them. Until it does, when
-  copying private data (voter lists, say), turn off Settings > System >
-  Clipboard > Clipboard history, or clear it there afterwards.
+  **Windows clipboard history:** copies and cuts of cells or tables from a
+  private or encrypted tab are marked so Windows clipboard history (Win+V) and
+  cloud clipboard skip them (browser text-box copies inside dialogs and cell
+  editors still use the browser clipboard).
 
   ![Two copied rows pasted into an e-mail as a ruled table: leading zeros and dollar amounts kept as shown](docs/screenshots/copy-as-table.png)
 

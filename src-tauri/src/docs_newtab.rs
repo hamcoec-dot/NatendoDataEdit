@@ -179,6 +179,18 @@ impl Docs {
         self.clip_add((p, e), seq);
     }
 
+    /// Whether any file picked for the combine `token` is private or encrypted.
+    /// Fails closed if the combine session is missing.
+    pub fn combine_is_secret(&self, token: u64) -> bool {
+        match self.combine_session(token, |s| Ok(s.paths.clone())) {
+            Ok(paths) => paths.iter().any(|p| {
+                let (fp, fe) = self.file_secret(p);
+                fp || fe
+            }),
+            Err(_) => true,
+        }
+    }
+
     /// (private, encrypted) for the clipboard's text, read at count `seq`.
     pub fn clip_mark(&self, seq: Option<u32>) -> (bool, bool) {
         let kept = *self.clip_from.lock().unwrap_or_else(|p| p.into_inner());

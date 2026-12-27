@@ -14,13 +14,30 @@ export const filledFrom = (id: number): boolean => last.includes(id);
 /** Counts copies, so a newer one ends the waiting for an older one. */
 let turn = 0;
 
+/** Split `from` into the IDs and flags the engine expects. */
+function parts(from: Source[]): {
+  docs: number[];
+  previews: number[];
+  combine: number | null;
+  kept: { folderSearch: boolean; patch: boolean; database: boolean };
+} {
+  return {
+    docs: from.flatMap((s) => ("id" in s ? [s.id] : [])),
+    previews: from.flatMap((s) => ("preview" in s ? [s.preview] : [])),
+    combine: from.flatMap((s) => ("combine" in s ? [s.combine] : []))[0] ?? null,
+    kept: {
+      folderSearch: from.some((s) => "folderSearch" in s),
+      patch: from.some((s) => "patch" in s),
+      database: from.some((s) => "database" in s),
+    },
+  };
+}
+
 /** Done when the engine has been told. */
 async function tell(from: Source[]): Promise<void> {
-  last = from.flatMap((s) => ("id" in s ? [s.id] : []));
+  const { docs, previews, combine, kept } = parts(from);
+  last = docs;
   const told = last.map((id) => backend().clipCopied(id).catch(() => {}));
-  const previews = from.flatMap((s) => ("preview" in s ? [s.preview] : []));
-  const combine = from.flatMap((s) => ("combine" in s ? [s.combine] : []))[0] ?? null;
-  const kept = { folderSearch: from.some((s) => "folderSearch" in s), patch: from.some((s) => "patch" in s), database: from.some((s) => "database" in s) };
   if (previews.length || combine !== null || kept.folderSearch || kept.patch || kept.database) told.push(backend().clipCopiedFiles(previews, combine, kept).catch(() => {}));
   await Promise.all(told);
 }
@@ -79,6 +96,17 @@ export async function clipPasting(doc: number): Promise<void> {
 }
 
 export async function writeClipboard(text: string, from: Source[]): Promise<void> {
+  if (from.length > 0) {
+    const { docs, previews, combine, kept } = parts(from);
+    const priv = await backend()
+      .sourcesPrivate(docs, previews, combine, kept)
+      .catch(() => true);
+    if (priv) {
+      await backend().clipboardWritePrivate(text);
+      copiedFrom(...from);
+      return;
+    }
+  }
   await navigator.clipboard.writeText(text);
   copiedFrom(...from);
 }

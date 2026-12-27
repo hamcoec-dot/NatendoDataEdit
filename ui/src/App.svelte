@@ -5733,7 +5733,9 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
    *  encrypted data never goes into a file that is not private. */
   async function sensitive(t: Tab): Promise<boolean> {
     if (t.private.file || t.private.folder) return true;
-    return !!(await backend().encryptedOrigin(t.id).catch(() => "unknown"));
+    return backend()
+      .sourcesPrivate([t.id], [], null, { folderSearch: false, patch: false, database: false })
+      .catch(() => true);
   }
 
   // ---- file contracts (C9) ------------------------------------------------------------------------------

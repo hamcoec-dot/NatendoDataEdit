@@ -1531,6 +1531,20 @@ export class MockBackend implements Backend {
   }
   /** The stand-in has no private or encrypted files. */
   async clipCopiedFiles(): Promise<void> {}
+  async sourcesPrivate(docIds: number[]): Promise<boolean> {
+    for (const id of docIds) {
+      if (!this.docs.has(id)) return true;
+      const p = await this.privateState(id);
+      if (p.file || p.folder || this.encryptedCopies.has(id) || this.encryptedFrom.has(id)) return true;
+    }
+    return false;
+  }
+  async clipboardWritePrivate(text: string): Promise<number | null> {
+    this.calls.push("clipboardWritePrivate");
+    countClipWrites();
+    await navigator.clipboard.writeText(text);
+    return this.clipboardSeq();
+  }
   async clipPasting(doc: number): Promise<void> {
     const c = this.clipFrom;
     const now = await this.clipboardSeq();

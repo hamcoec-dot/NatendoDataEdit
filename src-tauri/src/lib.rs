@@ -2473,12 +2473,14 @@ async fn copy_part_doc(
 async fn copy_part_to_clipboard(
     window: tauri::Window,
     docs: DocsState<'_>,
+    recent: RecentState<'_>,
     doc: u32,
     rows: Vec<(u64, u64)>,
     part: docs::CellsPart,
     header: bool,
 ) -> CmdResult<Option<u32>> {
     let docs = docs.inner().clone();
+    let recent = recent.inner().clone();
     #[cfg(windows)]
     let owner = window.hwnd().map_or(0, |h| h.0 as isize);
     #[cfg(not(windows))]
@@ -2487,8 +2489,9 @@ async fn copy_part_to_clipboard(
         0
     };
     blocking(move || {
+        let private = sensitive(&docs, &recent, doc).unwrap_or(true);
         docs.copy_part_text(doc, &rows, &part, header, |text| {
-            clip::set_text(text, owner).map_err(|e| CmdError::new("clipboard", e))
+            clip::set_text(text, owner, private).map_err(|e| CmdError::new("clipboard", e))
         })?;
         let seq = clip::sequence();
         docs.clip_copied(doc, seq);
@@ -2640,6 +2643,68 @@ async fn clip_copied_files(
         });
         docs.clip_copied_files(&[], combine, also, seq);
         Ok(())
+    })
+    .await
+}
+
+/// Whether any of the given copy sources is private or encrypted.
+/// Fails closed if any tab or combine session cannot be found.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn sources_private(
+    docs: DocsState<'_>,
+    imports: ImportsState<'_>,
+    recent: RecentState<'_>,
+    doc_ids: Vec<u32>,
+    previews: Vec<u32>,
+    combine: Option<u64>,
+    folder_search: bool,
+    patch: bool,
+    database: bool,
+) -> CmdResult<bool> {
+    let (docs, imports, recent) = (
+        docs.inner().clone(),
+        imports.inner().clone(),
+        recent.inner().clone(),
+    );
+    blocking(move || {
+        if doc_ids
+            .iter()
+            .any(|&doc| sensitive(&docs, &recent, doc).unwrap_or(true))
+        {
+            return Ok(true);
+        }
+        let (kp, ke) = clip_kept_marks(&recent, folder_search, patch, database);
+        if kp || ke {
+            return Ok(true);
+        }
+        if previews.iter().any(|&id| {
+            let (p, e) = imports.clip_secret(id, &docs);
+            p || e
+        }) {
+            return Ok(true);
+        }
+        if combine.is_some_and(|token| docs.combine_is_secret(token)) {
+            return Ok(true);
+        }
+        Ok(false)
+    })
+    .await
+}
+
+/// Write private text to the clipboard with Windows' clipboard-history and cloud-clipboard exclusion formats.
+#[tauri::command]
+async fn clipboard_write_private(window: tauri::Window, text: String) -> CmdResult<Option<u32>> {
+    #[cfg(windows)]
+    let owner = window.hwnd().map_or(0, |h| h.0 as isize);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = window;
+        0
+    };
+    blocking(move || {
+        clip::set_text(&text, owner, true).map_err(|e| CmdError::new("clipboard", e))?;
+        Ok(clip::sequence())
     })
     .await
 }
@@ -4027,9 +4092,11 @@ async fn copy_cells(
 
 /// A large copy, put on the clipboard here (see [`docs::Docs::copy_big`]). Gives the clipboard's change count.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn copy_to_clipboard(
     window: tauri::Window,
     docs: DocsState<'_>,
+    recent: RecentState<'_>,
     doc: u32,
     areas: Vec<natendo_engine::areas::Area>,
     side: bool,
@@ -4037,6 +4104,7 @@ async fn copy_to_clipboard(
     names: Option<Vec<u32>>,
 ) -> CmdResult<Option<u32>> {
     let docs = docs.inner().clone();
+    let recent = recent.inner().clone();
     let skip = skip.unwrap_or_default();
     #[cfg(windows)]
     let owner = window.hwnd().map_or(0, |h| h.0 as isize);
@@ -4046,8 +4114,9 @@ async fn copy_to_clipboard(
         0
     };
     blocking(move || {
+        let private = sensitive(&docs, &recent, doc).unwrap_or(true);
         docs.copy_big(doc, &areas, side, &skip, names.as_deref(), |text| {
-            clip::set_text(text, owner).map_err(|e| CmdError::new("clipboard", e))
+            clip::set_text(text, owner, private).map_err(|e| CmdError::new("clipboard", e))
         })?;
         let seq = clip::sequence();
         docs.clip_copied(doc, seq);
@@ -4229,7 +4298,11 @@ fn sensitive(docs: &Docs, recent: &Recent, doc: u32) -> CmdResult<bool> {
         .path_of(doc)?
         .map(|p| recent.private_state(&p))
         .unwrap_or_default();
-    Ok(state.file || state.folder || docs.is_private(doc)? || docs.encrypted_from(doc)?.is_some())
+    Ok(state.file
+        || state.folder
+        || docs.is_private(doc)?
+        || docs.encrypted_copy(doc)?
+        || docs.encrypted_from(doc)?.is_some())
 }
 
 /// Checks for a drop from `doc` on `dst`, made by the shell before the other
@@ -6925,6 +6998,8 @@ pub fn run() {
             encrypted_copy,
             clip_copied,
             clip_copied_files,
+            sources_private,
+            clipboard_write_private,
             clip_pasting,
             sqlite_pick,
             sqlite_open,
