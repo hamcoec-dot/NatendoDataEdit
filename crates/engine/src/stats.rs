@@ -489,7 +489,7 @@ impl Document {
             distinct_capped: acc.capped,
             top_partial: acc.capped,
             sum: has.then_some(sum),
-            mean: has.then(|| sum / acc.n as f64),
+            mean: has.then_some(sum / acc.n as f64),
             min: has.then_some(acc.min),
             max: has.then_some(acc.max),
             min_len: if acc.min_len == u64::MAX {

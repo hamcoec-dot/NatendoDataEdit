@@ -805,7 +805,7 @@ impl Document {
                         GroupFunc::Average => (cnt[k] > 0).then(|| s / cnt[k] as f64),
                         _ => {
                             let x = vals[i].1;
-                            (x.is_finite() && s != 0.0).then(|| x / s * 100.0)
+                            (x.is_finite() && s != 0.0).then_some(x / s * 100.0)
                         }
                     };
                     if let Some(r) = r.filter(|r| r.is_finite()) {

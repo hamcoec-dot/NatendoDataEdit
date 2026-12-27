@@ -107,7 +107,7 @@ pub(crate) fn totals_of(acc: Acc, cells: u64) -> Totals {
         filled: acc.filled,
         numbers: acc.numbers,
         sum: (has && fits).then_some(sum),
-        average: (has && fits).then(|| sum / acc.numbers as f64),
+        average: (has && fits).then_some(sum / acc.numbers as f64),
         too_large: has && !fits,
         min: has.then_some(acc.min),
         max: has.then_some(acc.max),
