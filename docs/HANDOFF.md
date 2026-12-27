@@ -3,15 +3,13 @@
 Rules are in `AGENTS.md`. Features, build commands, layout and limits are in `README.md`. This file only covers what neither says. Update it when the state changes.
 
 ## Release state
-- v0.9.4 is released on GitHub and installed (2026-12-17). `docs/releases/next.md` is empty.
-- Local main is ahead of `origin/main` by documentation commits only (agent rules and this file). They go out with the next release.
+- v0.9.5 is released on GitHub and installed (2026-12-27). `docs/releases/next.md` is empty.
 
 ## Open work
 Nothing is in progress. Known items, none started:
 
-1. **Private copies stay in Windows clipboard history.** Copies from private or encrypted tabs can be kept by Win+V and cloud clipboard. Fix design: `plans/handoff-reference/followup-clipboard-history-private.md`.
-2. **Not yet tried on the real app:** pasting into real Excel, a full desktop walk-through, scrolling a 1,000,000-row file, installer screens, single-window open, print, PDF, the agent link, the features of milestones 9 to 15, and the date radar in high-contrast mode.
-3. The installer is not code-signed (needs a certificate).
+1. **Not yet tried on the real app:** pasting into real Excel, a full desktop walk-through, scrolling a 1,000,000-row file, installer screens, single-window open, print, PDF, the agent link, the features of milestones 9 to 15, and the date radar in high-contrast mode.
+2. The installer is not code-signed (needs a certificate).
 
 The one entry in `plans/follow-ups.md` (ODS leading zeros) has shipped.
 
