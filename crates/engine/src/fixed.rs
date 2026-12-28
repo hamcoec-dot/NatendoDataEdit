@@ -80,13 +80,27 @@ impl ColStat {
         }
     }
 
-    /// True when >= 98% of digits at this position are the same single digit (e.g. leading zeros or a fixed prefix).
-    fn is_constant_digit(self) -> bool {
+    /// Digit value when >= 98% of digits at this position are the same single digit
+    /// (e.g. leading zeros or a fixed prefix).
+    fn constant_digit(self) -> Option<u8> {
         if self.digits == 0 {
-            return false;
+            return None;
         }
-        let max_d = self.digit_counts.iter().copied().max().unwrap_or(0);
-        max_d * 50 >= self.digits * 49
+        let (d, &max_d) = self
+            .digit_counts
+            .iter()
+            .enumerate()
+            .max_by_key(|&(_, &c)| c)?;
+        if max_d * 50 >= self.digits * 49 {
+            Some(d as u8)
+        } else {
+            None
+        }
+    }
+
+    /// True when >= 98% of digits at this position are the same single digit.
+    fn is_constant_digit(self) -> bool {
+        self.constant_digit().is_some()
     }
 }
 
@@ -155,8 +169,9 @@ fn looks_like_date8(rows: &[Vec<char>], start: usize) -> bool {
 /// Guess where columns start using three signals:
 /// 1. Exact space columns (positions that are spaces in every line).
 /// 2. Near-universal space columns (>= 95% spaces with clear left-aligned starts, when >= 10 lines).
-/// 3. Packed-segment boundaries: strict digit <-> letter transitions and embedded 8-digit dates
-///    (`YYYYMMDD` / `MMDDYYYY`) inside longer digit runs (when >= 5 lines).
+/// 3. Packed-segment boundaries: strict digit <-> letter transitions, embedded 8-digit dates
+///    (`YYYYMMDD` / `MMDDYYYY`), and constant-digit resets (including constant non-zero prefixes
+///    of 2+ digits before zero-padded numeric runs) inside longer digit runs (when >= 5 lines).
 ///
 /// The first column always starts at 0.
 pub fn guess_starts<'a>(sample: impl Iterator<Item = &'a str>) -> Vec<u32> {
@@ -281,19 +296,37 @@ pub fn guess_starts<'a>(sample: impl Iterator<Item = &'a str>) -> Vec<u32> {
                 }
             }
             // Tier 3c: inside a PureDigit run (outside detected 8-digit dates), a varying digit
-            // followed immediately by >= 2 constant digits followed later by a varying digit marks
-            // the start of a new zero-padded or fixed-prefix numeric field.
+            // followed immediately by >= 2 constant digits marks the start of a new zero-padded or
+            // fixed-prefix numeric field.
+            // Tier 3d: a constant non-zero prefix (2+ constant digits ending in a non-zero digit)
+            // followed immediately by >= 2 constant zeros marks the start of a zero-padded numeric
+            // run. Guarding `!date_mask[i - 2] && !date_mask[i - 1] && !split[i - 1]` prevents
+            // false splits right after an embedded date or an existing split, and `take_while`
+            // stops the varying-digit check at the next already-split boundary (such as a date)
+            // so a constant segment before a date doesn't split prematurely.
             if n >= 20 && end - start >= 6 {
                 for i in (start + 1)..(end - 2) {
                     if split[i] || date_mask[i] || date_mask[i + 1] {
                         continue;
                     }
-                    if !stats[i - 1].is_constant_digit()
+                    let tier_3c = !stats[i - 1].is_constant_digit()
                         && stats[i].is_constant_digit()
-                        && stats[i + 1].is_constant_digit()
-                        && (i + 2..end).any(|j| !date_mask[j] && !stats[j].is_constant_digit())
-                    {
-                        split[i] = true;
+                        && stats[i + 1].is_constant_digit();
+                    let tier_3d = i >= start + 2
+                        && !date_mask[i - 2]
+                        && !date_mask[i - 1]
+                        && !split[i - 1]
+                        && stats[i - 2].constant_digit().is_some()
+                        && matches!(stats[i - 1].constant_digit(), Some(d) if d != 0)
+                        && stats[i].constant_digit() == Some(0)
+                        && stats[i + 1].constant_digit() == Some(0);
+                    if tier_3c || tier_3d {
+                        let has_varying_after = (i + 2..end)
+                            .take_while(|&j| !split[j])
+                            .any(|j| !date_mask[j] && !stats[j].is_constant_digit());
+                        if has_varying_after {
+                            split[i] = true;
+                        }
                     }
                 }
             }
@@ -1282,7 +1315,9 @@ mod tests {
         }
         assert_eq!(guess_starts(lines(&hyph)), vec![0, 7, 19]);
 
-        // Packed numeric fields: two zero-padded/fixed-prefix integers back-to-back (Tier 3c).
+        // Packed numeric fields: constant 2-digit prefix `12` + zero-padded `0000{i:05}` splits
+        // at 2 (Tier 3d), and back-to-back zero-padded/fixed-prefix integers split at 24 (Tier 3c),
+        // while 1-digit prefixes `100000000{a:03}` and `20000{b:05}` remain whole.
         let mut packed_nums = String::new();
         for i in 0..30 {
             packed_nums.push_str(&format!(
@@ -1294,8 +1329,100 @@ mod tests {
         }
         assert_eq!(
             guess_starts(lines(&packed_nums)),
-            vec![0, 11, 12, 24, 34, 38]
+            vec![0, 2, 11, 12, 24, 34, 38]
         );
+    }
+
+    #[test]
+    fn smart_guess_splits_constant_prefix_before_leading_zeros() {
+        // 1. Made-up packed record with 2-digit prefix, zero-padded ID, letter, two dates, time, code, space, flag.
+        let mut rows = String::new();
+        for i in 0..100 {
+            let id = 12345 + i;
+            let day = (i % 28) + 1;
+            let hh = 10 + (i % 12);
+            let mm = i % 60;
+            let ss = (i * 7) % 60;
+            let flag = if i % 2 == 0 { 'N' } else { 'Y' };
+            rows.push_str(&format!(
+                "440000{id:05}R1103202612{day:02}2026{hh:02}{mm:02}{ss:02}ABC {flag}\n"
+            ));
+        }
+        assert_eq!(
+            guess_starts(lines(&rows)),
+            vec![0, 2, 11, 12, 20, 28, 34, 38]
+        );
+
+        // 2. Leading-zero 2-digit prefix (`04` + `0000{id:05}`).
+        let lead_zero: String = (0..30)
+            .map(|i| format!("040000{:05}\n", 12345 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&lead_zero)), vec![0, 2]);
+
+        // 3. 3-digit prefix (`123` + `0000{id:05}`).
+        let three_digit: String = (0..30)
+            .map(|i| format!("1230000{:05}\n", 12345 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&three_digit)), vec![0, 3]);
+
+        // 4. Prefix after a date boundary (`20241105` + `44` + `0000{id:05}`).
+        let after_date: String = (0..30)
+            .map(|i| format!("20241105440000{:05}\n", 12345 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&after_date)), vec![0, 8, 10]);
+
+        // 5. Minimum length 6 (`44` + `00` + 2 varying digits).
+        let min_len: String = (0..30).map(|i| format!("4400{:02}\n", 10 + i)).collect();
+        assert_eq!(guess_starts(lines(&min_len)), vec![0, 2]);
+
+        // 6. Negative cases:
+        //    - 1-digit prefix
+        let one_digit: String = (0..30)
+            .map(|i| format!("100000000{:03}\n", 100 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&one_digit)), vec![0]);
+
+        //    - Prefix ending in `0`
+        let end_zero: String = (0..30)
+            .map(|i| format!("300000{:05}\n", 12345 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&end_zero)), vec![0]);
+
+        //    - All-zeros prefix
+        let all_zero: String = (0..30)
+            .map(|i| format!("000000{:05}\n", 12345 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&all_zero)), vec![0]);
+
+        //    - Single `'0'` after prefix
+        let single_zero: String = (0..30)
+            .map(|i| format!("440{:08}\n", 12345678 + i * 1_111_111))
+            .collect();
+        assert_eq!(guess_starts(lines(&single_zero)), vec![0]);
+
+        //    - Small sample (`n = 10` < 20)
+        let small: String = (0..10)
+            .map(|i| format!("440000{:05}\n", 12345 + i))
+            .collect();
+        assert_eq!(guess_starts(lines(&small)), vec![0]);
+
+        // 7. Regression cases:
+        //    - Cross-date false split (`20241105` + `4` + `000` + 4 varying digits must NOT split at 9).
+        let cross_date: String = (0..30)
+            .map(|i| format!("202411054000{:04}\n", 1234 + i * 111))
+            .collect();
+        assert_eq!(guess_starts(lines(&cross_date)), vec![0, 8]);
+
+        //    - Tail-check leak across date boundary (`4400` + `11032026` + varying time must NOT split at 2).
+        let tail_leak: String = (0..30)
+            .map(|i| {
+                let hh = 10 + (i % 12);
+                let mm = i % 60;
+                let ss = (i * 7) % 60;
+                format!("440011032026{hh:02}{mm:02}{ss:02}\n")
+            })
+            .collect();
+        assert_eq!(guess_starts(lines(&tail_leak)), vec![0, 4, 12]);
     }
 
     #[test]
