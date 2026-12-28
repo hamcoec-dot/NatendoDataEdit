@@ -3,7 +3,7 @@
 Rules are in `AGENTS.md`. Features, build commands, layout and limits are in `README.md`. This file only covers what neither says. Update it when the state changes.
 
 ## Release state
-- v0.9.5 is released on GitHub and installed (2026-12-27). `docs/releases/next.md` is empty.
+- v0.9.6 is released on GitHub and installed (2026-12-28). `docs/releases/next.md` is empty.
 
 ## Open work
 Nothing is in progress. Known items, none started:
