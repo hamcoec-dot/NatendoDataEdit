@@ -87,7 +87,7 @@ import { scanGremlins } from "./invisible";
 import { disjoint, type Rect } from "./selection";
 import type { CellFormula, FacetCard, Facets, FormulaReport, Insights, InsightSpec, Profile, ProfileSpec } from "./backend";
 import type { JournalKept, JournalRestored, SaveSummary, SaveTab, SessionCurrent, SessionOffered, SessionPreview, SessionPreviewRow, SessionQuery, SessionTabName, SessionTabPlace, RecentSession, RecentSessionList } from "./backend";
-import type { CompareCols, CompareColsReport, TitleSpec, SessionItem, SessionPlace, SessionTab, SpecialCells, SpecialSpec, AgentStatus, Check, CheckMark, CheckReport, CheckSpec, ComputePreview, ComputeSpec, FileType, JoinPreview, JoinSpec, OsOpen, TallySpec, ValueTally, LookAlikeSpec, LookAlikes, HandOver, ModifiedReport } from "./backend";
+import type { CompareCols, CompareColsReport, TitleSpec, SessionItem, SessionPlace, SessionTab, SpecialCells, SpecialSpec, AgentStatus, Check, CheckMark, CheckReport, CheckSpec, ComputePreview, ComputeSpec, ContextMenuState, FileType, JoinPreview, JoinSpec, OsOpen, TallySpec, ValueTally, LookAlikeSpec, LookAlikes, HandOver, ModifiedReport } from "./backend";
 import { guessStarts, LOG_PRESETS, splitFixed, toJsPattern } from "./m8";
 import { mockEval } from "./mockexpr";
 import { rewriteA1 } from "./cellformula";
@@ -7851,6 +7851,14 @@ export class MockBackend implements Backend {
     return this.fileTypes();
   }
   async openDefaultApps(): Promise<void> {}
+  private ctxMenu: ContextMenuState = { supported: true, on: false };
+  async contextMenuStatus(): Promise<ContextMenuState> {
+    return { ...this.ctxMenu };
+  }
+  async setContextMenu(on: boolean): Promise<ContextMenuState> {
+    this.ctxMenu = { supported: true, on };
+    return { ...this.ctxMenu };
+  }
   private agent: AgentStatus = { on: false, port: null };
   async agentStatus(): Promise<AgentStatus> {
     return { ...this.agent };

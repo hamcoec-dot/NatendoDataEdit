@@ -13,9 +13,12 @@
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-file-types csv,tsv,tab,psv,ssv'
     StrCpy $R9 "1"
   natendo_text:
-  MessageBox MB_YESNO|MB_ICONQUESTION "Also open plain text files (.txt, .dat, .log, .prn) with Natendo Data Edit?$\r$\n$\r$\nMost people open these in a text editor; choose No to leave them as they are." /SD IDNO IDNO natendo_ask
+  MessageBox MB_YESNO|MB_ICONQUESTION "Also open plain text files (.txt, .dat, .log, .prn) with Natendo Data Edit?$\r$\n$\r$\nMost people open these in a text editor; choose No to leave them as they are." /SD IDNO IDNO natendo_ctx
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-file-types txt,dat,log,prn'
     StrCpy $R9 "1"
+  natendo_ctx:
+  MessageBox MB_YESNO|MB_ICONQUESTION "Add $\"Edit with Natendo Data Edit$\" to the File Explorer right-click menu for all files?$\r$\n$\r$\nOn Windows 11 it appears under $\"Show more options$\" (or Shift+right-click). You can change this later in File > Options." /SD IDYES IDNO natendo_ask
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-context-menu'
   natendo_ask:
   StrCmp $R9 "1" 0 natendo_done
   MessageBox MB_YESNO|MB_ICONQUESTION "Windows asks you to confirm a new default app yourself.$\r$\n$\r$\nOpen Windows Settings now to make Natendo Data Edit the default for these files?" /SD IDNO IDNO natendo_done
@@ -23,12 +26,20 @@
   Goto natendo_done
   natendo_silent:
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-file-types csv,tsv,tab,psv,ssv'
+    ${If} $UpdateMode <> 1
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-context-menu'
+    ${Else}
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --refresh-context-menu'
+    ${EndIf}
   natendo_done:
   Pop $R9
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --unregister-file-types'
+  ${If} $UpdateMode <> 1
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --unregister-context-menu'
+  ${EndIf}
 !macroend
 
 ; After uninstall (not an update): remove recovery copies, earlier saves and

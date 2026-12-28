@@ -332,6 +332,7 @@ export const FEATURE_LINKS: Record<string, string[]> = {
   // Working with files and folders
   "opens files from double click open": ["file.open"],
   "can be the default app": ["file.options"],
+  "explorer right click menu": ["file.options"],
   "save all revert rename show": ["file.saveAll", "file.revert", "file.rename", "file.showFolder", "file.copyPath", "file.closeUnchanged"],
   // Privacy-safe defaults
   "no internet": [],

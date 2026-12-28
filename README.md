@@ -50,8 +50,9 @@ touch.
 2. Run it. It installs for your Windows account only, so it does not need
    administrator rights.
 3. Setup asks whether table files (`.csv`, `.tsv`, `.tab`, `.psv`, `.dat` and
-   similar) should open in Natendo Data Edit, and separately whether plain
-   `.txt` files should. You can change this later in File > Options.
+   similar) should open in Natendo Data Edit, whether plain `.txt` files should,
+   and whether to add **Edit with Natendo Data Edit** to the File Explorer
+   right-click menu for all files. You can change these later in File > Options.
 
 The installer is not code-signed yet, so Windows SmartScreen shows "Windows
 protected your PC" the first time. Click **More info**, then **Run anyway**.
@@ -2109,6 +2110,11 @@ selection, a column or the whole table:
 - Opens files from double-click, "Open with", drag and drop, or the command
   line, each in a new tab of the running window.
 - Can be the default app for table files (chosen during setup or later).
+- **Explorer right-click menu:** adds **Edit with Natendo Data Edit** to the
+  File Explorer right-click menu for all files (per user, no admin rights;
+  under **Show more options** or Shift+right-click on Windows 11). Choose it
+  during setup or toggle it anytime in File > Options. It stays independent of
+  file-type associations and is removed on uninstall.
 - Save all, revert, rename, show in Explorer, copy the path, close unchanged
   tabs.
 - **Open as a new tab:** a button on these reports puts the list in a new tab of

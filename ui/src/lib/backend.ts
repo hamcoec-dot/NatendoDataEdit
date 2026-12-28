@@ -1783,6 +1783,10 @@ export interface FileType {
   on: boolean;
   text: boolean;
 }
+export interface ContextMenuState {
+  supported: boolean;
+  on: boolean;
+}
 export interface AgentStatus {
   on: boolean;
   port: number | null;
@@ -2942,6 +2946,8 @@ export interface Backend {
   fileTypes(): Promise<FileType[]>;
   setFileTypes(on: string[]): Promise<FileType[]>;
   openDefaultApps(): Promise<void>;
+  contextMenuStatus(): Promise<ContextMenuState>;
+  setContextMenu(on: boolean): Promise<ContextMenuState>;
   agentStatus(): Promise<AgentStatus>;
   setAgentLink(on: boolean): Promise<AgentStatus>;
   logEvent(level: "info" | "warn" | "error", text: string): Promise<void>;
@@ -4211,6 +4217,12 @@ class TauriBackend implements Backend {
   }
   openDefaultApps() {
     return call<void>("open_default_apps");
+  }
+  contextMenuStatus() {
+    return call<ContextMenuState>("context_menu_status");
+  }
+  setContextMenu(on: boolean) {
+    return call<ContextMenuState>("set_context_menu", { on });
   }
   agentStatus() {
     return call<AgentStatus>("agent_status");

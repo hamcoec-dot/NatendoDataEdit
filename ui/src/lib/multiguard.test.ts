@@ -363,6 +363,8 @@ const NOT_WRITES = [
   "fileTypes",
   "setFileTypes",
   "openDefaultApps",
+  "contextMenuStatus",
+  "setContextMenu",
   "agentStatus",
   "setAgentLink",
   "logEvent",

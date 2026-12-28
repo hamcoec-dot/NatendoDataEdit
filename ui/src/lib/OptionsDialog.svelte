@@ -2,7 +2,7 @@
   // Options: which file types open in this app (Windows "Open with" and
   // Default apps), the agent link for other programs, and the log folder.
   import { onMount } from "svelte";
-  import { backend, errorText, type AgentStatus, type FileType } from "./backend";
+  import { backend, errorText, type AgentStatus, type ContextMenuState, type FileType } from "./backend";
   import FormShell from "./FormShell.svelte";
   import { GUARD_LABEL } from "./csvguard";
   import { prefs } from "./prefs.svelte";
@@ -49,6 +49,8 @@
 
   let types = $state<FileType[]>([]);
   let chosen = $state<Record<string, boolean>>({});
+  let ctxMenu = $state<ContextMenuState>({ supported: false, on: false });
+  let ctxBusy = $state(false);
   let agent = $state<AgentStatus>({ on: false, port: null });
   let problem = $state("");
   let note = $state("");
@@ -62,6 +64,11 @@
         agent = await backend().agentStatus();
       } catch (e) {
         problem = errorText(e);
+      }
+      try {
+        ctxMenu = await backend().contextMenuStatus();
+      } catch (e) {
+        problem = problem || errorText(e);
       }
     })();
   });
@@ -79,6 +86,19 @@
       problem = errorText(e);
     } finally {
       busy = false;
+    }
+  }
+
+  async function toggleContextMenu(input: HTMLInputElement): Promise<void> {
+    ctxBusy = true;
+    try {
+      ctxMenu = await backend().setContextMenu(input.checked);
+      problem = "";
+    } catch (e) {
+      input.checked = ctxMenu.on;
+      problem = errorText(e);
+    } finally {
+      ctxBusy = false;
     }
   }
 
@@ -125,6 +145,10 @@
         <button type="button" onclick={() => void act(() => backend().openDefaultApps())}>Choose default apps in Windows Settings…</button>
       </div>
       <p class="note">Windows lets only you change which app is the default for a file type, so Natendo Data Edit never takes over a type another app owns; the Settings button opens the page where you can choose it.</p>
+    {/if}
+    {#if ctxMenu.supported}
+      <label class="row"><input type="checkbox" data-testid="opt-context-menu" checked={ctxMenu.on} disabled={ctxBusy} onchange={(e) => void toggleContextMenu(e.currentTarget)} /> Add “Edit with Natendo Data Edit” to the File Explorer right-click menu (all files)</label>
+      <p class="note">Changes right away for your Windows account only. On Windows 11 it appears under “Show more options” (or Shift+right-click).</p>
     {/if}
     {#if note}<p class="good">{note}</p>{/if}
   </fieldset>

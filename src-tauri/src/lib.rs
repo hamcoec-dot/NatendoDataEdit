@@ -6278,6 +6278,27 @@ fn open_default_apps() -> CmdResult<()> {
     assoc::open_settings().map_err(|e| CmdError::new("error", e.to_string()))
 }
 
+/// Whether the Explorer right-click menu entry is supported and enabled (Windows).
+#[tauri::command]
+async fn context_menu_status() -> CmdResult<assoc::ContextMenuState> {
+    blocking(|| Ok(assoc::context_menu_status())).await
+}
+
+/// Turn the Explorer right-click menu entry on or off (Windows, per user).
+#[tauri::command]
+async fn set_context_menu(on: bool) -> CmdResult<assoc::ContextMenuState> {
+    blocking(move || {
+        assoc::set_context_menu(on).map_err(|e| CmdError::new("error", e.to_string()))?;
+        applog::info(if on {
+            "explorer context menu enabled"
+        } else {
+            "explorer context menu disabled"
+        });
+        Ok(assoc::context_menu_status())
+    })
+    .await
+}
+
 #[tauri::command]
 fn agent_status(agent: State<'_, Arc<Agent>>) -> AgentStatus {
     agent.status()
@@ -6602,8 +6623,10 @@ fn window_close_self(app: tauri::AppHandle, window: WebviewWindow) {
     }
 }
 
-/// Setup and uninstall run the app with `--register-file-types` or
-/// `--unregister-file-types`: do that and exit without a window.
+/// Setup and uninstall run the app with `--register-file-types`,
+/// `--unregister-file-types`, `--register-context-menu`,
+/// `--unregister-context-menu`, or `--refresh-context-menu`: do that and exit
+/// without a window.
 pub fn file_types_from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     assoc::from_args(&args)
@@ -7129,6 +7152,8 @@ pub fn run() {
             file_types,
             set_file_types,
             open_default_apps,
+            context_menu_status,
+            set_context_menu,
             agent_status,
             set_agent_link,
             log_event,
