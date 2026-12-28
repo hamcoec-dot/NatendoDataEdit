@@ -136,6 +136,10 @@ pub fn guess(ext: Option<&str>, data: &[u8]) -> ImportFormat {
         ImportFormat::Xml
     } else if t.lines().take(50).any(is_md_rule) {
         ImportFormat::Markdown
+    } else if !matches!(ext.as_str(), "csv" | "tsv" | "tab" | "psv" | "ssv")
+        && crate::fixed::looks_fixed_width(data, (!ext.is_empty()).then_some(ext.as_str()))
+    {
+        ImportFormat::FixedWidth
     } else {
         ImportFormat::Delimited
     }
@@ -306,7 +310,7 @@ pub fn import_report(
                 None => text_input(data, MAX_TEXT_INPUT)?,
             };
             if format == ImportFormat::FixedWidth {
-                crate::fixed::read(&text, &opts.starts, opts.keep_spaces, &mut sink)?;
+                crate::fixed::read(&text, &opts.starts, opts.keep_spaces, progress, &mut sink)?;
             } else {
                 let pattern = if opts.pattern.trim().is_empty() {
                     crate::logs::PRESETS[crate::logs::guess(&text)].1
@@ -1959,6 +1963,19 @@ mod tests {
         assert_eq!(guess(Some("XLSX"), b""), ImportFormat::Spreadsheet);
         assert_eq!(guess(None, b"PK\x03\x04..."), ImportFormat::Spreadsheet);
         assert_eq!(guess(None, b"  [1]"), ImportFormat::Json);
+        let fw = b"0001234520241105GEY001A\n0001234620241105GEN002B\n0001234720240507PRY001A\n";
+        assert_eq!(guess(Some("txt"), fw), ImportFormat::FixedWidth);
+        assert_eq!(guess(Some("dat"), fw), ImportFormat::FixedWidth);
+        assert_eq!(guess(None, fw), ImportFormat::FixedWidth);
+        assert_eq!(guess(Some("csv"), fw), ImportFormat::Delimited);
+        assert_eq!(
+            guess(Some("txt"), b"{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n"),
+            ImportFormat::Json
+        );
+        assert_eq!(
+            guess(Some("txt"), b"a\tb\tc\n1\t2\t3\n4\t5\t6\n"),
+            ImportFormat::Delimited
+        );
         assert_eq!(guess(None, b"<rows><r/></rows>"), ImportFormat::Xml);
         assert_eq!(guess(None, b"<p>x</p><TABLE>"), ImportFormat::Html);
         assert_eq!(guess(None, b"a\tb\n1\t2\n"), ImportFormat::Delimited);

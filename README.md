@@ -1590,9 +1590,12 @@ everything is also in command search.
 ### Import and export
 
 - **Open:** Excel (`.xlsx`) and LibreOffice (`.ods`) sheets, JSON, XML, HTML
-  tables, Markdown tables, fixed-width files (with a ruler you can drag), and
-  log files (by a line pattern with presets; stack traces join the line
-  above). From a file or from the clipboard, with a preview.
+  tables, Markdown tables, fixed-width files (`.prn`, `.fwf`, and `.txt`/`.dat`
+  files detected as fixed-width automatically open with a ruler you can click
+  or type column positions into; column edges are guessed from space gaps,
+  letter/number boundaries and embedded dates), and log files (by a line pattern
+  with presets; stack traces join the line above). From a file or from the
+  clipboard, with a preview.
   A converted table has every column on every row (short rows are filled out
   with empty cells); a delimited file you open and save keeps its rows as they are. All-empty rows at the
   end of a spreadsheet are not kept; all-empty records in JSON and XML are.

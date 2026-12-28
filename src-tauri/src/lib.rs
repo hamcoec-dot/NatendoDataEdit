@@ -101,6 +101,33 @@ fn is_import_type(path: &std::path::Path) -> bool {
         .is_some_and(|e| SHEET_TYPES.contains(&e.as_str()) || OTHER_TYPES.contains(&e.as_str()))
 }
 
+/// Whether a `.txt`, `.dat` or extensionless file looks fixed-width from its first 64 KB
+/// (shares the exact `import::guess` decision with `imports.open_path`).
+fn is_fixed_width_candidate(path: &std::path::Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    if !matches!(ext.as_deref(), None | Some("txt" | "dat")) {
+        return false;
+    }
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.len() == 0 || meta.len() > imports::MAX_IMPORT_BYTES {
+        return false;
+    }
+    let Ok(f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::new();
+    let cap = (natendo_engine::detect::HEAD_BYTES + 1) as u64;
+    if std::io::Read::read_to_end(&mut std::io::Read::take(f, cap), &mut buf).is_err() {
+        return false;
+    }
+    natendo_engine::import::guess(ext.as_deref(), &buf)
+        == natendo_engine::import::ImportFormat::FixedWidth
+}
+
 /// What Open did: a document, or an import screen for a spreadsheet or
 /// another format.
 #[derive(Serialize)]
@@ -208,6 +235,15 @@ fn open_any(
         Opened {
             doc: None,
             import: Some(imports.open_path(path)?),
+            zip: None,
+            sqlite: None,
+        }
+    } else if is_fixed_width_candidate(path) {
+        let mut start = imports.open_path(path)?;
+        start.note = "This file looks fixed-width (no consistent separator): set the column edges below, or switch Read as to Delimited text.".into();
+        Opened {
+            doc: None,
+            import: Some(start),
             zip: None,
             sqlite: None,
         }
@@ -7500,5 +7536,27 @@ mod clip_kept_tests {
     #[test]
     fn a_database_copy_looks_at_the_picked_databases() {
         newer_never_unmarks(&CLIP_DATABASES, (false, false, true), "db");
+    }
+
+    #[test]
+    fn fixed_width_candidate_routes_only_fixed_width_txt_and_dat() {
+        let fw =
+            "0001234520241105GEY001A\r\n0001234620241105GEN002B\r\n0001234720240507PRY001A\r\n";
+        let fw_txt = crate::testdir::path("fw-detect-packed.txt");
+        let fw_dat = crate::testdir::path("fw-detect-packed.dat");
+        let fw_csv = crate::testdir::path("fw-detect-packed.csv");
+        let tsv_txt = crate::testdir::path("fw-detect-tsv.txt");
+        let json_txt = crate::testdir::path("fw-detect-json.txt");
+        std::fs::write(&fw_txt, fw).unwrap();
+        std::fs::write(&fw_dat, fw).unwrap();
+        std::fs::write(&fw_csv, fw).unwrap();
+        std::fs::write(&tsv_txt, "a\tb\tc\n1\t2\t3\n4\t5\t6\n").unwrap();
+        std::fs::write(&json_txt, "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n").unwrap();
+
+        assert!(super::is_fixed_width_candidate(&fw_txt));
+        assert!(super::is_fixed_width_candidate(&fw_dat));
+        assert!(!super::is_fixed_width_candidate(&fw_csv));
+        assert!(!super::is_fixed_width_candidate(&tsv_txt));
+        assert!(!super::is_fixed_width_candidate(&json_txt));
     }
 }
