@@ -7856,6 +7856,7 @@ export class MockBackend implements Backend {
     return { ...this.ctxMenu };
   }
   async setContextMenu(on: boolean): Promise<ContextMenuState> {
+    this.calls.push("setContextMenu");
     this.ctxMenu = { supported: true, on };
     return { ...this.ctxMenu };
   }

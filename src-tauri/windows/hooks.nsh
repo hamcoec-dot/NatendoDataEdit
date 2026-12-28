@@ -5,6 +5,15 @@
 ; to open that Settings page. Silent installs register table files only.
 ; Before uninstall: the app removes everything it registered.
 
+Var NatendoWasInstalled
+
+!macro NSIS_HOOK_PREINSTALL
+  StrCpy $NatendoWasInstalled "0"
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    StrCpy $NatendoWasInstalled "1"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   Push $R9
   StrCpy $R9 "0"
@@ -26,10 +35,11 @@
   Goto natendo_done
   natendo_silent:
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-file-types csv,tsv,tab,psv,ssv'
-    ${If} $UpdateMode <> 1
-      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-context-menu'
-    ${Else}
+    ${If} $UpdateMode = 1
+    ${OrIf} $NatendoWasInstalled = 1
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --refresh-context-menu'
+    ${Else}
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-context-menu'
     ${EndIf}
   natendo_done:
   Pop $R9

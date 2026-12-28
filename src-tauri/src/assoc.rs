@@ -198,13 +198,7 @@ mod imp {
         Ok(())
     }
 
-    /// Release every file type and remove the app's file-type registration.
-    /// Does not touch the Explorer right-click menu (`*\shell\NatendoDataEdit`).
-    pub(super) fn remove_all_at(c: &RegKey, hkcu: &RegKey) {
-        for e in TABLE_TYPES.iter().chain(TEXT_TYPES) {
-            remove_at(c, hkcu, e);
-        }
-        let _ = c.delete_subkey_all(PROG_ID);
+    fn remove_hkcu_app_at(hkcu: &RegKey) {
         if let Ok(k) = hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", KEY_WRITE) {
             let _ = k.delete_value(APP_NAME);
         }
@@ -212,20 +206,22 @@ mod imp {
         drop_if_empty(hkcu, r"Software\Natendo");
     }
 
+    /// Release every file type and remove the app's file-type registration.
+    /// Does not touch the Explorer right-click menu (`*\shell\NatendoDataEdit`).
+    pub(super) fn remove_all_at(c: &RegKey, hkcu: &RegKey) {
+        for e in TABLE_TYPES.iter().chain(TEXT_TYPES) {
+            remove_at(c, hkcu, e);
+        }
+        let _ = c.delete_subkey_all(PROG_ID);
+        remove_hkcu_app_at(hkcu);
+    }
+
     /// Release every type and remove the app's registration.
     pub fn remove_all() -> io::Result<()> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         match classes_write() {
             Ok(c) => remove_all_at(&c, &hkcu),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if let Ok(k) =
-                    hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", KEY_WRITE)
-                {
-                    let _ = k.delete_value(APP_NAME);
-                }
-                let _ = hkcu.delete_subkey_all(r"Software\Natendo\Data Edit");
-                drop_if_empty(&hkcu, r"Software\Natendo");
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => remove_hkcu_app_at(&hkcu),
             Err(e) => return Err(e),
         }
         Ok(())
@@ -256,7 +252,7 @@ mod imp {
                 };
                 match shell.delete_subkey_all(VERB) {
                     Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
                     Err(e) => return Err(e),
                 }
             }
@@ -559,6 +555,17 @@ mod tests {
             assert!(h.classes.open_subkey("*").is_err());
 
             assert!(set_context_menu_at(&h.classes, false, "").is_ok());
+        }
+
+        #[test]
+        fn disable_when_verb_absent_leaves_empty_parents_intact() {
+            let h = TempHive::new();
+            h.classes.create_subkey(r"*\shell").unwrap();
+
+            set_context_menu_at(&h.classes, false, "").unwrap();
+
+            assert!(h.classes.open_subkey(r"*\shell").is_ok());
+            assert!(h.classes.open_subkey("*").is_ok());
         }
 
         #[test]
