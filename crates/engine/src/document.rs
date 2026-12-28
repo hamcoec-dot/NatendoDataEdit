@@ -537,6 +537,8 @@ pub struct Document {
     pub(crate) rule_cache: std::sync::Mutex<crate::chips::RuleCache>,
     /// The JSON records file this tab came from, key by key (C11 save-back).
     pub(crate) json_shape: Option<Arc<crate::jsonshape::JsonShape>>,
+    /// The fixed-width file this tab came from (exact-format round-trip save).
+    pub(crate) fixed_shape: Option<Arc<crate::fixed::FixedShape>>,
     /// Bumped by every change, so a long operation computed under a read
     /// lock can tell whether the document changed before it applies.
     revision: u64,
@@ -724,6 +726,7 @@ impl Document {
             view: None,
             rule_cache: crate::chips::new_cache(),
             json_shape: None,
+            fixed_shape: None,
             revision: 0,
             data_revision: 0,
             rows_revision: 0,
@@ -2676,6 +2679,16 @@ impl Document {
     /// Saved now (to a file in another format), without taking new text: the undo history stays.
     pub(crate) fn mark_saved_here(&mut self) {
         self.clean_depth = Some(self.undo.len());
+    }
+
+    /// Mark the document clean if its revision is still `rev` (used after a read-locked write).
+    pub fn mark_saved_if_unchanged(&mut self, rev: u64) -> bool {
+        if self.revision == rev {
+            self.mark_saved_here();
+            true
+        } else {
+            false
+        }
     }
 
     /// The physical column a logical column reads (`None` past the end).

@@ -99,6 +99,7 @@ impl Document {
             view: self.view.clone(),
             rule_cache: crate::chips::new_cache(),
             json_shape: self.json_shape.clone(),
+            fixed_shape: None,
             revision: 0,
             data_revision: 0,
             rows_revision: 0,

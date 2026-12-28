@@ -34,7 +34,7 @@ struct Session {
     ext: Option<String>,
     /// The file it came from (none for the clipboard).
     path: Option<std::path::PathBuf>,
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
     /// dBase: the files beside the table.
     beside: Option<Arc<Sidecars>>,
     /// The file's size and time before it was read (C11: a JSON tab saves back only if it is unchanged).
@@ -299,7 +299,7 @@ impl Imports {
                 name: name.clone(),
                 ext,
                 path,
-                data,
+                data: Arc::new(data),
                 beside,
                 stamp,
                 secret: Default::default(),
@@ -490,6 +490,13 @@ impl Imports {
                 let mut d = table.into_document()?;
                 d.set_json_shape(Some(shape));
                 d
+            } else if format == ImportFormat::FixedWidth && s.path.is_some() {
+                // Keep the exact fixed-width layout so Ctrl+S saves back in place.
+                let (table, shape) =
+                    import::import_fixed_shaped(s.data.clone(), &s.with(opts), &progress)?;
+                let mut d = table.into_document()?;
+                d.set_fixed_shape(Some(shape));
+                d
             } else if format == ImportFormat::Spreadsheet {
                 // The workbook's own row heights come with the rows they belong to.
                 let (t, st) = import::import_report(
@@ -524,6 +531,8 @@ impl Imports {
             docs.private_if_from(info.id, p);
             if format_of(opts, &s) == ImportFormat::Json {
                 docs.set_json_target(info.id, p.clone(), s.stamp, None);
+            } else if format_of(opts, &s) == ImportFormat::FixedWidth {
+                docs.set_fixed_target(info.id, p.clone(), s.stamp);
             }
         }
         Ok(Imported {
@@ -893,5 +902,51 @@ mod tests {
         // 1 pt -> 14 px (the least), 22.5 pt -> 30 px, 409.5 pt -> 400 px (the most), 15 pt -> 20 px.
         assert_eq!(h.rows, vec![(0, 14), (1, 30), (2, 400), (3, 20)]);
         assert_eq!(h.over, 7);
+    }
+
+    #[test]
+    fn fixed_width_import_and_save_back_round_trip() {
+        let dir = crate::testdir::path("natendo-imp-fixed-save");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("records.txt");
+        let orig =
+            b"0001234520241105GEY001A\r\n0001234620241105PRN002B\r\n0001234720240507GEY003C\r\n";
+        std::fs::write(&f, orig).unwrap();
+
+        let imports = Imports::default();
+        let docs = Docs::default();
+        let s = imports.open_path(&f).unwrap();
+        assert_eq!(s.info.format, Some(ImportFormat::FixedWidth));
+        let opts = ImportOptions {
+            format: Some(ImportFormat::FixedWidth),
+            starts: vec![0, 8, 16, 19, 22],
+            ..Default::default()
+        };
+        let done = imports.finish(s.id, &opts, &docs).unwrap();
+        assert!(done.info.fixed_width);
+        assert_eq!(done.info.fixed_refuse, None);
+
+        // Edit row 2 col 1 (zero-padded) and save back in place.
+        docs.set_cells(done.info.id, vec![(1, 0, "99".into())])
+            .unwrap();
+        let saved = docs.save_fixed(done.info.id, false).unwrap();
+        assert!(!saved.info.modified);
+        assert_eq!(saved.rows, 3);
+        let want =
+            b"0001234520241105GEY001A\r\n0000009920241105PRN002B\r\n0001234720240507GEY003C\r\n";
+        assert_eq!(std::fs::read(&f).unwrap(), want);
+
+        // External change on disk stops save until overwrite_changed = true.
+        std::fs::write(
+            &f,
+            b"0001234520241105GEY001A\r\n0000009920241105PRN002B\r\n0001234720240507GEY003Z\r\nX",
+        )
+        .unwrap();
+        let err = docs.save_fixed(done.info.id, false).unwrap_err();
+        assert_eq!(err.kind, "changed_on_disk");
+        docs.save_fixed(done.info.id, true).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), want);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

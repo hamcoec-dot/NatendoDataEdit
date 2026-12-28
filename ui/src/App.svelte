@@ -1532,7 +1532,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
         heightsNote = workbookHeights(nt, d, header);
         nt.bump();
       }
-      say(`Imported ${plural(Math.max(0, d.rows - (header ? 1 : 0)), "row")} and ${plural(d.cols, "column")}.${heightsNote}${d.json_format ? (d.json_refuse ? ` It can only be saved as another file: ${d.json_refuse}.` : ` Ctrl+S saves it back to ${(d.json_file ?? "").split(/[\\/]/).pop()} as ${d.json_format === "jsonl" ? "JSON Lines" : "JSON"}.`) : " It is not saved yet: Save As (F12) writes it as delimited text."}${notes?.summary ? ` ${notes.summary}` : ""}`);
+      say(`Imported ${plural(Math.max(0, d.rows - (header ? 1 : 0)), "row")} and ${plural(d.cols, "column")}.${heightsNote}${d.json_format ? (d.json_refuse ? ` It can only be saved as another file: ${d.json_refuse}.` : ` Ctrl+S saves it back to ${(d.json_file ?? "").split(/[\\/]/).pop()} as ${d.json_format === "jsonl" ? "JSON Lines" : "JSON"}.`) : d.fixed_width ? (d.fixed_refuse ? ` It can only be saved as another file: ${d.fixed_refuse}.` : " Ctrl+S saves back in the exact same fixed-width format; Save As (F12) writes a delimited copy.") : " It is not saved yet: Save As (F12) writes it as delimited text."}${notes?.summary ? ` ${notes.summary}` : ""}`);
     } catch (e) {
       say(errorText(e));
     } finally {
@@ -1593,6 +1593,48 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   const BLANK_WORDS: Record<JsonBlanks, string> = { leave_out: "with the key left out", empty_text: "as empty text", null: "as null" };
+
+  /** Save a fixed-width tab back to its original file in exact fixed-width format. */
+  async function saveFixedTab(t: Tab): Promise<boolean> {
+    if (grid?.isEditing() && !(await grid.commitEdit())) return false;
+    let overwriteChanged = false;
+    t.busy = "Saving…";
+    try {
+      for (;;) {
+        try {
+          const r = await backend().saveFixed(t.id, overwriteChanged);
+          t.update(r.info, true);
+          say(`Saved ${plural(r.rows, "row")} back in fixed-width format.`);
+          return true;
+        } catch (e) {
+          if (!isCmdError(e)) throw e;
+          if (e.kind === "changed_on_disk") {
+            const a = await ask(
+              "The file changed on disk",
+              "Another program changed this fixed-width file after you opened it. Saving now replaces their changes with yours.",
+              [
+                { id: "overwrite", label: "Replace their changes", danger: true },
+                { id: "as", label: "Save As a new file…", primary: true },
+                { id: "cancel", label: "Cancel" },
+              ],
+              "cancel",
+            );
+            if (a === "cancel") return false;
+            if (a === "as") {
+              t.busy = null;
+              return save(true);
+            }
+            overwriteChanged = true;
+          } else {
+            await ask("Could not save", e.message, [{ id: "ok", label: "OK", primary: true }], "ok");
+            return false;
+          }
+        }
+      }
+    } finally {
+      t.busy = null;
+    }
+  }
 
   /** C11: save as JSON: back to the JSON file the tab came from (`choice` null), or Save As one. The
    *  blank-cell question is asked only when a newly blank cell has no form of its own, once per file. */
@@ -1844,6 +1886,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     if (t.info.json_format && !saveAs && !textOnly) {
       if (!t.info.json_refuse) return saveJsonTab(t, null);
       say(`This file can only be saved as another file: ${t.info.json_refuse}.`);
+      saveAs = true;
+    }
+    if (t.info.fixed_width && !saveAs && !textOnly) {
+      if (!t.info.fixed_refuse) return saveFixedTab(t);
+      say(`This file can only be saved as another file: ${t.info.fixed_refuse}.`);
       saveAs = true;
     }
     let overwriteChanged = false;

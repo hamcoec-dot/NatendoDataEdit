@@ -438,6 +438,8 @@ pub struct Entry {
     pub line_by_line: AtomicBool,
     /// The JSON file this tab saves back to (C11), with its size and time when last read or written.
     json_target: Mutex<Option<JsonTarget>>,
+    /// The fixed-width file this tab saves back to, with its size and time when last read or written.
+    fixed_target: Mutex<Option<FixedTarget>>,
     /// Indexing failed (shown once; the document stays usable as far as read).
     error: Mutex<Option<String>>,
     /// Name shown for a document with no file yet (imports).
@@ -1986,6 +1988,10 @@ pub struct DocInfo {
     /// C11: the JSON file it saves back to (shown in tooltips and used, hashed, to remember the blank-cell
     /// answer; never accepted back from the UI).
     pub json_file: Option<String>,
+    /// True when the tab saves back to its original fixed-width file on Ctrl+S.
+    pub fixed_width: bool,
+    /// Why the fixed-width file can only be saved as another file (e.g. columns added/removed/moved).
+    pub fixed_refuse: Option<String>,
     /// Only on the answer to inserting or deleting rows: the document
     /// positions changed, so custom row heights can follow them while a
     /// filter is on (`None` past `MAX_ROWS_CHANGE` deleted rows).
@@ -2017,6 +2023,19 @@ struct JsonTarget {
     stamp: Option<natendo_engine::source::FileStamp>,
     /// How it is written (from the file as it came, or the last Save As).
     form: natendo_engine::jsonshape::JsonForm,
+}
+
+#[derive(Clone)]
+struct FixedTarget {
+    path: PathBuf,
+    stamp: Option<natendo_engine::source::FileStamp>,
+}
+
+/// Returned when a fixed-width tab saves back to its original file.
+#[derive(Debug, Serialize)]
+pub struct FixedSaved {
+    pub info: DocInfo,
+    pub rows: u64,
 }
 
 /// JSON Lines, LF, ending with a line break: how a tab with no JSON file of its own is saved as one.
@@ -2269,6 +2288,7 @@ impl Docs {
             changed_rows: Mutex::new((0, Vec::new())),
             fill_marks: Mutex::new(HashMap::new()),
             json_target: Mutex::new(None),
+            fixed_target: Mutex::new(None),
             fill_count: Mutex::new(None),
             chip_count: Mutex::new(None),
             contract_count: Mutex::new(None),
@@ -3178,6 +3198,16 @@ impl Docs {
             info.json_format = Some(if t.form.lines { "jsonl" } else { "json" });
             info.json_refuse = d.json_shape().and_then(|s| s.refuse.clone());
             info.json_file = Some(t.path.display().to_string());
+        }
+        if d.path().is_none()
+            && entry
+                .fixed_target
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some()
+        {
+            info.fixed_width = true;
+            info.fixed_refuse = d.fixed_refuse();
         }
         if let (None, Some(t)) = (&info.path, title) {
             info.name = t;
@@ -4571,6 +4601,8 @@ impl Docs {
             if d.path().is_some() {
                 d.set_json_shape(None);
                 *entry.json_target.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                d.set_fixed_shape(None);
+                *entry.fixed_target.lock().unwrap_or_else(|p| p.into_inner()) = None;
             }
         }
         // The saved copy was reopened normally (quotes may span lines).
@@ -4686,6 +4718,8 @@ impl Docs {
                     stamp: FileStamp::of(&file).ok(),
                     form: form.clone(),
                 });
+                d.set_fixed_shape(None);
+                *entry.fixed_target.lock().unwrap_or_else(|p| p.into_inner()) = None;
             }
             (report, own)
         };
@@ -4701,6 +4735,77 @@ impl Docs {
         }
         let info = self.info(id)?;
         Ok(JsonSaved { info, report, own })
+    }
+
+    /// Remember the fixed-width file this tab saves back to on Ctrl+S.
+    pub fn set_fixed_target(
+        &self,
+        id: u32,
+        path: PathBuf,
+        stamp: Option<natendo_engine::source::FileStamp>,
+    ) {
+        if let Ok(entry) = self.get(id) {
+            *entry.fixed_target.lock().unwrap_or_else(|p| p.into_inner()) =
+                Some(FixedTarget { path, stamp });
+        }
+    }
+
+    /// Save a fixed-width tab back to its original file in exact fixed-width format.
+    /// Holds only a read lock during disk I/O so scrolling and redraws stay responsive on 1M+ rows.
+    pub fn save_fixed(&self, id: u32, overwrite_changed: bool) -> CmdResult<FixedSaved> {
+        use natendo_engine::source::FileStamp;
+        let entry = self.get(id)?;
+        if entry.peeking.load(Ordering::Relaxed) {
+            return Err(peeking());
+        }
+        if entry.locked.load(Ordering::Relaxed) {
+            return Err(read_only());
+        }
+        let target = entry
+            .fixed_target
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                CmdError::new(
+                    "no_fixed_file",
+                    "this tab did not come from a fixed-width file: use Save As",
+                )
+            })?;
+        self.check_writable(&target.path)?;
+        if !overwrite_changed && FileStamp::of(&target.path).ok() != target.stamp {
+            return Err(Error::ChangedOnDisk.into());
+        }
+        let private = entry.private.load(Ordering::SeqCst);
+        #[cfg(not(test))]
+        if !private {
+            crate::recovery::keep_version(&target.path);
+        }
+        let _ = private;
+        let job = entry.start("Saving")?;
+        let (rows, rev) = {
+            let d = entry.read();
+            let rev = d.revision();
+            let rows = d.write_fixed(&target.path, &job.progress)?;
+            (rows, rev)
+        };
+        drop(job);
+        let new_stamp = FileStamp::of(&target.path).ok();
+        let clean = {
+            let mut d = entry.write();
+            *entry.fixed_target.lock().unwrap_or_else(|p| p.into_inner()) = Some(FixedTarget {
+                path: target.path,
+                stamp: new_stamp,
+            });
+            d.mark_saved_if_unchanged(rev)
+        };
+        if clean {
+            crate::recovery::forget(id);
+            entry.autosaved.store(u64::MAX, Ordering::Relaxed);
+            entry.too_large.store(0, Ordering::Relaxed);
+        }
+        let info = self.info(id)?;
+        Ok(FixedSaved { info, rows })
     }
 
     /// [`Docs::save`] with a processing receipt written beside the saved file: the file the tab
@@ -11119,6 +11224,8 @@ fn describe(id: u32, d: &Document, line_by_line: bool, error: Option<String>) ->
         json_format: None,
         json_refuse: None,
         json_file: None,
+        fixed_width: false,
+        fixed_refuse: None,
         rows_change: None,
     }
 }

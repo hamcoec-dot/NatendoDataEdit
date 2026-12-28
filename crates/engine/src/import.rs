@@ -354,6 +354,24 @@ pub fn import_report(
     Ok((sink.finish_padded(), SheetStats::default()))
 }
 
+/// Import fixed-width text into a table and keep its exact layout for round-trip Save.
+pub fn import_fixed_shaped(
+    data: std::sync::Arc<Vec<u8>>,
+    opts: &ImportOptions,
+    progress: &Progress,
+) -> Result<(Table, crate::fixed::FixedShape), Error> {
+    if data.len() > MAX_TEXT_INPUT {
+        return Err(Error::Invalid(format!(
+            "the file is larger than {} MB, too large to import in this format",
+            MAX_TEXT_INPUT >> 20
+        )));
+    }
+    let mut sink = Sink::new(None);
+    let shape =
+        crate::fixed::read_shaped(data, &opts.starts, opts.keep_spaces, progress, &mut sink)?;
+    Ok((sink.finish_padded(), shape))
+}
+
 /// Delimited text as a document (layout detected as on open).
 pub fn delimited(data: &[u8], ext: Option<&str>) -> Result<Document, Error> {
     let mut d = Document::from_bytes(data.to_vec(), OpenOptions::default(), ext.or(Some("txt")))?;

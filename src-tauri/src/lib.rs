@@ -4680,6 +4680,17 @@ async fn save(
     .await
 }
 
+/// Save a fixed-width tab back to its original file in exact fixed-width format.
+#[tauri::command]
+async fn save_fixed(
+    docs: DocsState<'_>,
+    doc: u32,
+    overwrite_changed: bool,
+) -> CmdResult<docs::FixedSaved> {
+    let docs = docs.inner().clone();
+    blocking(move || docs.save_fixed(doc, overwrite_changed)).await
+}
+
 /// C11: whether the tab can be saved as JSON (and why not), and whether saving asks about blank cells.
 #[tauri::command]
 async fn json_check(
@@ -6812,6 +6823,7 @@ pub fn run() {
             save,
             json_check,
             save_json,
+            save_fixed,
             receipt_note,
             receipt_verify,
             job_progress,

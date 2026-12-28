@@ -112,6 +112,10 @@ export interface DocInfo {
   json_refuse?: string | null;
   /** C11: the JSON file (tooltips, and hashed to remember the blank-cell answer). */
   json_file?: string | null;
+  /** True when the tab saves back to its original fixed-width file on Ctrl+S. */
+  fixed_width?: boolean;
+  /** Why the fixed-width file can only be saved as another file (e.g. columns added/removed/moved). */
+  fixed_refuse?: string | null;
   /** Only on the answer to inserting or deleting rows: the document positions
    *  changed (custom row heights follow them while a filter is on); missing
    *  past 100,000 deleted rows. */
@@ -2797,6 +2801,8 @@ export interface Backend {
   jsonCheck(doc: number): Promise<JsonCheck>;
   /** C11: save as JSON Lines or JSON (null: the Save dialog was cancelled). */
   saveJson(doc: number, flags: JsonSaveFlags): Promise<JsonSaved | null>;
+  /** Save a fixed-width tab back to its original file in exact fixed-width format. */
+  saveFixed(doc: number, overwriteChanged: boolean): Promise<{ info: DocInfo; rows: number }>;
   /** Tools > Verify a receipt: files are picked in the app's own dialogs. Null: cancelled. */
   receiptVerify(withFiles: boolean, chain: boolean): Promise<ReceiptReport | null>;
   watchStop(): Promise<import("./watch").WatchStatus>;
@@ -3245,6 +3251,9 @@ class TauriBackend implements Backend {
       blanks: f.blanks,
       overwriteChanged: f.overwriteChanged,
     });
+  }
+  saveFixed(doc: number, overwriteChanged: boolean) {
+    return call<{ info: DocInfo; rows: number }>("save_fixed", { doc, overwriteChanged });
   }
   receiptVerify(withFiles: boolean, chain: boolean) {
     return call<ReceiptReport | null>("receipt_verify", { withFiles, chain });

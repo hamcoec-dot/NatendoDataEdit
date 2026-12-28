@@ -38,6 +38,7 @@ const NOT_WRITES = [
   "exampleFormula",
   "jsonCheck",
   "saveJson",
+  "saveFixed",
   "checkpointList",
   "checkpointSince",
   "checkpointSinceReport",

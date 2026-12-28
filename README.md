@@ -1593,7 +1593,10 @@ everything is also in command search.
   tables, Markdown tables, fixed-width files (`.prn`, `.fwf`, and `.txt`/`.dat`
   files detected as fixed-width automatically open with a ruler you can click
   or type column positions into; column edges are guessed from space gaps,
-  letter/number boundaries and embedded dates), and log files (by a line pattern
+  letter/number boundaries, embedded dates and packed numeric fields, and
+  **Ctrl+S** saves edits back in the exact same fixed-width layout, keeping
+  untouched rows byte-for-byte, matching each column's padding style, and
+  refusing edits wider than the column), and log files (by a line pattern
   with presets; stack traces join the line above). From a file or from the
   clipboard, with a preview.
   A converted table has every column on every row (short rows are filled out

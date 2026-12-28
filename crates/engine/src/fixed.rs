@@ -5,9 +5,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
 
+use crate::encoding::Encoding;
 use crate::table::Sink;
-use crate::{detect, encoding, Error, Progress};
+use crate::{detect, encoding, Document, Error, Progress};
 
 /// Lines looked at when guessing.
 pub const GUESS_LINES: usize = 2_000;
@@ -281,7 +285,7 @@ pub fn guess_starts<'a>(sample: impl Iterator<Item = &'a str>) -> Vec<u32> {
             // the start of a new zero-padded or fixed-prefix numeric field.
             if n >= 20 && end - start >= 6 {
                 for i in (start + 1)..(end - 2) {
-                    if split[i] || date_mask[i] {
+                    if split[i] || date_mask[i] || date_mask[i + 1] {
                         continue;
                     }
                     if !stats[i - 1].is_constant_digit()
@@ -501,6 +505,556 @@ pub fn ruler_lines(text: &str) -> Vec<String> {
         .take(RULER_LINES)
         .map(|l| expand_tabs(l).chars().take(RULER_CHARS).collect())
         .collect()
+}
+
+// ---- Exact-format round-trip save ---------------------------------------------------------------
+
+/// How an edited cell shorter than its fixed column width is padded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadStyle {
+    /// Left-aligned, padded on the right with spaces (default).
+    RightSpace,
+    /// Right-aligned, padded on the left with spaces.
+    LeftSpace,
+    /// Zero-padded numeric, padded on the left with `'0'` when the edited value is all ASCII digits.
+    LeftZero,
+}
+
+/// Exact layout of an imported fixed-width file so Ctrl+S can save back in place.
+#[derive(Debug, Clone)]
+pub struct FixedShape {
+    pub starts: Vec<u32>,
+    pub widths: Vec<u32>,
+    pub last_padded: bool,
+    pub col_pad: Vec<PadStyle>,
+    pub keep_spaces: bool,
+    pub encoding: Encoding,
+    pub bom: bool,
+    pub crlf: bool,
+    pub trailing_newline: bool,
+    raw_bytes: Arc<Vec<u8>>,
+    /// `(byte_offset, byte_len)` inside `raw_bytes` for each base row (empty for stateful encodings).
+    line_spans: Vec<(u32, u32)>,
+    /// Raw byte spans of trailing blank/whitespace-only lines dropped by `Sink::finish()`.
+    trailing_blank_spans: Vec<(u32, u32)>,
+}
+
+fn is_stateful(enc: Encoding) -> bool {
+    matches!(enc, Encoding::Utf7)
+        || matches!(enc, Encoding::Legacy(e) if e == encoding_rs::ISO_2022_JP)
+}
+
+/// Scan raw line spans matching `fixed::lines` (`\n` and `\r\n` only, never lone `\r`),
+/// returning `(spans, crlf, trailing_newline)`.
+fn scan_raw_spans(data: &[u8], bom_len: usize, enc: Encoding) -> (Vec<(u32, u32)>, bool, bool) {
+    let body = &data[bom_len.min(data.len())..];
+    if body.is_empty() {
+        return (Vec::new(), false, false);
+    }
+    let mut spans = Vec::new();
+    let mut crlf_count = 0usize;
+    let mut lf_count = 0usize;
+    let mut start = bom_len;
+    let mut ends_with_nl = false;
+
+    match enc {
+        Encoding::Utf16Le | Encoding::Utf16Be => {
+            let le = enc == Encoding::Utf16Le;
+            let nl: [u8; 2] = if le { [b'\n', 0] } else { [0, b'\n'] };
+            let cr: [u8; 2] = if le { [b'\r', 0] } else { [0, b'\r'] };
+            let mut pos = bom_len;
+            while pos + 2 <= data.len() {
+                if data[pos..pos + 2] == nl {
+                    let mut end = pos;
+                    if end >= start + 2 && data[end - 2..end] == cr {
+                        end -= 2;
+                        crlf_count += 1;
+                    } else {
+                        lf_count += 1;
+                    }
+                    spans.push((start as u32, (end - start) as u32));
+                    pos += 2;
+                    start = pos;
+                    ends_with_nl = pos == data.len();
+                } else {
+                    pos += 2;
+                }
+            }
+            if start < data.len() {
+                spans.push((start as u32, (data.len() - start) as u32));
+                ends_with_nl = false;
+            }
+        }
+        Encoding::Utf32Le | Encoding::Utf32Be => {
+            let le = enc == Encoding::Utf32Le;
+            let nl: [u8; 4] = if le {
+                [b'\n', 0, 0, 0]
+            } else {
+                [0, 0, 0, b'\n']
+            };
+            let cr: [u8; 4] = if le {
+                [b'\r', 0, 0, 0]
+            } else {
+                [0, 0, 0, b'\r']
+            };
+            let mut pos = bom_len;
+            while pos + 4 <= data.len() {
+                if data[pos..pos + 4] == nl {
+                    let mut end = pos;
+                    if end >= start + 4 && data[end - 4..end] == cr {
+                        end -= 4;
+                        crlf_count += 1;
+                    } else {
+                        lf_count += 1;
+                    }
+                    spans.push((start as u32, (end - start) as u32));
+                    pos += 4;
+                    start = pos;
+                    ends_with_nl = pos == data.len();
+                } else {
+                    pos += 4;
+                }
+            }
+            if start < data.len() {
+                spans.push((start as u32, (data.len() - start) as u32));
+                ends_with_nl = false;
+            }
+        }
+        _ => {
+            for (rel, &b) in body.iter().enumerate() {
+                if b == b'\n' {
+                    let pos = bom_len + rel;
+                    let mut end = pos;
+                    if end > start && data[end - 1] == b'\r' {
+                        end -= 1;
+                        crlf_count += 1;
+                    } else {
+                        lf_count += 1;
+                    }
+                    spans.push((start as u32, (end - start) as u32));
+                    start = pos + 1;
+                    ends_with_nl = start == data.len();
+                }
+            }
+            if start < data.len() {
+                spans.push((start as u32, (data.len() - start) as u32));
+                ends_with_nl = false;
+            }
+        }
+    }
+
+    let crlf = crlf_count >= lf_count && crlf_count > 0;
+    (spans, crlf, ends_with_nl)
+}
+
+#[derive(Default, Clone, Copy)]
+struct PadStats {
+    non_empty: u32,
+    left_space: u32,
+    full_digits: u32,
+    has_leading_zero: bool,
+}
+
+/// Read fixed-width bytes into `sink` and capture exact `FixedShape` metadata for round-trip Save.
+pub(crate) fn read_shaped(
+    data: Arc<Vec<u8>>,
+    starts: &[u32],
+    keep_spaces: bool,
+    progress: &Progress,
+    sink: &mut Sink,
+) -> Result<FixedShape, Error> {
+    let det = encoding::detect(&data);
+    let bom = det.bom_len > 0;
+    let body = &data[det.bom_len.min(data.len())..];
+    let (decoded, _) = encoding::decode_all(body, det.encoding);
+
+    let (mut all_spans, crlf, trailing_newline) = if is_stateful(det.encoding) {
+        (
+            Vec::new(),
+            decoded.contains("\r\n"),
+            decoded.ends_with('\n'),
+        )
+    } else {
+        scan_raw_spans(&data, det.bom_len, det.encoding)
+    };
+
+    // Match `fixed::lines`: if decoded ends with '\n', drop the trailing empty element after it.
+    let raw_lines_iter: Vec<&str> = {
+        let mut v: Vec<&str> = lines(&decoded).collect();
+        if decoded.ends_with('\n') && v.last() == Some(&"") {
+            v.pop();
+        }
+        v
+    };
+
+    let starts = if starts.is_empty() {
+        guess_starts(raw_lines_iter.iter().copied())
+    } else {
+        normalize(starts)?
+    };
+    let ncols = starts.len();
+    sink.set_min_cols(ncols as u32);
+
+    progress.start(decoded.len().max(1) as u64);
+    let mut row = Vec::new();
+    let mut offs = Vec::new();
+    let mut bytes = Vec::new();
+    let mut since_report = 0u64;
+    let mut rows_since = 0u32;
+
+    let mut max_line_chars = 0usize;
+    let mut non_empty_lines = 0usize;
+    let mut line_char_counts: Vec<usize> = Vec::with_capacity(raw_lines_iter.len().min(2048));
+    let mut pad_stats = vec![PadStats::default(); ncols];
+
+    for (idx, line) in raw_lines_iter.iter().enumerate() {
+        if sink.full() {
+            break;
+        }
+        since_report += line.len() as u64 + 1;
+        rows_since += 1;
+        if rows_since >= 4096 {
+            progress.step(since_report)?;
+            since_report = 0;
+            rows_since = 0;
+        }
+        if !line.trim().is_empty() {
+            let exp = expand_tabs(line);
+            let char_len = exp.chars().count();
+            max_line_chars = max_line_chars.max(char_len);
+            non_empty_lines += 1;
+            if line_char_counts.len() < 2048 {
+                line_char_counts.push(char_len);
+            }
+            // Sample padding styles from the first 2,000 non-empty lines.
+            if idx < 2_000 {
+                offs.clear();
+                offs.extend(exp.char_indices().map(|(i, _)| i));
+                let at = |c: u32| offs.get(c as usize).copied().unwrap_or(exp.len());
+                for c in 0..ncols {
+                    let a = at(starts[c]);
+                    let b = if c + 1 < ncols {
+                        at(starts[c + 1])
+                    } else {
+                        exp.len()
+                    };
+                    let raw_cell = &exp[a.min(exp.len())..b.min(exp.len()).max(a.min(exp.len()))];
+                    let trimmed = raw_cell.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let st = &mut pad_stats[c];
+                    st.non_empty += 1;
+                    if raw_cell.starts_with(' ') && !raw_cell.ends_with(' ') {
+                        st.left_space += 1;
+                    }
+                    let col_w = if c + 1 < ncols {
+                        (starts[c + 1] - starts[c]) as usize
+                    } else {
+                        raw_cell.chars().count()
+                    };
+                    if raw_cell.len() == col_w
+                        && col_w >= 2
+                        && raw_cell.bytes().all(|b| b.is_ascii_digit())
+                    {
+                        st.full_digits += 1;
+                        if raw_cell.starts_with('0') {
+                            st.has_leading_zero = true;
+                        }
+                    }
+                }
+            }
+        }
+        if line.is_empty() {
+            sink.empty_rows(1);
+            continue;
+        }
+        split_line_with(line, &starts, keep_spaces, &mut offs, &mut bytes, &mut row);
+        sink.row(&row)?;
+    }
+    if since_report > 0 {
+        progress.step(since_report)?;
+    }
+
+    let mut widths = Vec::with_capacity(ncols);
+    for c in 0..ncols {
+        let w = if c + 1 < ncols {
+            starts[c + 1] - starts[c]
+        } else {
+            (max_line_chars as u32).saturating_sub(starts[c])
+        };
+        widths.push(w);
+    }
+
+    let last_w = *widths.last().unwrap_or(&0);
+    let last_padded = if last_w == 0 || non_empty_lines == 0 {
+        false
+    } else {
+        let target = starts[ncols - 1] as usize + last_w as usize;
+        let matching = line_char_counts.iter().filter(|&&l| l == target).count();
+        matching * 10 >= line_char_counts.len() * 9
+    };
+
+    let col_pad: Vec<PadStyle> = pad_stats
+        .iter()
+        .map(|st| {
+            if st.non_empty == 0 {
+                PadStyle::RightSpace
+            } else if st.has_leading_zero && st.full_digits * 5 >= st.non_empty * 4 {
+                PadStyle::LeftZero
+            } else if st.left_space * 5 >= st.non_empty * 4 {
+                PadStyle::LeftSpace
+            } else {
+                PadStyle::RightSpace
+            }
+        })
+        .collect();
+
+    // Split `all_spans` into base rows kept by Sink vs trailing blank/whitespace-only lines dropped by Sink.
+    let kept_rows = sink.row_count() as usize;
+    let trailing_blank_spans = if all_spans.len() > kept_rows {
+        all_spans.split_off(kept_rows)
+    } else {
+        Vec::new()
+    };
+
+    Ok(FixedShape {
+        starts,
+        widths,
+        last_padded,
+        col_pad,
+        keep_spaces,
+        encoding: det.encoding,
+        bom,
+        crlf,
+        trailing_newline,
+        raw_bytes: data,
+        line_spans: all_spans,
+        trailing_blank_spans,
+    })
+}
+
+fn format_fixed_cell(
+    val: &str,
+    row_num: u64,
+    col_num: usize,
+    width: u32,
+    pad: PadStyle,
+    fixed_width: bool,
+    out: &mut String,
+) -> Result<(), Error> {
+    if val.contains('\r') || val.contains('\n') {
+        return Err(Error::Invalid(format!(
+            "row {row_num}, column {col_num} contains a line break, which cannot be saved in a fixed-width file: remove the line break or use Save As to write a delimited file"
+        )));
+    }
+    if !fixed_width {
+        out.push_str(val);
+        return Ok(());
+    }
+    let w = width as usize;
+    let chars = val.chars().count();
+    if chars > w {
+        return Err(Error::Invalid(format!(
+            "row {row_num}, column {col_num} is {chars} characters long, which does not fit in this column's fixed width of {w} — shorten it or use Save As to write a delimited file"
+        )));
+    }
+    let gap = w - chars;
+    if val.is_empty() {
+        for _ in 0..w {
+            out.push(' ');
+        }
+    } else if pad == PadStyle::LeftZero && val.bytes().all(|b| b.is_ascii_digit()) {
+        for _ in 0..gap {
+            out.push('0');
+        }
+        out.push_str(val);
+    } else if pad == PadStyle::LeftSpace {
+        for _ in 0..gap {
+            out.push(' ');
+        }
+        out.push_str(val);
+    } else {
+        out.push_str(val);
+        for _ in 0..gap {
+            out.push(' ');
+        }
+    }
+    Ok(())
+}
+
+impl Document {
+    pub fn set_fixed_shape(&mut self, shape: Option<FixedShape>) {
+        self.fixed_shape = shape.map(Arc::new);
+    }
+
+    pub fn fixed_shape(&self) -> Option<&FixedShape> {
+        self.fixed_shape.as_deref()
+    }
+
+    /// Why this document cannot be saved back in its original fixed-width layout, if any.
+    pub fn fixed_refuse(&self) -> Option<String> {
+        let shape = self.fixed_shape.as_deref()?;
+        let ncols = shape.widths.len() as u32;
+        if self.col_count() != ncols {
+            return Some(
+                "columns were added or removed, so this cannot be saved back in the original fixed-width layout"
+                    .into(),
+            );
+        }
+        for c in 0..ncols {
+            if self.physical_col(c) != Some(c) {
+                return Some(
+                    "columns were moved, so this cannot be saved back in the original fixed-width layout"
+                        .into(),
+                );
+            }
+        }
+        None
+    }
+
+    /// Write the document to `path` in its exact fixed-width layout (untouched rows byte-for-byte,
+    /// edited cells padded to their fixed widths, overflows refused). Never drops filtered/hidden rows.
+    pub fn write_fixed(&self, path: &Path, progress: &Progress) -> Result<u64, Error> {
+        self.ready_for_bulk()?;
+        let shape = self.fixed_shape.as_deref().ok_or_else(|| {
+            Error::Invalid("this tab did not come from a fixed-width file".into())
+        })?;
+        if let Some(why) = self.fixed_refuse() {
+            return Err(Error::Invalid(format!(
+                "{why}: use Save As to write a delimited file"
+            )));
+        }
+
+        let ncols = shape.widths.len();
+        let total = self.total_rows();
+        progress.start(total.max(1));
+
+        let nl_str = if shape.crlf { "\r\n" } else { "\n" };
+        let mut nl_bytes = Vec::new();
+        encoding::encode(nl_str, shape.encoding, &mut nl_bytes).map_err(|u| {
+            Error::Invalid(format!(
+                "cannot encode line break ({}) in {}",
+                u.0,
+                shape.encoding.name()
+            ))
+        })?;
+
+        crate::save::write_atomic(path, |w| {
+            if shape.bom {
+                w.write_all(shape.encoding.bom())?;
+            }
+            let mut line_buf = String::new();
+            let mut enc_buf = Vec::new();
+            let mut orig_offs = Vec::new();
+            let mut wrote_any = false;
+            let mut step = 0u64;
+
+            for pos in 0..total {
+                if wrote_any {
+                    w.write_all(&nl_bytes)?;
+                }
+                wrote_any = true;
+                step += 1;
+                if step >= 4096 {
+                    progress.step(step)?;
+                    step = 0;
+                }
+
+                let row_id = self.id_of_pos(pos);
+                let orig_span = row_id.and_then(|id| shape.line_spans.get(id as usize).copied());
+                let untouched = row_id.is_some_and(|id| !self.is_edited(id));
+
+                if untouched {
+                    if let Some((off, len)) = orig_span {
+                        let a = off as usize;
+                        let b = a + len as usize;
+                        w.write_all(&shape.raw_bytes[a..b])?;
+                        continue;
+                    }
+                }
+
+                let vals = self.row_values_doc(pos)?;
+                let orig_expanded = orig_span.map(|(off, len)| {
+                    let a = off as usize;
+                    let b = a + len as usize;
+                    let (dec, _) = encoding::decode_all(&shape.raw_bytes[a..b], shape.encoding);
+                    expand_tabs(&dec).into_owned()
+                });
+                if let Some(ref orig) = orig_expanded {
+                    orig_offs.clear();
+                    orig_offs.extend(orig.char_indices().map(|(i, _)| i));
+                }
+
+                line_buf.clear();
+                for c in 0..ncols {
+                    let val = vals.get(c).map(String::as_str).unwrap_or("");
+                    // If this is an edited base row and this specific cell is unchanged, keep its exact raw slice.
+                    if let Some(ref orig) = orig_expanded {
+                        let at =
+                            |ch: u32| orig_offs.get(ch as usize).copied().unwrap_or(orig.len());
+                        let a = at(shape.starts[c]);
+                        let b = if c + 1 < ncols {
+                            at(shape.starts[c + 1])
+                        } else {
+                            orig.len()
+                        };
+                        let raw_slice =
+                            &orig[a.min(orig.len())..b.min(orig.len()).max(a.min(orig.len()))];
+                        let parsed = if shape.keep_spaces {
+                            raw_slice
+                        } else {
+                            raw_slice.trim()
+                        };
+                        if parsed == val {
+                            line_buf.push_str(raw_slice);
+                            continue;
+                        }
+                    }
+                    let is_fixed = c + 1 < ncols || shape.last_padded;
+                    format_fixed_cell(
+                        val,
+                        pos + 1,
+                        c + 1,
+                        shape.widths[c],
+                        shape.col_pad[c],
+                        is_fixed,
+                        &mut line_buf,
+                    )?;
+                }
+
+                enc_buf.clear();
+                encoding::encode(&line_buf, shape.encoding, &mut enc_buf).map_err(|u| {
+                    Error::Invalid(format!(
+                        "row {} contains '{}' which cannot be saved in {}",
+                        pos + 1,
+                        u.0,
+                        shape.encoding.name()
+                    ))
+                })?;
+                w.write_all(&enc_buf)?;
+            }
+
+            // Preserve any trailing blank/whitespace-only lines dropped by Sink on import.
+            for &(off, len) in &shape.trailing_blank_spans {
+                if wrote_any {
+                    w.write_all(&nl_bytes)?;
+                }
+                wrote_any = true;
+                let a = off as usize;
+                let b = a + len as usize;
+                w.write_all(&shape.raw_bytes[a..b])?;
+            }
+
+            if wrote_any && shape.trailing_newline {
+                w.write_all(&nl_bytes)?;
+            }
+            if step > 0 {
+                progress.step(step)?;
+            }
+            Ok(total)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -735,6 +1289,135 @@ mod tests {
             guess_starts(lines(&packed_nums)),
             vec![0, 11, 12, 24, 34, 38]
         );
+    }
+
+    #[test]
+    fn round_trip_save_preserves_bytes_padding_and_refuses_overflow() {
+        use crate::import::{import_fixed_shaped, ImportFormat, ImportOptions};
+        let dir = std::env::temp_dir().join(format!("nde-fw-rt-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("packed.txt");
+
+        // Packed fixed-width with zero-padded ID (8), date (8), code (3), right-aligned qty (4), trailing blank line, CRLF.
+        let orig = b"0001234520241105GEY  12\r\n\
+                     0001234620241105PRN 105\r\n\
+                     0001234720240507GEY   7\r\n\
+                     \r\n";
+        let opts = ImportOptions {
+            format: Some(ImportFormat::FixedWidth),
+            starts: vec![0, 8, 16, 19],
+            keep_spaces: false,
+            ..Default::default()
+        };
+        let (table, shape) =
+            import_fixed_shaped(Arc::new(orig.to_vec()), &opts, &Progress::new()).unwrap();
+        assert_eq!(shape.widths, vec![8, 8, 3, 4]);
+        assert!(shape.last_padded);
+        assert_eq!(
+            shape.col_pad,
+            vec![
+                PadStyle::LeftZero,
+                PadStyle::RightSpace,
+                PadStyle::RightSpace,
+                PadStyle::LeftSpace
+            ]
+        );
+        let mut doc = table.into_document().unwrap();
+        doc.set_fixed_shape(Some(shape));
+        assert_eq!(doc.fixed_refuse(), None);
+
+        // 0-edit save is 100% byte-for-byte identical (including trailing blank line and CRLF).
+        doc.write_fixed(&path, &Progress::new()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), orig);
+
+        // Edit row 2 col 1 (shorter digits -> zero-padded) and col 4 (shorter -> left-space-padded);
+        // rows 1 and 3 stay byte-for-byte identical.
+        doc.set_cell(1, 0, "42".into()).unwrap();
+        doc.set_cell(1, 3, "9".into()).unwrap();
+        doc.write_fixed(&path, &Progress::new()).unwrap();
+        let after = std::fs::read(&path).unwrap();
+        let want = b"0001234520241105GEY  12\r\n\
+                     0000004220241105PRN   9\r\n\
+                     0001234720240507GEY   7\r\n\
+                     \r\n";
+        assert_eq!(after, want);
+
+        // Filter hides rows 1 and 3, yet saving MUST preserve all rows (including filtered-out rows).
+        doc.set_filter(&crate::filter::FilterSpec {
+            columns: vec![crate::filter::ColumnFilter {
+                col: 2,
+                rule: crate::filter::Rule::Values {
+                    values: vec!["PRN".into()],
+                    blanks: false,
+                },
+                enabled: true,
+                negate: false,
+                name: None,
+            }],
+            keep_first: false,
+            read: Default::default(),
+            combine: Default::default(),
+            invert: false,
+        })
+        .unwrap();
+        assert_eq!(doc.row_count(), 1);
+        doc.write_fixed(&path, &Progress::new()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), want);
+        doc.clear_filter();
+
+        // Overflowing edit (> fixed width) MUST be refused and leave the file untouched.
+        doc.set_cell(0, 2, "TOOLONG".into()).unwrap();
+        let err = doc.write_fixed(&path, &Progress::new()).unwrap_err();
+        assert!(
+            err.to_string().contains("fixed width of 3"),
+            "unexpected err: {err}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), want);
+
+        // Line break in cell MUST be refused.
+        doc.set_cell(0, 2, "A\nB".into()).unwrap();
+        let err = doc.write_fixed(&path, &Progress::new()).unwrap_err();
+        assert!(err.to_string().contains("line break"));
+        doc.set_cell(0, 2, "GEY".into()).unwrap();
+
+        // Adding a column sets fixed_refuse and refuses write_fixed.
+        doc.insert_cols(1, 1).unwrap();
+        assert!(doc.fixed_refuse().is_some());
+        assert!(doc.write_fixed(&path, &Progress::new()).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn round_trip_utf16_bom_and_empty_last_column() {
+        use crate::import::{import_fixed_shaped, ImportFormat, ImportOptions};
+        let dir = std::env::temp_dir().join(format!("nde-fw-u16-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("u16.txt");
+
+        // UTF-16LE with BOM and an all-empty last column (width 0 at start 10).
+        let text = "Alice     \r\nBob       \r\nCy        \r\n";
+        let mut raw = vec![0xFFu8, 0xFEu8];
+        for u in text.encode_utf16() {
+            raw.extend_from_slice(&u.to_le_bytes());
+        }
+        let opts = ImportOptions {
+            format: Some(ImportFormat::FixedWidth),
+            starts: vec![0, 10],
+            keep_spaces: false,
+            ..Default::default()
+        };
+        let (table, shape) =
+            import_fixed_shaped(Arc::new(raw.clone()), &opts, &Progress::new()).unwrap();
+        assert!(!shape.last_padded);
+        let mut doc = table.into_document().unwrap();
+        doc.set_fixed_shape(Some(shape));
+        // Must NOT refuse even though col 2 is blank on every row!
+        assert_eq!(doc.fixed_refuse(), None);
+        doc.write_fixed(&path, &Progress::new()).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

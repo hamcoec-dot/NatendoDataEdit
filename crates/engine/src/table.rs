@@ -257,6 +257,16 @@ impl Sink {
     /// [`Sink::finish`] for an imported file: every row as wide as the widest (other programs drop or misread
     /// short rows, and a bare empty line looks like no row). A table so uneven that padding would pass the size
     /// caps is left as it is.
+    /// Rows kept so far (excluding trailing pending blank rows).
+    pub fn row_count(&self) -> u64 {
+        self.rows
+    }
+
+    /// Ensure the table has at least `n` columns even when trailing columns are blank on every row.
+    pub fn set_min_cols(&mut self, n: u32) {
+        self.cols = self.cols.max(n);
+    }
+
     pub fn finish_padded(mut self) -> Table {
         let width = u64::from(self.cols);
         let all = self.rows.saturating_mul(width);

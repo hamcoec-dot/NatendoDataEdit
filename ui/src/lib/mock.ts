@@ -2406,6 +2406,13 @@ export class MockBackend implements Backend {
     }
     return { refuse: null, ask_blanks: blank };
   }
+  async saveFixed(doc: number): Promise<{ info: DocInfo; rows: number }> {
+    this.calls.push("saveFixed");
+    const d = this.get(doc);
+    if (d.info.peeking) throw err("peeking", "looking at an earlier recipe step: go back to the latest step to change or save");
+    d.info.modified = false;
+    return { info: this.refresh(d), rows: d.info.total_rows };
+  }
   async saveJson(doc: number, f: import("./backend").JsonSaveFlags): Promise<import("./backend").JsonSaved | null> {
     this.calls.push(`saveJson:${f.saveAs ? "as" : "back"}:${f.choice.lines ? "lines" : f.choice.pretty ? "pretty" : "compact"}:${f.blanks}`);
     const d = this.get(doc);
