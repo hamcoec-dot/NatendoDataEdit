@@ -843,9 +843,14 @@ fn format_fixed_cell(
     fixed_width: bool,
     out: &mut String,
 ) -> Result<(), Error> {
-    if val.contains('\r') || val.contains('\n') {
+    if val.contains('\r') || val.contains('\n') || val.contains('\t') {
+        let what = if val.contains('\t') {
+            "a tab"
+        } else {
+            "a line break"
+        };
         return Err(Error::Invalid(format!(
-            "row {row_num}, column {col_num} contains a line break, which cannot be saved in a fixed-width file: remove the line break or use Save As to write a delimited file"
+            "row {row_num}, column {col_num} contains {what}, which cannot be saved in a fixed-width file: remove it or use Save As to write a delimited file"
         )));
     }
     if !fixed_width {
@@ -1006,7 +1011,9 @@ impl Document {
                         } else {
                             raw_slice.trim()
                         };
-                        if parsed == val {
+                        let exact_width =
+                            c + 1 == ncols || raw_slice.chars().count() == shape.widths[c] as usize;
+                        if parsed == val && exact_width {
                             line_buf.push_str(raw_slice);
                             continue;
                         }
@@ -1374,11 +1381,35 @@ mod tests {
         );
         assert_eq!(std::fs::read(&path).unwrap(), want);
 
-        // Line break in cell MUST be refused.
+        // Line break or tab in cell MUST be refused.
         doc.set_cell(0, 2, "A\nB".into()).unwrap();
         let err = doc.write_fixed(&path, &Progress::new()).unwrap_err();
         assert!(err.to_string().contains("line break"));
+        doc.set_cell(0, 2, "A\tB".into()).unwrap();
+        let err = doc.write_fixed(&path, &Progress::new()).unwrap_err();
+        assert!(err.to_string().contains("a tab"));
         doc.set_cell(0, 2, "GEY".into()).unwrap();
+
+        // Short original row + edit to a later column MUST pad earlier columns to exact width (never shift left).
+        let short_orig = b"Alice     OH   45402\r\nBob\r\n";
+        let short_opts = ImportOptions {
+            format: Some(ImportFormat::FixedWidth),
+            starts: vec![0, 10, 15],
+            keep_spaces: false,
+            ..Default::default()
+        };
+        let (st, ss) =
+            import_fixed_shaped(Arc::new(short_orig.to_vec()), &short_opts, &Progress::new())
+                .unwrap();
+        let mut sdoc = st.into_document().unwrap();
+        sdoc.set_fixed_shape(Some(ss));
+        sdoc.set_cell(1, 2, "90210".into()).unwrap();
+        let spath = dir.join("short.txt");
+        sdoc.write_fixed(&spath, &Progress::new()).unwrap();
+        assert_eq!(
+            std::fs::read(&spath).unwrap(),
+            b"Alice     OH   45402\r\nBob            90210\r\n"
+        );
 
         // Adding a column sets fixed_refuse and refuses write_fixed.
         doc.insert_cols(1, 1).unwrap();
