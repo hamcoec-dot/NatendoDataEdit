@@ -19,6 +19,9 @@ pub struct NewTab {
     /// `None`: there was nothing to do, so no tab was made.
     pub info: Option<DocInfo>,
     pub report: OpReport,
+    /// `true`: a header row was prepended to the new tab (Join from headerless
+    /// table to a table with headers).
+    pub added_header: bool,
 }
 
 /// Closes the copy unless it was kept (also on errors and panics).
@@ -352,12 +355,15 @@ impl Docs {
 
     /// Run `op` on a copy of tab `id` in a new tab called `title`. `keep`
     /// (Join only): this table's columns that go into the result.
+    /// `add_header` (Join only): prepend a header row when this table has no
+    /// header and the other table does.
     pub fn data_op_new_tab(
         &self,
         id: u32,
         title: &str,
         op: DataOp,
         keep: Option<Vec<u32>>,
+        add_header: bool,
     ) -> CmdResult<NewTab> {
         let also = match &op {
             DataOp::Join { other, .. } => other.iter().copied().collect(),
@@ -390,28 +396,42 @@ impl Docs {
             }
         }
         let extra = self.new_tab_extra(id, &op)?;
-        let (info, mut report) = self.on_a_copy(id, title, &also, extra, |nid| {
-            let report = match op {
-                DataOp::Join {
-                    other,
-                    list,
-                    list_id,
-                    spec,
-                } => {
-                    // A pasted list is kept under the source tab.
-                    let list = match list_id {
-                        Some(l) => Some(self.kept_list(id, l)?),
-                        None => list,
-                    };
-                    self.join_on_copy(nid, other, list, spec, keep.unwrap_or_default(), spare)?
-                }
-                op => self.data_op(nid, op)?,
-            };
-            let changed = self.get(nid)?.read().revision() > 0;
-            Ok((report, changed))
-        })?;
+        let (info, (mut report, added_header)) =
+            self.on_a_copy(id, title, &also, extra, |nid| {
+                let (report, added_header) = match op {
+                    DataOp::Join {
+                        other,
+                        list,
+                        list_id,
+                        spec,
+                    } => {
+                        // A pasted list is kept under the source tab.
+                        let list = match list_id {
+                            Some(l) => Some(self.kept_list(id, l)?),
+                            None => list,
+                        };
+                        self.join_on_copy(
+                            nid,
+                            other,
+                            list,
+                            spec,
+                            keep.unwrap_or_default(),
+                            spare,
+                            add_header,
+                        )?
+                    }
+                    op => (self.data_op(nid, op)?, false),
+                };
+                let changed = self.get(nid)?.read().revision() > 0;
+                Ok(((report, added_header), changed))
+            })?;
         report.info = None;
-        Ok(NewTab { info, report })
+        let made = info.is_some();
+        Ok(NewTab {
+            info,
+            report,
+            added_header: made && added_header,
+        })
     }
 
     fn kept_list(&self, doc: u32, list: u64) -> CmdResult<String> {
@@ -425,7 +445,8 @@ impl Docs {
 
     /// The join on the copy `id`, then only the columns kept: `keep` of this
     /// table's (in file order), then the ones brought in (`spare`: those
-    /// only made rows, and are left out).
+    /// only made rows, and are left out). Returns `(report, added_header)`.
+    #[allow(clippy::too_many_arguments)]
     fn join_on_copy(
         &self,
         id: u32,
@@ -434,7 +455,8 @@ impl Docs {
         mut spec: JoinSpec,
         mut keep: Vec<u32>,
         spare: bool,
-    ) -> CmdResult<OpReport> {
+        add_header: bool,
+    ) -> CmdResult<(OpReport, bool)> {
         if matches!(spec.write, JoinWrite::Overwrite | JoinWrite::FillBlanks) {
             return Err(CmdError::new(
                 "invalid",
@@ -445,6 +467,9 @@ impl Docs {
         spec.add_unmatched = false;
         spec.targets.clear();
         let keep_first = spec.keep_first;
+        let other_header = spec.other_header;
+        let repeats = spec.repeats;
+        let prefix = spec.prefix.clone();
         let width = self.get(id)?.read().col_count();
         keep.sort_unstable();
         keep.dedup();
@@ -452,19 +477,20 @@ impl Docs {
             return Err(Error::OutOfRange.into());
         }
         // Every row kept and nothing brought in: only the columns to choose.
-        let mut report = if spec.write == JoinWrite::Nothing && spec.keep_rows == KeepRows::All {
-            OpReport::default()
-        } else {
-            self.data_op(
-                id,
-                DataOp::Join {
-                    other,
-                    list,
-                    list_id: None,
-                    spec,
-                },
-            )?
-        };
+        let (mut report, their_raw_titles) =
+            if spec.write == JoinWrite::Nothing && spec.keep_rows == KeepRows::All {
+                (OpReport::default(), Vec::new())
+            } else {
+                self.data_op_join_titles(
+                    id,
+                    DataOp::Join {
+                        other,
+                        list,
+                        list_id: None,
+                        spec,
+                    },
+                )?
+            };
         if let Some(j) = report.join.as_mut().filter(|_| spare) {
             j.cols = 0;
         }
@@ -478,15 +504,41 @@ impl Docs {
                 "tick at least one column for the new tab",
             ));
         }
+        let make_header = add_header
+            && !keep_first
+            && other_header
+            && other.is_some()
+            && added > 0
+            && repeats != Repeats::Count
+            && !spare;
+        if make_header && their_raw_titles.len() != added as usize {
+            return Err(CmdError::new(
+                "invalid",
+                "header column count does not match joined columns",
+            ));
+        }
         let entry = self.get(id)?;
-        let (names, protected) = {
+        let (names, header_row, protected) = {
             let d = entry.read();
             let names = if keep_first {
                 apart(&d.titles(&order, true), mine)
             } else {
                 Vec::new()
             };
-            (names, d.protected_cols())
+            let header_row = if make_header {
+                let mut h = d.titles(&order[..mine], false);
+                h.extend(their_raw_titles.into_iter().map(|t| format!("{prefix}{t}")));
+                let renamed = apart(&h, mine);
+                for (slot, r) in h.iter_mut().zip(renamed) {
+                    if !r.is_empty() {
+                        *slot = r;
+                    }
+                }
+                Some(h)
+            } else {
+                None
+            };
+            (names, header_row, d.protected_cols())
         };
         // Protected columns left out must not stop the copy being cut down.
         entry.write().set_protected(&[]);
@@ -506,7 +558,10 @@ impl Docs {
             .map(|(i, _)| i)
             .collect();
         entry.write().set_protected(&still);
-        Ok(report)
+        if let Some(row) = header_row {
+            entry.write().prepend_row(row)?;
+        }
+        Ok((report, make_header))
     }
 
     /// [`Docs::run_recipe`] on a copy of tab `id` in a new tab: a run that
@@ -543,6 +598,7 @@ impl Docs {
         Ok(NewTab {
             info,
             report: OpReport::default(),
+            added_header: false,
         })
     }
 }

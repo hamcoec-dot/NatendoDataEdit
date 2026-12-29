@@ -835,7 +835,7 @@ impl JoinSource {
     }
 
     /// Titles of the values written (before the prefix).
-    fn out_titles(&self) -> Vec<String> {
+    pub fn out_titles(&self) -> Vec<String> {
         if self.spec.repeats == Repeats::Count {
             vec!["Matches".into()]
         } else {

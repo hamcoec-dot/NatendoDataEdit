@@ -7588,7 +7588,28 @@ impl Docs {
         }
     }
 
+    /// Run a join on `id` and also return `JoinSource::out_titles()` from the
+    /// exact index built for the plan (without touching the join cache).
+    pub(super) fn data_op_join_titles(
+        &self,
+        id: u32,
+        op: DataOp,
+    ) -> CmdResult<(OpReport, Vec<String>)> {
+        let mut out_titles = Vec::new();
+        let report = self.data_op_inner(id, op, Some(&mut out_titles))?;
+        Ok((report, out_titles))
+    }
+
     fn data_op_now(&self, id: u32, op: DataOp) -> CmdResult<OpReport> {
+        self.data_op_inner(id, op, None)
+    }
+
+    fn data_op_inner(
+        &self,
+        id: u32,
+        op: DataOp,
+        out_titles: Option<&mut Vec<String>>,
+    ) -> CmdResult<OpReport> {
         if let DataOp::ShowProblems { spec, .. }
         | DataOp::SortProblems { spec, .. }
         | DataOp::CheckColumn { spec, .. } = &op
@@ -7710,6 +7731,9 @@ impl Docs {
             }
             _ => None,
         };
+        if let (Some(dst), Some(Source::Join(src))) = (out_titles, &source) {
+            *dst = src.out_titles();
+        }
         // A translation list read from two columns of another tab.
         let pairs = match &op {
             DataOp::MapValues { from: Some(f), .. } => Some(self.map_pairs(f)?),

@@ -42,7 +42,7 @@
     onOpen: () => Promise<OtherTable | null>;
     /** Columns this document has (`titles` may list fewer). */
     cols?: number;
-    onRun: (op: DataOp, header: boolean, newTab?: { keep?: number[] }) => void;
+    onRun: (op: DataOp, header: boolean, newTab?: { keep?: number[]; addHeader?: boolean }) => void;
     onClose: () => void;
   }
   let { kind, doc, titles, header, cols = 0, rows = 0, others, titlesOf, onOpen, onRun, onClose }: Props = $props();
@@ -75,6 +75,7 @@
   let intoNewTab = $state(false);
   let mineKeep = $state<number[]>([]);
   let take = $state<number[]>([]);
+  let addHeader = $state(false);
   const toNew = $derived(kind === "join" && intoNewTab);
   // Append.
   let byName = $state(true);
@@ -92,7 +93,7 @@
       otherTitles = t;
       // Match the first key by name when both tables have one.
       untrack(() => {
-        if (kind === "join" && pairs.length === 1) {
+        if (kind === "join" && pairs.length === 1 && myHeader && h) {
           const mine = titles.map((x) => x.trim().toLowerCase());
           const hit = t.findIndex((x) => mine.includes(x.trim().toLowerCase()));
           if (hit >= 0) pairs = [[mine.indexOf(t[hit]!.trim().toLowerCase()), hit]];
@@ -123,6 +124,8 @@
   const bringList = $derived(fromList ? [] : (bring ?? otherTitles.map((_, i) => i).filter((i) => !keyCols.includes(i))));
   /** Into a new tab: the other file's columns that go into it. */
   const brought = $derived(toNew && !fromList && keepRows !== "unmatched" && repeats !== "count" ? take : []);
+  const canAddHeader = $derived(toNew && !myHeader && !fromList && otherHeader && keepRows !== "unmatched" && repeats !== "count" && brought.length > 0);
+  const wantHeader = $derived(canAddHeader && addHeader);
   /** A new tab only ever gets new columns: nothing is written over. */
   const newWrite = $derived<JoinSpec["write"]>(
     keepRows === "unmatched" ? "nothing" : fromList ? (write === "nothing" ? "nothing" : "new") : repeats === "count" || brought.length ? "new" : "nothing",
@@ -269,7 +272,7 @@
   /** Into a new tab: its column titles, in order, same-named ones kept apart. */
   const resultTitles = $derived.by(() => {
     if (!toNew) return [];
-    const mine = mineKeep.map((c) => titles[c] ?? "");
+    const mine = mineKeep.map((c) => (myHeader ? (titles[c] ?? "") : `Column ${c + 1}`));
     const theirs = !writes
       ? []
       : fromList || repeats === "count"
@@ -277,7 +280,7 @@
           ? preview.columns.map((c) => preview!.titles[c] ?? "")
           : [`${prefix}count`]
         : brought.map((c) => `${prefix}${otherTitles[c] ?? ""}`);
-    return [...mine, ...(myHeader ? apartTitles(mine, theirs) : theirs)];
+    return [...mine, ...(myHeader || wantHeader ? apartTitles(mine, theirs) : theirs)];
   });
   /** The preview's columns to show: all, or only those the new tab gets. */
   const shownCols = $derived(!preview ? [] : toNew ? [...mineKeep, ...preview.columns].filter((c) => c < preview!.titles.length) : preview.titles.map((_, c) => c));
@@ -290,7 +293,7 @@
         problem = bad;
         return;
       }
-      onRun({ op: "join", other: fromList ? null : other, list: fromList ? pasted : null, spec: s }, myHeader, toNew ? { keep: [...mineKeep] } : undefined);
+      onRun({ op: "join", other: fromList ? null : other, list: fromList ? pasted : null, spec: s }, myHeader, toNew ? { keep: [...mineKeep], addHeader: wantHeader } : undefined);
     } else {
       if (other < 0) {
         problem = "Open the other table first.";
@@ -410,6 +413,9 @@
           <ColumnPick label={`From ${list.find((o) => o.id === other)?.name ?? "the other file"}`} titles={otherTitles} picked={take} onChange={(v) => (take = v)} />
         {/if}
       </div>
+      {#if canAddHeader}
+        <label class="row"><input type="checkbox" bind:checked={addHeader} data-testid="join-add-header" /> Add a header row with column names</label>
+      {/if}
       <p class="note" data-testid="new-columns">New tab's columns, in order: {resultTitles.length ? resultTitles.join(" | ") : "none ticked yet"}</p>
     {:else if writes && !fromList && repeats !== "count"}
       <fieldset>

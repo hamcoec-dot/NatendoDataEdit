@@ -1670,32 +1670,66 @@ export class MockBackend implements Backend {
     const info = this.fromRows(title, rows);
     return this.derived(info, [doc]);
   }
-  newTabCalls: { doc: number; title: string; op: DataOp; keep: number[] | null }[] = [];
+  newTabCalls: { doc: number; title: string; op: DataOp; keep: number[] | null; addHeader: boolean }[] = [];
   /** The stand-in runs the command on a copy; Choose columns it builds here (it has no arrange of its own). */
-  async dataOpNewTab(doc: number, title: string, op: DataOp, keep: number[] | null = null): Promise<NewTabResult> {
+  async dataOpNewTab(doc: number, title: string, op: DataOp, keep: number[] | null = null, addHeader = false): Promise<NewTabResult> {
     this.calls.push("dataOpNewTab");
-    this.newTabCalls.push({ doc, title, op, keep });
+    this.newTabCalls.push({ doc, title, op, keep, addHeader });
     const copy = await this.duplicateDoc(doc, title);
     try {
       const width = this.colCount(this.get(copy.id));
+      let spare = false;
+      let runOp = op;
+      if (op.op === "join" && op.spec.repeats === "every" && op.spec.write === "nothing" && op.spec.keep_rows !== "unmatched") {
+        spare = true;
+        runOp = { ...op, spec: { ...op.spec, write: "new", columns: op.spec.other_keys.slice(0, 1) } };
+      }
       let report = this.report(copy);
       let info = copy;
-      if (op.op === "join") {
-        const s = op.spec;
-        if (!(s.write === "nothing" && s.keep_rows === "all")) report = await this.dataOp(copy.id, { ...op, spec: { ...s, place: "end", add_unmatched: false, targets: [] } });
-      } else if (op.op !== "arrange") report = await this.dataOp(copy.id, op);
+      let makeHeader = false;
+      if (runOp.op === "join") {
+        const s = runOp.spec;
+        if (!(s.write === "nothing" && s.keep_rows === "all")) report = await this.dataOp(copy.id, { ...runOp, spec: { ...s, place: "end", add_unmatched: false, targets: [] } });
+        if (spare && report.join) report = { ...report, join: { ...report.join, cols: 0 } };
+      } else if (runOp.op !== "arrange") report = await this.dataOp(copy.id, runOp);
       let changed = report.rows > 0 || report.cols > 0 || report.cells > 0;
-      if (op.op === "join" || op.op === "arrange") {
+      if (runOp.op === "join" || runOp.op === "arrange") {
         const d = this.get(copy.id);
         const all = this.table(d);
         const mine = [...(keep ?? [])].sort((a, b) => a - b);
-        const order = op.op === "arrange" ? op.spec.order : [...mine, ...Array.from({ length: report.join?.cols ?? 0 }, (_, k) => width + k)];
+        const added = runOp.op === "join" ? (report.join?.cols ?? 0) : 0;
+        const order = runOp.op === "arrange" ? runOp.spec.order : [...mine, ...Array.from({ length: added }, (_, k) => width + k)];
         if (!order.length) throw err("invalid", "tick at least one column for the new tab");
         const out = all.map((r) => order.map((c) => r[c] ?? ""));
-        if (op.spec.keep_first && out[0]) {
+        if (runOp.op === "join") {
+          const s = runOp.spec;
+          if (s.keep_first && out[0]) {
+            const head = out[0];
+            out[0] = [...head.slice(0, mine.length), ...apartTitles(head.slice(0, mine.length), head.slice(mine.length))];
+          } else if (
+            addHeader &&
+            !s.keep_first &&
+            s.other_header &&
+            runOp.other != null &&
+            added > 0 &&
+            s.repeats !== "count" &&
+            !spare
+          ) {
+            const otherDoc = this.get(runOp.other);
+            const otherRows = this.table(otherDoc);
+            const otherCols = this.colCount(otherDoc);
+            const pickCols = s.columns.length
+              ? s.columns
+              : Array.from({ length: otherCols }, (_, i) => i).filter((i) => !s.other_keys.includes(i));
+            const mineTitles = mine.map((c) => `Column ${c + 1}`);
+            const theirTitles = pickCols.slice(0, added).map((c) => `${s.prefix ?? ""}${otherRows[0]?.[c] || `Column ${c + 1}`}`);
+            out.unshift([...mineTitles, ...apartTitles(mineTitles, theirTitles)]);
+            makeHeader = true;
+            changed = true;
+          }
+        } else if (runOp.spec.keep_first && out[0]) {
           const head = out[0];
-          if (op.op === "arrange") op.spec.names.forEach((n, i) => n.trim() && (head[i] = n));
-          else out[0] = [...head.slice(0, mine.length), ...apartTitles(head.slice(0, mine.length), head.slice(mine.length))];
+          runOp.spec.names.forEach((n, i) => n.trim() && (head[i] = n));
         }
         changed ||= out[0]?.length !== width || order.some((c, i) => c !== i);
         this.docs.delete(copy.id);
@@ -1703,13 +1737,13 @@ export class MockBackend implements Backend {
       } else info = this.refresh(this.get(copy.id));
       if (!changed) {
         this.docs.delete(info.id);
-        return { info: null, report };
+        return { info: null, report, added_header: false };
       }
       const made = this.get(info.id);
       made.undo.length = 0;
       made.clean = -1;
-      const other = (op.op === "join" || op.op === "append") && op.other != null ? [op.other] : [];
-      return { info: this.derived(this.refresh(made), [doc, ...other]), report };
+      const other = (runOp.op === "join" || runOp.op === "append") && runOp.other != null ? [runOp.other] : [];
+      return { info: this.derived(this.refresh(made), [doc, ...other]), report, added_header: makeHeader };
     } catch (e) {
       this.docs.delete(copy.id);
       throw e;
@@ -1718,7 +1752,7 @@ export class MockBackend implements Backend {
   async recipeRunNewTab(doc: number, title: string): Promise<NewTabResult> {
     this.calls.push("recipeRunNewTab");
     const info = await this.duplicateDoc(doc, title);
-    return { info, report: this.report(info) };
+    return { info, report: this.report(info), added_header: false };
   }
   async copySelectionDoc(doc: number, rows: [number, number][], cols: number[], header: boolean): Promise<DocInfo> {
     this.calls.push("copySelectionDoc");

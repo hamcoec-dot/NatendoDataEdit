@@ -2449,6 +2449,8 @@ async fn duplicate_doc(docs: DocsState<'_>, doc: u32, title: String) -> CmdResul
 
 /// Run a command on a copy of tab `doc` in a new tab called `title`, leaving
 /// `doc` as it is. `keep` (Join): the columns of `doc` in the result.
+/// `add_header` (Join): prepend a header row when this tab has no header and
+/// the other tab does.
 #[tauri::command]
 async fn data_op_new_tab(
     docs: DocsState<'_>,
@@ -2456,9 +2458,10 @@ async fn data_op_new_tab(
     title: String,
     op: DataOp,
     keep: Option<Vec<u32>>,
+    add_header: Option<bool>,
 ) -> CmdResult<docs::newtab::NewTab> {
     let docs = docs.inner().clone();
-    blocking(move || docs.data_op_new_tab(doc, &title, op, keep)).await
+    blocking(move || docs.data_op_new_tab(doc, &title, op, keep, add_header.unwrap_or(false))).await
 }
 
 /// Run a recipe on a copy of tab `doc` in a new tab called `title`.

@@ -4081,20 +4081,20 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   }
 
   /** Run a command on a copy of this tab, in a new tab. */
-  async function runInNewTab(op: DataOp, header: boolean, keep?: number[]): Promise<void> {
+  async function runInNewTab(op: DataOp, header: boolean, keep?: number[], addHeader = false): Promise<void> {
     const t = tab;
     if (!t) return;
     if (grid?.isEditing() && !(await grid.commitEdit())) return;
     const name = newTabName(t.info.name, op.op, tabs.map((x) => x.info.name));
     const look = exportHandTab(t);
     try {
-      const out = await runJob("Making a new tab", () => backend().dataOpNewTab(t.id, name, op, keep ?? null), t.id);
+      const out = await runJob("Making a new tab", () => backend().dataOpNewTab(t.id, name, op, keep ?? null, addHeader), t.id);
       if (!out) return;
       if (!out.info) {
         say(nothingWords(op.op));
         return;
       }
-      await showResultTab(t, out.info, look, header, op.op === "join" || op.op === "arrange");
+      await showResultTab(t, out.info, look, header || Boolean(out.added_header), op.op === "join" || op.op === "arrange");
       const rep = out.report;
       const did = (op.op === "join" || op.op === "append") && rep.join ? joinSummary(op.op, rep.join, op.op === "join" ? op.spec : undefined) : didWords(op, rep);
       say(madeWords(name, did));
@@ -4103,11 +4103,11 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
     }
   }
 
-  async function runDialog(r: { data?: DataOp; table?: TableOp; newTab?: { keep?: number[] } }, header: boolean): Promise<void> {
+  async function runDialog(r: { data?: DataOp; table?: TableOp; newTab?: { keep?: number[]; addHeader?: boolean } }, header: boolean): Promise<void> {
     const t = tab;
     if (!t) return;
     if (r.newTab && r.data) {
-      await runInNewTab(r.data, header, r.newTab.keep);
+      await runInNewTab(r.data, header, r.newTab.keep, r.newTab.addHeader ?? false);
       return;
     }
     if (header !== t.header) {

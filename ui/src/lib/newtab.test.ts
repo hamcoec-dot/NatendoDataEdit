@@ -40,5 +40,66 @@ describe("a result in a new tab", () => {
       ["1", "Ames"],
       ["2", "Bly"],
     ]);
+    expect(out.added_header).toBe(false);
+  });
+
+  it("the stand-in adds a header row when joining headerless to headered", async () => {
+    const m = new MockBackend();
+    const inner = m as unknown as { fromRows(n: string, r: string[][]): { id: number }; get(id: number): unknown; table(d: unknown): string[][] };
+    const rows = (id: number) => inner.table(inner.get(id));
+    const a = inner.fromRows("a", [["1", "Ames"], ["2", "Bly"]]).id;
+    const b = inner.fromRows("b", [["id", "Column 1", "", "score"], ["1", "North", "x", "10"]]).id;
+    const baseSpec = {
+      keys: [0],
+      other_keys: [0],
+      columns: [1, 2, 3],
+      keep_first: false,
+      other_header: true,
+      match_case: false,
+      trim: true,
+      add_unmatched: false,
+      write: "new" as const,
+      targets: [],
+      keep_rows: "all" as const,
+      repeats: "first" as const,
+      separator: "; ",
+      not_found: "",
+      place: "end" as const,
+      prefix: "",
+      loose: false,
+      key_match: "exact" as const,
+    };
+
+    const off = await m.dataOpNewTab(a, "no-hdr", { op: "join", other: b, list: null, spec: baseSpec }, [0, 1], false);
+    expect(off.added_header).toBe(false);
+    expect(rows(off.info!.id)[0]).toEqual(["1", "Ames", "North", "x", "10"]);
+
+    const on = await m.dataOpNewTab(a, "with-hdr", { op: "join", other: b, list: null, spec: baseSpec }, [0, 1], true);
+    expect(on.added_header).toBe(true);
+    expect(rows(on.info!.id)).toEqual([
+      ["Column 1", "Column 2", "Column 1 (other)", "Column 3", "score"],
+      ["1", "Ames", "North", "x", "10"],
+      ["2", "Bly", "", "", ""],
+    ]);
+
+    const onlyTheir = await m.dataOpNewTab(
+      a,
+      "only-their",
+      { op: "join", other: b, list: null, spec: { ...baseSpec, prefix: "r_", columns: [] } },
+      [],
+      true,
+    );
+    expect(onlyTheir.added_header).toBe(true);
+    expect(rows(onlyTheir.info!.id)).toEqual([
+      ["r_Column 1", "r_Column 3", "r_score"],
+      ["North", "x", "10"],
+      ["", "", ""],
+    ]);
+
+    // Source unchanged.
+    expect(rows(a)).toEqual([
+      ["1", "Ames"],
+      ["2", "Bly"],
+    ]);
   });
 });

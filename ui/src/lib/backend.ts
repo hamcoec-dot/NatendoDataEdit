@@ -1971,6 +1971,7 @@ export interface XferDone {
 export interface NewTabResult {
   info: DocInfo | null;
   report: OpReport;
+  added_header: boolean;
 }
 
 export interface OpReport {
@@ -2274,8 +2275,9 @@ export interface Backend {
   /** An unsaved copy of tab `doc` (edits, sort, filter included) in a new tab called `title`; runs as a job on `doc`. */
   duplicateDoc(doc: number, title: string): Promise<DocInfo>;
   /** Run `op` on a copy of tab `doc` in a new tab called `title`; `doc` is not changed. `keep` (join):
-   *  the columns of `doc` in the result. Runs as a job on `doc`. */
-  dataOpNewTab(doc: number, title: string, op: DataOp, keep?: number[] | null): Promise<NewTabResult>;
+   *  the columns of `doc` in the result. `addHeader` (join): prepend a header row when `doc` has no
+   *  header and the other table does. Runs as a job on `doc`. */
+  dataOpNewTab(doc: number, title: string, op: DataOp, keep?: number[] | null, addHeader?: boolean): Promise<NewTabResult>;
   /** A recipe run on a copy of tab `doc` in a new tab; `doc` is not changed. */
   recipeRunNewTab(doc: number, title: string, recipe: import("./recipe").Recipe, now: number, force: boolean, answers?: [string, string][]): Promise<NewTabResult>;
   /** The shown rows `rows` ([first, count]) and columns `cols` in a new, unsaved tab; the title row
@@ -3040,8 +3042,8 @@ class TauriBackend implements Backend {
   duplicateDoc(doc: number, title: string) {
     return call<DocInfo>("duplicate_doc", { doc, title });
   }
-  dataOpNewTab(doc: number, title: string, op: DataOp, keep: number[] | null = null) {
-    return call<NewTabResult>("data_op_new_tab", { doc, title, op, keep });
+  dataOpNewTab(doc: number, title: string, op: DataOp, keep: number[] | null = null, addHeader = false) {
+    return call<NewTabResult>("data_op_new_tab", { doc, title, op, keep, addHeader });
   }
   recipeRunNewTab(doc: number, title: string, recipe: import("./recipe").Recipe, now: number, force: boolean, answers: [string, string][] = []) {
     return call<NewTabResult>("recipe_run_new_tab", { doc, title, recipe, answers, now, force });

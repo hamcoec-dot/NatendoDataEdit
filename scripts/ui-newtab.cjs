@@ -354,6 +354,51 @@ const NL = String.fromCharCode(10);
   await p.keyboard.press("Escape");
   await wait();
 
+  // ---- headerless source + headered other: optional header row ----
+  const hLeft = await open("noheader.csv", [["1", "Testville"], ["2", "Sampleton"]]);
+  await p.evaluate(() => {
+    window.__nde.tab.header = false;
+    window.__nde.tab.bump();
+  });
+  await wait();
+  const hRight = await open("withheader.csv", [["id", "Column 1", "score"], ["1", "Mockburg", "10"]]);
+  await activate(await p.evaluate((k) => window.__nde.tabs.findIndex((t) => t.id === k), hLeft));
+  await run("data.join");
+  await p.getByRole("combobox", { name: /^Other table/ }).first().selectOption(String(hRight));
+  await tick();
+  await wait();
+  const hMine = p.getByRole("group", { name: "From this file" });
+  const hTheirs = p.getByRole("group", { name: /^From (?!this file)/ });
+  const addHdr = p.getByTestId("join-add-header");
+  ok((await addHdr.count()) === 0, "add-header checkbox hidden until a brought-in column is ticked");
+  await hMine.getByRole("checkbox", { name: "Column 1" }).check();
+  await wait();
+  ok((await addHdr.count()) === 0, "add-header checkbox still hidden with only this file's column ticked");
+  await hTheirs.getByRole("checkbox", { name: "Column 1" }).check();
+  await hTheirs.getByRole("checkbox", { name: "score" }).check();
+  await wait();
+  ok((await addHdr.count()) === 1 && !(await addHdr.isChecked()), "add-header checkbox shown and defaults off");
+  const preOff = await p.getByTestId("new-columns").innerText();
+  await addHdr.check();
+  await wait();
+  const preOn = await p.getByTestId("new-columns").innerText();
+  ok(preOff.endsWith("Column 1 | Column 1 | score") && preOn.endsWith("Column 1 | Column 1 (other) | score"), `add-header updates preview (${preOff} -> ${preOn})`);
+  const hn = await count();
+  await p.getByRole("button", { name: "Join", exact: true }).click();
+  await wait(1500);
+  const hMade = await p.evaluate((srcId) => ({
+    newHeader: window.__nde.tab.header,
+    srcHeader: window.__nde.tabs.find((x) => x.id === srcId).header,
+    rows: window.__nde.backend.table(window.__nde.backend.get(window.__nde.tab.id)),
+  }), hLeft);
+  ok(
+    (await count()) === hn + 1 &&
+      hMade.newHeader === true &&
+      hMade.srcHeader === false &&
+      JSON.stringify(hMade.rows) === JSON.stringify([["Column 1", "Column 1 (other)", "score"], ["1", "Mockburg", "10"], ["2", "", ""]]),
+    `add-header creates header row and keeps source header=false (${JSON.stringify(hMade)})`,
+  );
+
   ok(errors.length === 0, `no page errors (${errors.join("; ")})`);
   console.log(failed ? `${failed} FAILED` : "ALL PASSED");
   await b.close();

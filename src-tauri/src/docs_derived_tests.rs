@@ -273,7 +273,9 @@ fn append_into_a_new_tab() {
         let op =
             json!({"op": "append", "other": ids[1], "spec": {"header": true, "by_title": true}});
         let op: DataOp = serde_json::from_value(op).unwrap();
-        let r = docs.data_op_new_tab(ids[0], "both", op, None).unwrap();
+        let r = docs
+            .data_op_new_tab(ids[0], "both", op, None, false)
+            .unwrap();
         vec![r.info.unwrap().id]
     });
 }
@@ -283,7 +285,7 @@ fn join_into_a_new_tab() {
     check("join", 2, |docs, ids, _| {
         let op = json!({"op":"join","other":ids[1],"list":null,"spec":{"keys":[0],"other_keys":[0],"columns":[1],"keep_first":true,"other_header":true,"write":"new"}});
         let op: DataOp = serde_json::from_value(op).unwrap();
-        let r = docs.data_op_new_tab(ids[0], "joined", op, Some(vec![0]));
+        let r = docs.data_op_new_tab(ids[0], "joined", op, Some(vec![0]), false);
         vec![r.unwrap().info.unwrap().id]
     });
 }
@@ -295,7 +297,7 @@ fn remove_duplicates_into_a_new_tab() {
         // Rows 1 and 2 differ in `id`, so repeat one first.
         docs.set_cells(ids[0], vec![(2, 0, "1".into())]).unwrap();
         let op: DataOp = serde_json::from_value(op).unwrap();
-        let r = docs.data_op_new_tab(ids[0], "once", op, None);
+        let r = docs.data_op_new_tab(ids[0], "once", op, None, false);
         vec![r.unwrap().info.unwrap().id]
     });
 }

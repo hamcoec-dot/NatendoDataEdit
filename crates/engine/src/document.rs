@@ -2263,6 +2263,35 @@ impl Document {
         Ok(pos)
     }
 
+    /// Insert one row at physical position 0 (even when a filter hides row 0
+    /// or the rows are sorted). The new row always shows, so it is both
+    /// physical row 0 and shown row 0 and survives clearing the filter.
+    pub fn prepend_row(&mut self, row: Vec<String>) -> Result<(), Error> {
+        self.ready()?;
+        if row.len() > MAX_EDIT_COL as usize + 1 {
+            return Err(Error::OutOfRange);
+        }
+        let grow = self.grow_cols(row.len() as u32)?;
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or(Error::TooManyRows)?;
+        let phys = self.to_physical(row, grow.as_ref());
+        let insert = Op::Insert {
+            at: 0,
+            rows: vec![(id, Some(Edit::Full(phys)))],
+        };
+        match grow {
+            Some((c, ids)) => self.push(Op::Batch(vec![
+                Op::ColInsert {
+                    at: c as usize,
+                    ids,
+                },
+                insert,
+            ])),
+            None => self.push(insert),
+        }
+        Ok(())
+    }
+
     /// Logical values of a new row placed at their physical columns.
     pub(crate) fn to_physical(
         &self,
@@ -3610,5 +3639,96 @@ mod row_width_tests {
         assert_eq!(d.cell(1, 2).as_deref(), Some("gone"));
         assert!(d.redo());
         assert_eq!(saved(&mut d, &p), BODY);
+    }
+
+    #[test]
+    fn prepend_row_places_at_physical_and_shown_row_zero_with_filter_and_sort() {
+        let p = std::env::temp_dir().join(format!("nde-prepend-{}.csv", std::process::id()));
+        std::fs::write(&p, "2,b\n1,a\n3,c\n").unwrap();
+        let mut d = Document::open_indexed(&p, OpenOptions::default(), None).unwrap();
+        // Sort descending so row 0 is "3,c" (not original row 0).
+        let sort_spec = crate::sort::SortSpec {
+            keys: vec![crate::sort::SortKey {
+                col: 0,
+                descending: true,
+                kind: crate::sort::SortKind::Text,
+                match_case: false,
+            }],
+            keep_first: false,
+            ..Default::default()
+        };
+        let sp = d.plan_sort(&sort_spec, &Progress::new()).unwrap();
+        d.apply_sort(sp).unwrap();
+        // Filter out physical row 0 ("3").
+        let filter_spec = crate::filter::FilterSpec {
+            columns: vec![crate::filter::ColumnFilter {
+                enabled: true,
+                negate: true,
+                name: None,
+                col: 0,
+                rule: crate::filter::Rule::Values {
+                    values: vec!["3".to_string()],
+                    blanks: false,
+                },
+            }],
+            keep_first: false,
+            ..Default::default()
+        };
+        let fp = d.plan_filter(&filter_spec, &Progress::new()).unwrap();
+        d.apply_filter(fp).unwrap();
+        assert_eq!(d.row_count(), 2);
+
+        // Prepend a wider row (grows columns too).
+        d.prepend_row(vec!["H1".into(), "H2".into(), "H3".into()])
+            .unwrap();
+        assert_eq!(d.col_count(), 3);
+        assert_eq!(
+            d.row_values(0).unwrap(),
+            vec!["H1".to_string(), "H2".to_string(), "H3".to_string()]
+        );
+        assert_eq!(d.row_count(), 3);
+        // Clearing the filter keeps the prepended row at row 0.
+        d.clear_filter();
+        assert_eq!(d.row_count(), 4);
+        assert_eq!(
+            d.row_values(0).unwrap(),
+            vec!["H1".to_string(), "H2".to_string(), "H3".to_string()]
+        );
+        assert_eq!(
+            d.row_values(1).unwrap(),
+            vec!["3".to_string(), "c".to_string()]
+        );
+        // Undo & redo round-trip (note: clear_filter is an undo step).
+        assert!(d.undo());
+        assert!(d.undo());
+        assert_eq!(d.col_count(), 2);
+        assert_eq!(d.row_count(), 2);
+        assert!(d.redo());
+        assert_eq!(
+            d.row_values(0).unwrap(),
+            vec!["H1".to_string(), "H2".to_string(), "H3".to_string()]
+        );
+        // Save round-trip.
+        d.clear_filter();
+        let saved_text = saved(&mut d, &p);
+        assert!(
+            saved_text.starts_with("H1,H2,H3\n3,c\n2,b\n1,a\n"),
+            "got {saved_text:?}"
+        );
+        let _ = std::fs::remove_file(&p);
+
+        // 0-row document.
+        let p0 = std::env::temp_dir().join(format!("nde-prepend-empty-{}.csv", std::process::id()));
+        std::fs::write(&p0, "1,a\n").unwrap();
+        let mut d0 = Document::open_indexed(&p0, OpenOptions::default(), None).unwrap();
+        d0.delete_rows(0, 1).unwrap();
+        assert_eq!(d0.row_count(), 0);
+        d0.prepend_row(vec!["K".into(), "V".into()]).unwrap();
+        assert_eq!(d0.row_count(), 1);
+        assert_eq!(
+            d0.row_values(0).unwrap(),
+            vec!["K".to_string(), "V".to_string()]
+        );
+        let _ = std::fs::remove_file(&p0);
     }
 }

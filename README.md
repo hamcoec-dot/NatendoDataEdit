@@ -1739,7 +1739,10 @@ preview:
   new tab holds this file's ticked columns, then the other's; a name both have
   is kept apart as "City (other)", and the order is shown before you press
   Join. Neither file changes. A join into a new tab adds columns only (it does
-  not overwrite, fill blanks, or add rows only the other file has).
+  not overwrite, fill blanks, or add rows only the other file has). When this
+  file has no header row and the other file does, an optional checkbox lets you
+  add a header row to the new tab using "Column N" and the brought-in column
+  names.
 
 **Put the result in a new tab** is also on Append, Remove duplicates, Merge
 rows, Split into rows, Explode cells, Choose and order columns and Run a

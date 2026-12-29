@@ -107,7 +107,7 @@ fn same_as_in_place(text: &str, o: serde_json::Value) {
     let before = state(&docs, src, &path);
     docs.data_op(place, op(o.clone())).unwrap();
     let out = docs
-        .data_op_new_tab(src, "t (result)", op(o), None)
+        .data_op_new_tab(src, "t (result)", op(o), None, false)
         .unwrap();
     assert_eq!(state(&docs, src, &path), before);
     let new = out.info.expect("a new tab");
@@ -177,7 +177,7 @@ fn append_matches_in_place_with_a_filter() {
     let before = (state(&docs, src, &p), state(&docs, other, &q));
     docs.data_op(place, op(append(other))).unwrap();
     let new = docs
-        .data_op_new_tab(src, "t (appended)", op(append(other)), None)
+        .data_op_new_tab(src, "t (appended)", op(append(other)), None, false)
         .unwrap()
         .info
         .unwrap();
@@ -208,7 +208,7 @@ fn joined(columns: &[u32], keep: &[u32], keep_rows: &str, repeats: &str) -> Vec<
     let before = (state(&docs, src, &p), state(&docs, other, &q));
     let o = join(other, columns, keep_rows, repeats);
     let new = docs
-        .data_op_new_tab(src, "t (joined)", o, Some(keep.to_vec()))
+        .data_op_new_tab(src, "t (joined)", o, Some(keep.to_vec()), false)
         .unwrap()
         .info
         .unwrap();
@@ -268,7 +268,7 @@ fn join_with_a_filter_leaves_the_same_rows_hidden_as_in_place() {
     .unwrap();
     let o = join(other, &[2], "all", "first");
     let new = docs
-        .data_op_new_tab(src, "t (joined)", o, Some(vec![0, 1, 2]))
+        .data_op_new_tab(src, "t (joined)", o, Some(vec![0, 1, 2]), false)
         .unwrap()
         .info
         .unwrap();
@@ -285,7 +285,7 @@ fn a_private_or_encrypted_source_makes_a_private_tab() {
     their.private.store(true, Ordering::SeqCst);
     let o = join(other, &[2], "all", "first");
     let new = docs
-        .data_op_new_tab(src, "j", o, Some(vec![0]))
+        .data_op_new_tab(src, "j", o, Some(vec![0]), false)
         .unwrap()
         .info
         .unwrap();
@@ -296,7 +296,7 @@ fn a_private_or_encrypted_source_makes_a_private_tab() {
     their.private.store(false, Ordering::SeqCst);
     *their.encrypted_from.lock().unwrap() = Some(dir().join("e.ndenc"));
     let new = docs
-        .data_op_new_tab(src, "a", op(append(other)), None)
+        .data_op_new_tab(src, "a", op(append(other)), None, false)
         .unwrap()
         .info
         .unwrap();
@@ -311,11 +311,16 @@ fn nothing_to_do_a_failure_a_cancel_or_a_closed_source_leaves_no_tab() {
     let before = state(&docs, src, &p);
     let n = tabs(&docs);
     let dedupe = json!({"op":"remove_duplicates","spec":{"cols":[0],"keep_first":true}});
-    let none = docs.data_op_new_tab(src, "d", op(dedupe), None).unwrap();
+    let none = docs
+        .data_op_new_tab(src, "d", op(dedupe), None, false)
+        .unwrap();
     assert!(none.info.is_none());
     assert_eq!(none.report.rows, 0);
+    assert!(!none.added_header);
     let wrong = json!({"op":"arrange","spec":{"order":[7],"names":[],"keep_first":true}});
-    assert!(docs.data_op_new_tab(src, "d", op(wrong), None).is_err());
+    assert!(docs
+        .data_op_new_tab(src, "d", op(wrong), None, false)
+        .is_err());
     // Cancel pressed on the source while the new tab is being made.
     let e = docs
         .on_a_copy(src, "c", &[], 0, |_| {
@@ -329,7 +334,9 @@ fn nothing_to_do_a_failure_a_cancel_or_a_closed_source_leaves_no_tab() {
     // No room.
     let one = json!({"op":"arrange","spec":{"order":[0],"names":[],"keep_first":true}});
     dup::TEST_FREE.set(Some(1));
-    let e = docs.data_op_new_tab(src, "m", op(one), None).unwrap_err();
+    let e = docs
+        .data_op_new_tab(src, "m", op(one), None, false)
+        .unwrap_err();
     dup::TEST_FREE.set(None);
     assert_eq!(e.kind, "too_large");
     assert!(e.message.starts_with("a new tab needs about"));
@@ -383,4 +390,233 @@ fn a_recipe_runs_on_the_copy_and_writes_no_file() {
         .is_err());
     assert_eq!(tabs(&docs), n);
     assert_eq!(state(&docs, src, &p), before);
+}
+
+#[test]
+fn join_add_header_handles_mixed_collision_prefix_blank_newline_and_source_untouched() {
+    let docs = Docs::default();
+    let (src, p) = open(&docs, "1,Ames\r\n2,Bly\r\n");
+    let (other, q) = open(
+        &docs,
+        "id,\"Column 1\",,\"note\nline\"\r\n1,Alpha,blankv,hi\r\n",
+    );
+    let before = (state(&docs, src, &p), state(&docs, other, &q));
+    let o = op(json!({
+        "op": "join",
+        "other": other,
+        "list": null,
+        "spec": {
+            "keys": [0],
+            "other_keys": [0],
+            "columns": [1, 2, 3],
+            "keep_first": false,
+            "other_header": true,
+            "trim": true,
+            "write": "new",
+            "keep_rows": "all",
+            "repeats": "first",
+            "place": "end",
+            "add_unmatched": false,
+            "prefix": ""
+        }
+    }));
+    let out = docs
+        .data_op_new_tab(src, "j-head", o, Some(vec![0, 1]), true)
+        .unwrap();
+    assert!(out.added_header);
+    assert_eq!((state(&docs, src, &p), state(&docs, other, &q)), before);
+    let new = out.info.unwrap();
+    assert!(!docs.get(new.id).unwrap().write().undo());
+    assert_eq!(
+        grid(&docs, new.id),
+        vec![
+            vec![
+                "Column 1",
+                "Column 2",
+                "Column 1 (other)",
+                "Column 3",
+                "note\nline"
+            ],
+            vec!["1", "Ames", "Alpha", "blankv", "hi"],
+            vec!["2", "Bly", "", "", ""],
+        ]
+    );
+
+    // Prefix applied and keep=[] (only brought-in columns).
+    let op_pref = op(json!({
+        "op": "join",
+        "other": other,
+        "list": null,
+        "spec": {
+            "keys": [0],
+            "other_keys": [0],
+            "columns": [1],
+            "keep_first": false,
+            "other_header": true,
+            "trim": true,
+            "write": "new",
+            "keep_rows": "all",
+            "repeats": "first",
+            "place": "end",
+            "add_unmatched": false,
+            "prefix": "r_"
+        }
+    }));
+    let out2 = docs
+        .data_op_new_tab(src, "j-only-their", op_pref, Some(vec![]), true)
+        .unwrap();
+    assert!(out2.added_header);
+    assert_eq!(
+        grid(&docs, out2.info.unwrap().id),
+        vec![vec!["r_Column 1"], vec!["Alpha"], vec![""]]
+    );
+}
+
+#[test]
+fn join_add_header_with_filtered_row_zero_and_zero_matches() {
+    let docs = Docs::default();
+    let (src, _) = open(&docs, "1,HideMe\r\n2,KeepMe\r\n");
+    docs.filter(
+        src,
+        FilterSpec {
+            columns: vec![ColumnFilter {
+                enabled: true,
+                negate: true,
+                name: None,
+                col: 1,
+                rule: Rule::Values {
+                    values: vec!["HideMe".to_string()],
+                    blanks: false,
+                },
+            }],
+            keep_first: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (other, _) = open(&docs, "id,city\r\n1,OneCity\r\n2,TwoCity\r\n");
+    let o = op(json!({
+        "op": "join",
+        "other": other,
+        "list": null,
+        "spec": {
+            "keys": [0],
+            "other_keys": [0],
+            "columns": [1],
+            "keep_first": false,
+            "other_header": true,
+            "trim": true,
+            "write": "new",
+            "keep_rows": "all",
+            "repeats": "first"
+        }
+    }));
+    let out = docs
+        .data_op_new_tab(src, "filt", o, Some(vec![0]), true)
+        .unwrap();
+    assert!(out.added_header);
+    let (shown, all) = both(&docs, out.info.unwrap().id);
+    assert_eq!(shown, vec![vec!["Column 1", "city"], vec!["2", "TwoCity"]]);
+    assert_eq!(
+        all,
+        vec![
+            vec!["Column 1", "city"],
+            vec!["1", ""],
+            vec!["2", "TwoCity"]
+        ]
+    );
+
+    // KeepRows::Matched with 0 matches -> header-only 1-row result.
+    let (src2, _) = open(&docs, "7,None\r\n");
+    let o_none = op(json!({
+        "op": "join",
+        "other": other,
+        "list": null,
+        "spec": {
+            "keys": [0],
+            "other_keys": [0],
+            "columns": [1],
+            "keep_first": false,
+            "other_header": true,
+            "trim": true,
+            "write": "new",
+            "keep_rows": "matched",
+            "repeats": "first"
+        }
+    }));
+    let out_none = docs
+        .data_op_new_tab(src2, "zero-match", o_none, Some(vec![0]), true)
+        .unwrap();
+    assert!(out_none.added_header);
+    assert_eq!(
+        grid(&docs, out_none.info.unwrap().id),
+        vec![vec!["Column 1", "city"]]
+    );
+}
+
+#[test]
+fn join_add_header_ignored_when_ineligible_and_inherits_privacy() {
+    let docs = Docs::default();
+    let (src, _) = open(&docs, "1,Ames\r\n");
+    let (other, _) = open(&docs, "id,city\r\n1,North\r\n");
+
+    let cases: Vec<(serde_json::Value, bool)> = vec![
+        // keep_first=true
+        (
+            json!({"keys":[0],"other_keys":[0],"columns":[1],"keep_first":true,"other_header":true,"write":"new","keep_rows":"all","repeats":"first"}),
+            true,
+        ),
+        // other_header=false
+        (
+            json!({"keys":[0],"other_keys":[0],"columns":[1],"keep_first":false,"other_header":false,"write":"new","keep_rows":"all","repeats":"first"}),
+            true,
+        ),
+        // repeats=count
+        (
+            json!({"keys":[0],"other_keys":[0],"columns":[1],"keep_first":false,"other_header":true,"write":"new","keep_rows":"all","repeats":"count"}),
+            true,
+        ),
+        // added=0
+        (
+            json!({"keys":[0],"other_keys":[0],"columns":[],"keep_first":false,"other_header":true,"write":"nothing","keep_rows":"all","repeats":"first"}),
+            true,
+        ),
+        // spare=true (repeats=every + write=nothing)
+        (
+            json!({"keys":[0],"other_keys":[0],"columns":[],"keep_first":false,"other_header":true,"write":"nothing","keep_rows":"all","repeats":"every"}),
+            true,
+        ),
+        // add_header=false
+        (
+            json!({"keys":[0],"other_keys":[0],"columns":[1],"keep_first":false,"other_header":true,"write":"new","keep_rows":"all","repeats":"first"}),
+            false,
+        ),
+    ];
+    for (spec, add_header) in cases {
+        let o = op(json!({"op":"join","other":other,"list":null,"spec":spec}));
+        let out = docs
+            .data_op_new_tab(src, "ignored", o, Some(vec![0]), add_header)
+            .unwrap();
+        assert!(
+            !out.added_header,
+            "expected false for {spec} add_header={add_header}"
+        );
+    }
+
+    // Privacy mark inherited via add_derived.
+    docs.get(other)
+        .unwrap()
+        .private
+        .store(true, Ordering::SeqCst);
+    let o_priv = op(json!({
+        "op":"join",
+        "other":other,
+        "list":null,
+        "spec":{"keys":[0],"other_keys":[0],"columns":[1],"keep_first":false,"other_header":true,"write":"new","keep_rows":"all","repeats":"first"}
+    }));
+    let out_priv = docs
+        .data_op_new_tab(src, "priv", o_priv, Some(vec![0]), true)
+        .unwrap();
+    assert!(out_priv.added_header);
+    assert!(docs.is_private(out_priv.info.unwrap().id).unwrap());
 }
