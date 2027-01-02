@@ -1,10 +1,10 @@
 ---
 name: release
-description: Ship a Natendo Data Edit batch release - push main, bump the version, publish the GitHub release, install locally. Use only when reviewed work is waiting on local main.
+description: Ship a Natendo Data Edit release - bump the version, push main, publish the GitHub release, and install locally.
 ---
-# Batch release
+# Release
 
-Reviewed work merges into LOCAL main (rebase the branch first) and waits. When the batch is complete, do all of this together, without asking:
+When shipping a new release version (reviewed work merges to `main` anytime per `AGENTS.md`):
 
 1. Bump the version in `Cargo.toml`, `package.json`, `ui/package.json`, `src-tauri/tauri.conf.json`, both lock files and the installer file name in `docs/REFERENCE.md`.
 2. Move `docs/releases/next.md` notes into `docs/releases/v<version>.md`.

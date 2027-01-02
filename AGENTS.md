@@ -30,7 +30,7 @@ These are the owner's standing rules and the one place they live. When a rule ch
 - Work in the public repo `hamcoec-dot/NatendoDataEdit` (remote `origin`). The `private` remote is a frozen archive: never push to it.
 - Commit author: `287081868+hamcoec-dot@users.noreply.github.com`. Never a personal email address.
 - One branch per feature. Any branch other than main may be pushed without asking. Never force-push.
-- Tested and reviewed work may be merged into local main and pushed without asking, but only as part of a batch release (skill `release`).
+- Tested and reviewed work may be merged into `main` and pushed right away without asking (per global `team-rules` standing approval).
 - After every push or release, watch the GitHub Actions run and fix failures without being asked.
 - `plans/` and `scratch/` stay local and are never committed. Everything for this project stays inside this folder: extra worktrees in `.worktrees\<name>` (remove after merge), scratch files in `scratch\`. No project files in Google Drive (a pure backup copy of the whole projects folder is the only exception).
 - No hand edits to the app's databases or config unless truly necessary.
