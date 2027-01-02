@@ -6,7 +6,7 @@ description: Ship a Natendo Data Edit batch release - push main, bump the versio
 
 Reviewed work merges into LOCAL main (rebase the branch first) and waits. When the batch is complete, do all of this together, without asking:
 
-1. Bump the version in `Cargo.toml`, `package.json`, `ui/package.json`, `src-tauri/tauri.conf.json`, both lock files and the installer file name in `README.md`.
+1. Bump the version in `Cargo.toml`, `package.json`, `ui/package.json`, `src-tauri/tauri.conf.json`, both lock files and the installer file name in `docs/REFERENCE.md`.
 2. Move `docs/releases/next.md` notes into `docs/releases/v<version>.md`.
 3. Run `pwsh scripts/ci.ps1`; commit.
 4. Push main to `origin`.

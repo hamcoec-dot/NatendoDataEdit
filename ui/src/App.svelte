@@ -105,7 +105,7 @@ import { applyWorkbookHeights } from "./lib/workbookheights";
   import type { ExportOptions, Imported, ImportNotes, ImportOptions, ImportStart, JsonBlanks, JsonChoice, Opened, ReceiptAsk, SaveAsOptions } from "./lib/backend";
   import SidePanel, { type PanelTab } from "./lib/SidePanel.svelte";
   import CommandSearch from "./lib/CommandSearch.svelte";
-  import readme from "../../README.md?raw";
+  import readme from "../../docs/REFERENCE.md?raw";
   import { FEATURE_LINKS, featureDocs, readmeBullets } from "./lib/featureIndex";
   import ShortcutsDialog from "./lib/ShortcutsDialog.svelte";
   import HighlightDialog from "./lib/HighlightDialog.svelte";

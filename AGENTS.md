@@ -1,6 +1,6 @@
 # Natendo Data Edit: rules for AI agents
 
-A Windows desktop editor for table files (CSV, TSV, any delimiter): Tauri 2, a Rust engine and a Svelte screen. `README.md` describes every feature, the build commands, the folder layout and known limits. `docs/HANDOFF.md` says where the project stands.
+A Windows desktop editor for table files (CSV, TSV, any delimiter): Tauri 2, a Rust engine and a Svelte screen. `docs/REFERENCE.md` describes every feature, the build commands, the folder layout and known limits. `README.md` is a short first-time-user guide governed by the global `team-rules` plugin. `docs/HANDOFF.md` says where the project stands.
 
 These are the owner's standing rules and the one place they live. When a rule changes, change it here. Private rules (this PC, local paths) are in `.agents/rules/private.md`, which is not in git; read it if it is not already in your context. It is just as binding.
 
@@ -40,8 +40,7 @@ These are the owner's standing rules and the one place they live. When a rule ch
 - Every plan gets an independent review before any code (skill `review`). Big multi-step work gets a written plan in `plans/`.
 
 ## Definition of done
-- `README.md` updated, including its feature bullets.
-- Command search entry and Alt+Q launcher index updated (`FEATURE_LINKS` in `ui/src/lib/featureIndex.ts`).
+- Command search entry and Alt+Q launcher index updated (`FEATURE_LINKS` in `ui/src/lib/featureIndex.ts` and matching bullet in `docs/REFERENCE.md`).
 - Right-click menu entries for new actions; screenshots where useful.
 - Run in this session, output kept as proof: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, unit tests, `scripts\ci.ps1` and the relevant screen suites (`scripts\ui-*.cjs`; `scripts\real-*.cjs` drive the built app, one run at a time).
 - Tests must also pass on Linux: build test paths with `Path::join`, gate Windows-only behavior with `#[cfg(windows)]`.

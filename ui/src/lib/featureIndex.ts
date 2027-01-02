@@ -1,6 +1,6 @@
 // The feature descriptions that command search (Alt+Q) matches against.
-// They come straight from README.md (bundled at build time), so the words
-// the search knows are always the words the README uses. Each README bullet
+// They come straight from docs/REFERENCE.md (bundled at build time), so the
+// words the search knows stay in sync with the full feature list. Each bullet
 // is linked to the commands it describes in FEATURE_LINKS; a unit test fails
 // when a bullet is added or reworded without a link, or a link names a
 // command that does not exist.

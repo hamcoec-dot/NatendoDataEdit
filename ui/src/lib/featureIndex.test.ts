@@ -1,6 +1,6 @@
 import appSource from "../App.svelte?raw";
 import { describe, expect, it } from "vitest";
-import readme from "../../../README.md?raw";
+import readme from "../../../docs/REFERENCE.md?raw";
 import { sentences, bestSentence, bulletKey, clip, FEATURE_LINKS, featureDocs, plainMarkdown, readmeBullets } from "./featureIndex";
 import { TOOLS } from "./clean";
 
